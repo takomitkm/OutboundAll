@@ -142,6 +142,29 @@ func runControllerImpl(args []string) error {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return cmd.Run()
 
+	case "sftp":
+		if len(args) < 2 {
+			return fmt.Errorf("%w: sftp <machine>", errs.ErrUsage)
+		}
+		machine := args[1]
+		// Failover probes with ssh (which has no -P), so probe with the ssh
+		// argv and derive the sftp argv from the winning anchor afterwards.
+		_, trail, err := controller.Failover(reg, machine, sshExe, func(a controller.Anchor) []string {
+			return anchorArgs(a)
+		})
+		if err != nil {
+			printTrail(trail)
+			return failoverReport(machine, err)
+		}
+		if len(trail) == 0 {
+			return failoverReport(machine, fmt.Errorf("no anchor selected"))
+		}
+		argv := sftpArgs(trail[len(trail)-1].Anchor)
+		// interactive sftp: attach stdio; pure argv, never a shell string.
+		cmd := exec.Command("sftp", argv...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+
 	case "exec":
 		if len(args) < 3 {
 			return fmt.Errorf("%w: exec <machine> <command...>", errs.ErrUsage)
@@ -239,6 +262,35 @@ func anchorArgs(a controller.Anchor) []string {
 	return nil
 }
 
+// sftpArgs maps an anchor to the sftp argument vector addressing it. Mirrors
+// anchorArgs but uses sftp's uppercase -P for the port (-p means preserve times
+// in sftp, and ssh has no -P). Alias anchors pass through unchanged: their
+// connection options live in the user's ~/.ssh/config.
+func sftpArgs(a controller.Anchor) []string {
+	if a.Alias != "" {
+		return []string{a.Alias}
+	}
+	if a.Node != "" && a.RelayAddr != "" {
+		jump := jumpTarget(a)
+		if strings.HasPrefix(a.RelayAddr, "127.0.0.1") {
+			jump = ""
+		}
+		args := []string{"-i", managerKeyPath(), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + controllerKnownHosts()}
+		if jump != "" {
+			args = append(args, "-J", jump)
+		}
+		if a.RemotePort > 0 {
+			args = append(args, "-P", fmt.Sprint(a.RemotePort))
+		}
+		user := a.RelayUser
+		if user == "" {
+			user = "user"
+		}
+		return append(args, user+"@127.0.0.1")
+	}
+	return nil
+}
+
 func jumpTarget(a controller.Anchor) string {
 	user := a.RelayUser
 	if user == "" {
@@ -263,7 +315,12 @@ func controllerKnownHosts() string {
 	dir := platform.DataDir("controller")
 	os.MkdirAll(dir, 0o700)
 	p := filepath.Join(dir, "known_hosts")
-	os.OpenFile(p, os.O_CREATE|os.O_APPEND, 0o600)
+	// Create (if missing) then CLOSE: a leaked handle makes Windows refuse to
+	// delete the file (CI: TempDir cleanup "known_hosts ... used by another
+	// process"). We only need the file to exist for StrictHostKeyChecking.
+	if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+		f.Close()
+	}
 	return p
 }
 
