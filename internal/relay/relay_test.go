@@ -4,6 +4,7 @@ import (
 	"github.com/takomitkm/outboundall/internal/crypto"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -119,8 +120,12 @@ func TestAuditAppendAndRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("audit file mode = %o, want 600", got)
+	// file mode 0600 on Unix (Windows NTFS carries no POSIX perms; the
+	// caller still writes 0600 there, it just cannot be read back as a mode).
+	if runtime.GOOS != "windows" {
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("audit file mode = %o, want 600", got)
+		}
 	}
 	raw, _ := os.ReadFile(path)
 	if n := strings.Count(string(raw), "\n"); n != 2 {
