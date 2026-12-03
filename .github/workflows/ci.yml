@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [go-refactor, main]
+    branches: [go-refactor, main, feat/tryacquire-lock, feat/controller-sftp, feat/credential-ttl-audit]
   pull_request:
   workflow_dispatch:
 
@@ -41,6 +41,10 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./... -count=1
+      - name: singleton lock regression (named)
+        # Named run so the CI log shows the 2s no-block assertion explicitly:
+        # a second supervisor must fail with ErrLocked, never hang.
+        run: go test ./internal/lockfile ./internal/supervisor -run 'TestTryAcquire(ContentionAndReacquire|InstanceLockAlreadyHeld)' -count=1 -v
 
   build-matrix:
     name: build matrix + checksums
