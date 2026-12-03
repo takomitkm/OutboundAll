@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [go-refactor, main]
+    branches: [go-refactor, main, feat/tryacquire-lock, feat/controller-sftp, feat/credential-ttl-audit]
   pull_request:
   workflow_dispatch:
 
@@ -41,6 +41,10 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./... -count=1
+      - name: credential TTL + audit regression (named)
+        # Named run so the CI log shows the TTL window and the
+        # audit-after-commit semantics explicitly.
+        run: go test ./internal/cli ./internal/relay -run 'Test(CredentialIssueTTL|AuditAppendAndRead|EnrollRecordsAuditEvent|EnrollAuditFailureKeepsCommittedSuccess)' -count=1 -v
 
   build-matrix:
     name: build matrix + checksums
