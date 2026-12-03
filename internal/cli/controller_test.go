@@ -111,3 +111,15 @@ func TestAnchorArgsKeepsLowercasePort(t *testing.T) {
 		t.Fatalf("anchorArgs missing -p: %q", args)
 	}
 }
+
+// TestControllerKnownHostsNoLeakedHandle locks the 2026-12-04 CI fix: the
+// helper used to OpenFile without Close, so Windows refused to delete the
+// file (TempDir cleanup: "known_hosts ... used by another process"). The file
+// must be removable immediately after the call.
+func TestControllerKnownHostsNoLeakedHandle(t *testing.T) {
+	t.Setenv("OUTBOUNDALL_DATA_DIR", t.TempDir())
+	p := controllerKnownHosts()
+	if err := os.Remove(p); err != nil {
+		t.Fatalf("known_hosts still held open after controllerKnownHosts(): %v", err)
+	}
+}

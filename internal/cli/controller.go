@@ -315,7 +315,12 @@ func controllerKnownHosts() string {
 	dir := platform.DataDir("controller")
 	os.MkdirAll(dir, 0o700)
 	p := filepath.Join(dir, "known_hosts")
-	os.OpenFile(p, os.O_CREATE|os.O_APPEND, 0o600)
+	// Create (if missing) then CLOSE: a leaked handle makes Windows refuse to
+	// delete the file (CI: TempDir cleanup "known_hosts ... used by another
+	// process"). We only need the file to exist for StrictHostKeyChecking.
+	if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+		f.Close()
+	}
 	return p
 }
 
