@@ -52,6 +52,7 @@ func runRelayImpl(args []string) error {
 	}
 	_ = base
 	store := relay.NewStore(base+string(os.PathSeparator)+"registry.json", base+string(os.PathSeparator)+"registry.lock")
+	auditPath := filepath.Join(base, "audit.jsonl")
 
 	switch args[0] {
 	case "init":
@@ -91,19 +92,24 @@ func runRelayImpl(args []string) error {
 		case "issue":
 			fs := flag.NewFlagSet("credentials issue", flag.ContinueOnError)
 			managerPub := fs.String("manager-pub", "", "path to the controller manager public key line")
+			ttlHours := fs.Int("ttl-hours", 24, "credential lifetime in hours (default 24; max 8760)")
 			if err := fs.Parse(args[3:]); err != nil {
 				return err
 			}
-			return relayCredentialIssue(store, akPath, helperBin, args[2], *managerPub)
+			if *ttlHours <= 0 || *ttlHours > maxCredentialTTLHours {
+				return fmt.Errorf("%w: --ttl-hours must be between 1 and %d", errs.ErrUsage, maxCredentialTTLHours)
+			}
+			return relayCredentialIssue(store, akPath, helperBin, auditPath, args[2], *managerPub, time.Duration(*ttlHours)*time.Hour)
 		case "revoke":
-			return relayCredentialRevoke(store, akPath, args[2])
+			return relayCredentialRevoke(store, akPath, auditPath, args[2])
 		default:
 			return fmt.Errorf("%w: unknown credentials verb %q", errs.ErrUsage, args[1])
 		}
 
 	case "enroll":
 		// `relay enroll <name>` issues a credential for <name> (spec §5.2 uses this form too)
-		return relayCredentialIssue(store, akPath, helperBin, args[1], "")
+		// This shortcut always uses the default 24h lifetime.
+		return relayCredentialIssue(store, akPath, helperBin, auditPath, args[1], "", 0)
 
 	case "list":
 		r, err := store.Load()
@@ -144,7 +150,7 @@ func runRelayImpl(args []string) error {
 		if len(args) > 1 {
 			oldAK = args[1]
 		}
-		return relayMigrateLegacy(store, akPath, helperBin, base, oldAK)
+		return relayMigrateLegacy(store, akPath, helperBin, base, oldAK, auditPath)
 
 	case "ports":
 		r, err := store.Load()
@@ -160,7 +166,7 @@ func runRelayImpl(args []string) error {
 		if len(args) < 2 {
 			return fmt.Errorf("%w: revoke <name>", errs.ErrUsage)
 		}
-		return relayRevoke(store, akPath, args[1])
+		return relayRevoke(store, akPath, auditPath, args[1])
 
 	case "purge":
 		// permanently delete a REVOKED node's tombstone. Active nodes are refused
@@ -168,7 +174,26 @@ func runRelayImpl(args []string) error {
 		if len(args) < 2 {
 			return fmt.Errorf("%w: purge <name>", errs.ErrUsage)
 		}
-		return relayPurge(store, akPath, args[1])
+		return relayPurge(store, akPath, auditPath, args[1])
+
+	case "audit":
+		fs := flag.NewFlagSet("audit", flag.ContinueOnError)
+		last := fs.Int("last", 50, "show only the last N events")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *last <= 0 {
+			return fmt.Errorf("%w: --last must be positive", errs.ErrUsage)
+		}
+		events, err := relay.ReadAudit(auditPath, *last)
+		if err != nil {
+			return err
+		}
+		for _, ev := range events {
+			b, _ := json.Marshal(ev)
+			fmt.Println(string(b))
+		}
+		return nil
 
 	case "reconcile", "verify":
 		return fmt.Errorf("%w: relay %s lands in Phase 6/9 (needs node channel)", errs.ErrNotImplemented, args[0])
@@ -178,13 +203,19 @@ func runRelayImpl(args []string) error {
 	}
 }
 
-func relayCredentialIssue(store *relay.Store, akPath, helperBin, name string, managerPubPath string) error {
+const maxCredentialTTLHours = 8760 // one year: sanity bound for --ttl-hours
+
+func relayCredentialIssue(store *relay.Store, akPath, helperBin, auditPath, name string, managerPubPath string, ttl time.Duration) error {
 	kp, err := crypto.Generate("OutboundAll-credential")
 	if err != nil {
 		return err
 	}
 	credID := "cred-" + randHex(6)
-	exp := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+	now := time.Now().UTC()
+	if ttl <= 0 {
+		ttl = 24 * time.Hour
+	}
+	exp := now.Add(ttl).Format(time.RFC3339)
 	managerPub := ""
 	if managerPubPath != "" {
 		raw, err := os.ReadFile(managerPubPath)
@@ -247,13 +278,23 @@ func relayCredentialIssue(store *relay.Store, akPath, helperBin, name string, ma
 	if err != nil {
 		return err
 	}
+	if auditPath != "" {
+		if aerr := relay.AppendAudit(auditPath, relay.AuditEvent{
+			At:     now.Format(time.RFC3339),
+			Event:  "credential.issue",
+			Node:   name,
+			Detail: "credential=" + credID + " expires=" + exp,
+		}); aerr != nil {
+			return aerr
+		}
+	}
 	fmt.Println("CREDENTIAL-B64 = " + credB64)
 	fmt.Println("feed it to: OutboundAll node install --credential <that b64 or file>")
 	return nil
 }
 
-func relayCredentialRevoke(store *relay.Store, akPath, credID string) error {
-	return store.WithLock(func(r *relay.Registry) error {
+func relayCredentialRevoke(store *relay.Store, akPath, auditPath, credID string) error {
+	err := store.WithLock(func(r *relay.Registry) error {
 		if c, ok := r.Credentials[credID]; ok {
 			delete(r.Credentials, credID)
 			_ = c
@@ -271,10 +312,18 @@ func relayCredentialRevoke(store *relay.Store, akPath, credID string) error {
 		}
 		return relay.WriteWithBackup(akPath, relay.Render(entries))
 	})
+	if err != nil {
+		return err
+	}
+	if auditPath != "" {
+		return relay.AppendAudit(auditPath, relay.AuditEvent{Event: "credential.revoke", Node: credID})
+	}
+	return nil
 }
 
-func relayRevoke(store *relay.Store, akPath, name string) error {
-	return store.WithLock(func(r *relay.Registry) error {
+func relayRevoke(store *relay.Store, akPath, auditPath, name string) error {
+	credIDs := []string{}
+	err := store.WithLock(func(r *relay.Registry) error {
 		n, ok := r.Nodes[name]
 		if !ok {
 			return fmt.Errorf("node %s not found", name)
@@ -285,7 +334,6 @@ func relayRevoke(store *relay.Store, akPath, name string) error {
 		// checking). Retire every credential of this node alongside the node key,
 		// and remove their authorized_keys lines. Both the helper guard and this
 		// cleanup are required for defence in depth.
-		credIDs := []string{}
 		for id, c := range r.Credentials {
 			if c.Node == name {
 				credIDs = append(credIDs, id)
@@ -313,6 +361,17 @@ func relayRevoke(store *relay.Store, akPath, name string) error {
 			name, n.Ports.App, n.Ports.SSH, len(credIDs))
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if auditPath != "" {
+		return relay.AppendAudit(auditPath, relay.AuditEvent{
+			Event:  "node.revoke",
+			Node:   name,
+			Detail: fmt.Sprintf("credentials=%d", len(credIDs)),
+		})
+	}
+	return nil
 }
 
 // relayPurge removes a revoked node's registry tombstone AND every credential
@@ -320,8 +379,9 @@ func relayRevoke(store *relay.Store, akPath, name string) error {
 // dead public key is left trusted by sshd (review finding P2). It refuses
 // active/pending nodes deliberately: purging a live node would silently free its
 // port pair for another enrollment.
-func relayPurge(store *relay.Store, akPath, name string) error {
-	return store.WithLock(func(r *relay.Registry) error {
+func relayPurge(store *relay.Store, akPath, auditPath, name string) error {
+	credIDs := []string{}
+	err := store.WithLock(func(r *relay.Registry) error {
 		n, ok := r.Nodes[name]
 		if !ok {
 			return fmt.Errorf("node %s not found", name)
@@ -330,7 +390,6 @@ func relayPurge(store *relay.Store, akPath, name string) error {
 			return fmt.Errorf("refusing to purge node %s in state %q (revoke it first)", name, n.State)
 		}
 		delete(r.Nodes, name)
-		credIDs := []string{}
 		for id, c := range r.Credentials {
 			if c.Node == name {
 				credIDs = append(credIDs, id)
@@ -355,6 +414,17 @@ func relayPurge(store *relay.Store, akPath, name string) error {
 			name, len(credIDs), n.Ports.App, n.Ports.SSH)
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if auditPath != "" {
+		return relay.AppendAudit(auditPath, relay.AuditEvent{
+			Event:  "node.purge",
+			Node:   name,
+			Detail: fmt.Sprintf("credentials=%d", len(credIDs)),
+		})
+	}
+	return nil
 }
 
 func runRelayHelperImpl(args []string) error {
@@ -379,6 +449,7 @@ func runRelayHelperImpl(args []string) error {
 	h := &relay.Helper{
 		Store:      store,
 		AKPath:     *akPath,
+		AuditPath:  filepath.Join(base, "audit.jsonl"),
 		OpenSSHZip: base + string(os.PathSeparator) + "openssh/OpenSSH-Win64.zip",
 		Now:        time.Now,
 	}

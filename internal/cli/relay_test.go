@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/takomitkm/outboundall/internal/crypto"
+	"github.com/takomitkm/outboundall/internal/errs"
 	"github.com/takomitkm/outboundall/internal/relay"
 )
 
@@ -14,6 +17,52 @@ func newTestStore(t *testing.T) *relay.Store {
 	t.Helper()
 	dir := t.TempDir()
 	return relay.NewStore(filepath.Join(dir, "registry.json"), filepath.Join(dir, "registry.lock"))
+}
+
+// TestCredentialIssueTTL verifies --ttl-hours overrides the 24h default.
+func TestCredentialIssueTTL(t *testing.T) {
+	dir := t.TempDir()
+	st := relay.NewStore(filepath.Join(dir, "registry.json"), filepath.Join(dir, "registry.lock"))
+	ak := filepath.Join(dir, "authorized_keys")
+	if err := os.WriteFile(ak, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().UTC().Add(2 * time.Hour)
+	if err := relayCredentialIssue(st, ak, "/x/bin/OutboundAll", filepath.Join(dir, "audit.jsonl"), "ttl-node", "", 3*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now().UTC().Add(4 * time.Hour)
+	r, _ := st.Load()
+	if len(r.Credentials) != 1 {
+		t.Fatalf("want 1 credential, got %d", len(r.Credentials))
+	}
+	for _, c := range r.Credentials {
+		exp, err := time.Parse(time.RFC3339, c.ExpiresAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exp.Before(before) || exp.After(after) {
+			t.Fatalf("expiry %s outside 3h window [%s, %s]", c.ExpiresAt, before, after)
+		}
+	}
+}
+
+// TestCredentialIssueTTLValidation checks invalid values are refused with ErrUsage.
+func TestCredentialIssueTTLValidation(t *testing.T) {
+	for _, ttl := range []string{"-1", "0", "8761", "99999"} {
+		t.Run(ttl, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("OUTBOUNDALL_RELAY_DIR", dir)
+			ak := filepath.Join(dir, "authorized_keys")
+			if err := os.WriteFile(ak, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := runRelayImpl([]string{"credentials", "issue", "n", "--ttl-hours", ttl})
+			if err == nil || (!errors.Is(err, errs.ErrUsage) && !strings.Contains(err.Error(), "ttl-hours")) {
+				t.Fatalf("ttl=%s must be rejected, got %v", ttl, err)
+			}
+		})
+	}
 }
 
 // TestMigrateLegacyIdempotentKeepsAKByteForByte locks the 2026-11-15 regression:
@@ -30,7 +79,7 @@ func TestMigrateLegacyIdempotentKeepsAKByteForByte(t *testing.T) {
 	base := filepath.Join(dir, "relay")
 	os.MkdirAll(base, 0o700)
 	st := relay.NewStore(filepath.Join(base, "registry.json"), filepath.Join(base, "registry.lock"))
-	if err := relayMigrateLegacy(st, ak, "/x/bin/OutboundAll", base, filepath.Join(dir, "legacy")); err != nil {
+	if err := relayMigrateLegacy(st, ak, "/x/bin/OutboundAll", base, filepath.Join(dir, "legacy"), ""); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := os.ReadFile(ak)
@@ -58,7 +107,7 @@ func TestPurgeRefusesActiveNode(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	err := relayPurge(st, filepath.Join(t.TempDir(), "authorized_keys"), "live")
+	err := relayPurge(st, filepath.Join(t.TempDir(), "authorized_keys"), "", "live")
 	if err == nil || !strings.Contains(err.Error(), "refusing") {
 		t.Fatalf("active node purge must be refused, got %v", err)
 	}
@@ -91,7 +140,7 @@ func TestPurgeRemovesRevokedTombstone(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := relayPurge(st, ak, "gone"); err != nil {
+	if err := relayPurge(st, ak, "", "gone"); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := st.Load()
@@ -140,7 +189,7 @@ func TestRevokeRetiresUnusedCredentials(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := relayRevoke(st, ak, "victim"); err != nil {
+	if err := relayRevoke(st, ak, "", "victim"); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := st.Load()

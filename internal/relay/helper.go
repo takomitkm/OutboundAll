@@ -32,6 +32,7 @@ var (
 type Helper struct {
 	Store      *Store
 	AKPath     string
+	AuditPath  string // JSONL lifecycle trail (empty disables audit, e.g. unit tests)
 	OpenSSHZip string // whitelisted file served by `get openssh`
 	Now        func() time.Time
 	HelperPath string // the binary path baked into authorized_keys (falls back to os.Args[0])
@@ -78,6 +79,7 @@ func (h *Helper) EnrollCommand(credID, original string) (string, int) {
 		helperPath = os.Args[0]
 	}
 	var out string
+	nodeName := ""
 	err = h.Store.WithLock(func(r *Registry) error {
 		cred, ok := r.Credentials[credID]
 		if !ok {
@@ -94,6 +96,7 @@ func (h *Helper) EnrollCommand(credID, original string) (string, int) {
 		if !ok {
 			return fmt.Errorf("%w: %s (dangling credential)", ErrNodeMissing, cred.Node)
 		}
+		nodeName = cred.Node
 		// P1 (2026-11-15 security fix): a revoked node must NOT be resurrected by
 		// a still-unused enrollment credential. The old flow checked only the
 		// credential itself and then wrote node.State = "active", which bypassed
@@ -132,6 +135,20 @@ func (h *Helper) EnrollCommand(credID, original string) (string, int) {
 			return fmt.Sprintf("DENY: %v\n", err), 1
 		}
 		return fmt.Sprintf("ENROLL-FAILED: %v\n", err), 1
+	}
+	if h.AuditPath != "" {
+		if aerr := AppendAudit(h.AuditPath, AuditEvent{
+			At:     usedAt,
+			Event:  "node.enroll",
+			Node:   nodeName,
+			Detail: "credential=" + credID,
+		}); aerr != nil {
+			// The registry/AK transaction already committed and the credential is
+			// spent. Returning failure here would make the client retry a used
+			// credential and never learn its ports -- keep the successful result
+			// and surface the audit loss as a warning line instead.
+			out += fmt.Sprintf("WARN: audit append failed: %v\n", aerr)
+		}
 	}
 	return out, 0
 }

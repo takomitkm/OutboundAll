@@ -41,17 +41,18 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./... -count=1
-<<<<<<< HEAD
       - name: singleton lock regression (named)
         # Named run so the CI log shows the 2s no-block assertion explicitly:
         # a second supervisor must fail with ErrLocked, never hang.
         run: go test ./internal/lockfile ./internal/supervisor -run 'TestTryAcquire(ContentionAndReacquire|InstanceLockAlreadyHeld)' -count=1 -v
-=======
       - name: sftp argv regression (named)
         # Named run so the CI log shows the sftp port-flag assertions explicitly:
         # sftp must use uppercase -P, never ssh's lowercase -p.
         run: go test ./internal/cli -run 'Test(SftpArgs|AnchorArgsKeepsLowercasePort)' -count=1 -v
->>>>>>> feat/controller-sftp
+      - name: credential TTL + audit regression (named)
+        # Named run so the CI log shows the TTL window and the
+        # audit-after-commit semantics explicitly.
+        run: go test ./internal/cli ./internal/relay -run 'Test(CredentialIssueTTL|AuditAppendAndRead|EnrollRecordsAuditEvent|EnrollAuditFailureKeepsCommittedSuccess)' -count=1 -v
 
   build-matrix:
     name: build matrix + checksums
