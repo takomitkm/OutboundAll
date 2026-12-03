@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [go-refactor, main]
+    branches: [go-refactor, main, feat/tryacquire-lock, feat/controller-sftp, feat/credential-ttl-audit]
   pull_request:
   workflow_dispatch:
 
@@ -41,6 +41,10 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./... -count=1
+      - name: sftp argv regression (named)
+        # Named run so the CI log shows the sftp port-flag assertions explicitly:
+        # sftp must use uppercase -P, never ssh's lowercase -p.
+        run: go test ./internal/cli -run 'Test(SftpArgs|AnchorArgsKeepsLowercasePort)' -count=1 -v
 
   build-matrix:
     name: build matrix + checksums
