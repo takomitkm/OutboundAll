@@ -57,7 +57,7 @@ func usage() error {
 
   OutboundAll node install [--mode temporary|persistent] [--credential FILE] [--relay USER@HOST:PORT] [--name NAME] [--openssh-zip FILE]
   OutboundAll node run | status | stop | uninstall | logs [channel]
-  OutboundAll controller init | list | status | anchors <node> | shell <node> | exec <node> <command...>
+  OutboundAll controller init | list | status | anchors <node> | shell <node> | sftp <node> | exec <node> <command...>
   OutboundAll relay init [--advertise HOST:PORT] [--relay-user USER] | list | inspect <name> | revoke <name> | purge <name> | ports
   OutboundAll relay credentials issue <name> [--manager-pub FILE] | revoke <id>
   OutboundAll relay migrate-legacy [LEGACY-DIR]   (idempotent: re-registers surviving AK lines)
