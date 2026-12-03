@@ -143,7 +143,11 @@ func (h *Helper) EnrollCommand(credID, original string) (string, int) {
 			Node:   nodeName,
 			Detail: "credential=" + credID,
 		}); aerr != nil {
-			return fmt.Sprintf("ENROLL-FAILED: %v\n", aerr), 1
+			// The registry/AK transaction already committed and the credential is
+			// spent. Returning failure here would make the client retry a used
+			// credential and never learn its ports -- keep the successful result
+			// and surface the audit loss as a warning line instead.
+			out += fmt.Sprintf("WARN: audit append failed: %v\n", aerr)
 		}
 	}
 	return out, 0

@@ -160,6 +160,30 @@ func TestEnrollRecordsAuditEvent(t *testing.T) {
 	}
 }
 
+func TestEnrollAuditFailureKeepsCommittedSuccess(t *testing.T) {
+	sub := submittedPub(t)
+	h, _ := testHelper(t)
+	// A directory at the audit path makes AppendAudit fail. The registry/AK
+	// transaction still commits, so the caller must still see ENROLL-OK (a
+	// refused result would make the client retry an already-spent credential).
+	issueCredential(t, h, "noaudit", "cred-na", 24*time.Hour, "")
+	h.AuditPath = t.TempDir()
+	out, code := h.EnrollCommand("cred-na", "enroll "+sub)
+	if code != 0 || !strings.HasPrefix(out, "ENROLL-OK") {
+		t.Fatalf("audit failure must not flip committed enrollment: code=%d out=%q", code, out)
+	}
+	if !strings.Contains(out, "WARN: audit append failed") {
+		t.Fatalf("audit failure must be surfaced as a warning: %q", out)
+	}
+	r, err := h.Store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Nodes["noaudit"].State != "active" || r.Credentials["cred-na"].UsedAt == "" {
+		t.Fatalf("enrollment must be committed: %+v", r)
+	}
+}
+
 func TestEnrollHappyPath(t *testing.T) {
 	sub := submittedPub(t)
 	h, dir := testHelper(t)
