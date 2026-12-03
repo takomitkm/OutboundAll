@@ -259,7 +259,7 @@ func nodeRun(np nodePaths, args []string) error {
 	if err != nil {
 		return fmt.Errorf("run: %w (install first)", err)
 	}
-	lock, err := supervisor.AcquireInstanceLock(np.Data)
+	lock, err := supervisor.TryAcquireInstanceLock(np.Data)
 	if err != nil {
 		return fmt.Errorf("another supervisor owns this node: %w", err)
 	}

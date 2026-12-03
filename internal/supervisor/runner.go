@@ -68,6 +68,13 @@ func AcquireInstanceLock(dataDir string) (*lockfile.Lock, error) {
 	return lockfile.Acquire(filepath.Join(dataDir, "state", "supervisor.lock"))
 }
 
+// TryAcquireInstanceLock is the non-blocking single-instance guard: returns
+// lockfile.ErrLocked promptly instead of hanging when another supervisor owns
+// the node.
+func TryAcquireInstanceLock(dataDir string) (*lockfile.Lock, error) {
+	return lockfile.TryAcquire(filepath.Join(dataDir, "state", "supervisor.lock"))
+}
+
 // ProbeRelay returns true when the relay's SSH port answers a TCP connect.
 func ProbeRelay(addr string, timeout time.Duration) bool {
 	d := dialTimeout(addr, timeout)

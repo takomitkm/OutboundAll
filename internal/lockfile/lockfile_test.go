@@ -1,11 +1,53 @@
 package lockfile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
+
+func TestTryAcquireContentionAndReacquire(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "try.lock")
+	l1, err := TryAcquire(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Must fail promptly -- never block behind the first holder.
+	type result struct {
+		l   *Lock
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		l, err := TryAcquire(p)
+		ch <- result{l, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.l != nil {
+			r.l.Release()
+			t.Fatal("second TryAcquire succeeded while first lock held")
+		}
+		if !errors.Is(r.err, ErrLocked) {
+			t.Fatalf("second TryAcquire: want ErrLocked, got %v", r.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("TryAcquire blocked while lock held")
+	}
+
+	if err := l1.Release(); err != nil {
+		t.Fatal(err)
+	}
+	l2, err := TryAcquire(p) // after release, re-acquire works
+	if err != nil {
+		t.Fatalf("re-acquire after release: %v", err)
+	}
+	l2.Release()
+}
 
 func TestAcquireRelease(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "registry.lock")

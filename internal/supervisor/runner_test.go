@@ -1,10 +1,14 @@
 package supervisor
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/takomitkm/outboundall/internal/config"
+	"github.com/takomitkm/outboundall/internal/lockfile"
 )
 
 func TestBuildArgsContract(t *testing.T) {
@@ -63,6 +67,39 @@ func indexOf(hay, needle string) int {
 		}
 	}
 	return -1
+}
+
+func TestTryAcquireInstanceLockAlreadyHeld(t *testing.T) {
+	dataDir := t.TempDir()
+	stateDir := filepath.Join(dataDir, "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := lockfile.Acquire(filepath.Join(stateDir, "supervisor.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+
+	type result struct {
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		l, err := TryAcquireInstanceLock(dataDir)
+		if l != nil {
+			l.Release()
+		}
+		ch <- result{err}
+	}()
+	select {
+	case r := <-ch:
+		if !errors.Is(r.err, lockfile.ErrLocked) {
+			t.Fatalf("want ErrLocked, got %v", r.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("TryAcquireInstanceLock blocked while lock held")
+	}
 }
 
 func TestProbeRelayRefused(t *testing.T) {
