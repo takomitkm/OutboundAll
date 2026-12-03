@@ -21,7 +21,7 @@ import (
 // Transformation: for each legacy line, keep key + ports EXACTLY, rewrite only the
 // forced command to the new helper path, and re-mark the comment OutboundAll-node-<name>.
 // A backup of the system AK is taken before any write.
-func relayMigrateLegacy(store *relay.Store, akPath, helperBin, base string, oldAK string) error {
+func relayMigrateLegacy(store *relay.Store, akPath, helperBin, base string, oldAK string, auditPath string) error {
 	legacyAK := akPath // the same file: legacy lines live in the system AK
 	raw, err := os.ReadFile(legacyAK)
 	if err != nil {
@@ -161,6 +161,17 @@ func relayMigrateLegacy(store *relay.Store, akPath, helperBin, base string, oldA
 		fmt.Printf("legacy import done (%d nodes); AK backup written beside %s\n", len(imported), akPath)
 	} else {
 		fmt.Printf("legacy import done (%d nodes, all already migrated); authorized_keys left byte-for-byte unchanged\n", len(imported))
+	}
+	if auditPath != "" {
+		for _, line := range imported {
+			name := strings.TrimPrefix(line, "RESTORED ")
+			if i := strings.Index(name, " -> "); i >= 0 {
+				name = name[:i]
+			}
+			if err := relay.AppendAudit(auditPath, relay.AuditEvent{Event: "node.migrate", Node: name}); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

@@ -22,7 +22,7 @@ func testHelper(t *testing.T) (*Helper, string) {
 	t.Helper()
 	dir := t.TempDir()
 	store := NewStore(filepath.Join(dir, "registry.json"), filepath.Join(dir, "registry.lock"))
-	h := &Helper{Store: store, AKPath: filepath.Join(dir, "authorized_keys"), Now: func() time.Time { return time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC) }}
+	h := &Helper{Store: store, AKPath: filepath.Join(dir, "authorized_keys"), AuditPath: filepath.Join(dir, "audit.jsonl"), Now: func() time.Time { return time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC) }}
 	return h, dir
 }
 
@@ -88,6 +88,75 @@ func TestEnrollRejectsSupersededCredential(t *testing.T) {
 	r, _ := h.Store.Load()
 	if r.Nodes["hp66"].State != "pending" {
 		t.Fatal("superseded credential changed node state")
+	}
+}
+
+func TestAuditAppendAndRead(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "audit.jsonl")
+	first := AuditEvent{At: "2026-11-14T12:00:00Z", Event: "credential.issue", Node: "n1", Detail: "credential=cred-1"}
+	if err := AppendAudit(path, first); err != nil {
+		t.Fatal(err)
+	}
+	second := AuditEvent{At: "2026-11-14T12:05:00Z", Event: "node.enroll", Node: "n1"}
+	if err := AppendAudit(path, second); err != nil {
+		t.Fatal(err)
+	}
+	events, err := ReadAudit(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[0] != first || events[1].Event != "node.enroll" {
+		t.Fatalf("unexpected audit history: %+v", events)
+	}
+	// --last 1 returns the newest event only
+	last, err := ReadAudit(path, 1)
+	if err != nil || len(last) != 1 || last[0].Event != "node.enroll" {
+		t.Fatalf("--last failed: %+v %v", last, err)
+	}
+	// file mode 0600; one line per event; existing lines never rewritten
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("audit file mode = %o, want 600", got)
+	}
+	raw, _ := os.ReadFile(path)
+	if n := strings.Count(string(raw), "\n"); n != 2 {
+		t.Fatalf("want 2 lines, got %d: %q", n, raw)
+	}
+	if !strings.Contains(string(raw), `"event":"credential.issue"`) {
+		t.Fatalf("first line rewritten: %q", raw)
+	}
+	// missing file = empty history
+	none, err := ReadAudit(filepath.Join(dir, "missing.jsonl"), 50)
+	if err != nil || len(none) != 0 {
+		t.Fatalf("missing audit must be empty: %+v %v", none, err)
+	}
+}
+
+func TestEnrollRecordsAuditEvent(t *testing.T) {
+	sub := submittedPub(t)
+	h, dir := testHelper(t)
+	issueCredential(t, h, "audited", "cred-a", 24*time.Hour, "")
+	out, code := h.EnrollCommand("cred-a", "enroll "+sub)
+	if code != 0 {
+		t.Fatalf("enroll failed: %s", out)
+	}
+	events, err := ReadAudit(filepath.Join(dir, "audit.jsonl"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("want 1 audit event, got %d: %+v", len(events), events)
+	}
+	ev := events[0]
+	if ev.Event != "node.enroll" || ev.Node != "audited" || ev.At != h.Now().UTC().Format(time.RFC3339) {
+		t.Fatalf("unexpected enroll audit event: %+v", ev)
+	}
+	if !strings.Contains(ev.Detail, "cred-a") {
+		t.Fatalf("enroll audit detail missing credential id: %+v", ev)
 	}
 }
 

@@ -58,8 +58,8 @@ func usage() error {
   OutboundAll node install [--mode temporary|persistent] [--credential FILE] [--relay USER@HOST:PORT] [--name NAME] [--openssh-zip FILE]
   OutboundAll node run | status | stop | uninstall | logs [channel]
   OutboundAll controller init | list | status | anchors <node> | shell <node> | exec <node> <command...>
-  OutboundAll relay init [--advertise HOST:PORT] [--relay-user USER] | list | inspect <name> | revoke <name> | purge <name> | ports
-  OutboundAll relay credentials issue <name> [--manager-pub FILE] | revoke <id>
+  OutboundAll relay init [--advertise HOST:PORT] [--relay-user USER] | list | inspect <name> | revoke <name> | purge <name> | ports | audit [--last N]
+  OutboundAll relay credentials issue <name> [--manager-pub FILE] [--ttl-hours N] | revoke <id>
   OutboundAll relay migrate-legacy [LEGACY-DIR]   (idempotent: re-registers surviving AK lines)
   OutboundAll relay-helper --port <p> tunnel | --credential <id> enroll   (internal forced command)
   OutboundAll autostart install | uninstall | status       (user scope, no admin)
@@ -233,7 +233,7 @@ func runMigrate(args []string) error {
 		legacyDir = filepath.Join(home, ".magpie-connector")
 	}
 	store := relay.NewStore(base+string(os.PathSeparator)+"registry.json", base+string(os.PathSeparator)+"registry.lock")
-	return relayMigrateLegacy(store, ak, helper, base, legacyDir)
+	return relayMigrateLegacy(store, ak, helper, base, legacyDir, filepath.Join(base, "audit.jsonl"))
 }
 
 func runDoctor(args []string) error {
