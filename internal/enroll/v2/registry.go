@@ -84,6 +84,12 @@ func Load(path string) (*Registry, error) {
 }
 
 func Save(path string, r *Registry) error {
+	// Serialize validation + marshal against concurrent registry mutations
+	// (Authorize/Revoke/AddNode take the same mutex). Without this, a caller
+	// that uses Save while another goroutine revokes gets a data race and can
+	// even persist a half-updated map.
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if err := r.Validate(); err != nil {
 		return err
 	}
