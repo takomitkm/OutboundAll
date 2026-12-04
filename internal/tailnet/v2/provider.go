@@ -1,0 +1,224 @@
+// Package v2 provides the tsnet.Server lifecycle for the OutboundAll v2 Node.
+//
+// One Node process owns one tsnet.Server. The provider keeps Tailscale
+// identity material in an isolated, protected state directory and exposes
+// only the minimum status needed by the bridge. It never configures system
+// networking (no TUN/routes/DNS/service/host listeners).
+package v2
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+
+	cfgv2 "github.com/takomitkm/outboundall/internal/config/v2"
+	identityv2 "github.com/takomitkm/outboundall/internal/identity/v2"
+	"github.com/takomitkm/outboundall/internal/platform"
+	"tailscale.com/client/local"
+	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/tailcfg"
+	"tailscale.com/tsnet"
+)
+
+var (
+	ErrNotStarted       = errors.New("tailnet: provider not started")
+	ErrStateDirPath     = errors.New("tailnet: unsafe state dir")
+	ErrIdentityMismatch = errors.New("tailnet: node identity mismatch")
+)
+
+// Provider owns one tsnet.Server instance.
+type Provider struct {
+	mu       sync.Mutex
+	server   *tsnet.Server
+	cfg      *cfgv2.NodeConfig
+	stateDir string
+	started  bool
+	closed   bool
+}
+
+// New creates a provider. It does not start the tailnet node.
+func New(cfg *cfgv2.NodeConfig) (*Provider, error) {
+	if cfg == nil {
+		return nil, errors.New("tailnet: nil config")
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("tailnet: config: %w", err)
+	}
+	dir := cfg.Tailnet.StateDir
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("%w: must be absolute: %q", ErrStateDirPath, dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("tailnet: mkdir state: %w", err)
+	}
+	// Restrictive ACL on the state directory itself (not just its files).
+	if err := platform.HardenFile(dir); err != nil {
+		return nil, fmt.Errorf("tailnet: harden state dir: %w", err)
+	}
+	return &Provider{cfg: cfg, stateDir: dir}, nil
+}
+
+// Start initializes and brings up the tsnet node. It is idempotent.
+// The enrollment secret (if any) is supplied by the caller via s.AuthKey from
+// a short-lived environment/pipe; the provider never logs or stores it.
+func (p *Provider) Start(ctx context.Context, authKey string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return errors.New("tailnet: provider closed")
+	}
+	if p.started {
+		return nil
+	}
+	s := &tsnet.Server{
+		Hostname:   p.cfg.Tailnet.Hostname,
+		ControlURL: p.cfg.Tailnet.ControlURL,
+		Dir:        p.stateDir,
+		AuthKey:    authKey,                 // short-lived; never retained by the provider
+		Logf:       func(string, ...any) {}, // no secret logging by default
+	}
+	if err := s.Start(); err != nil {
+		return fmt.Errorf("tailnet: start: %w", err)
+	}
+	status, err := s.Up(ctx)
+	if err != nil {
+		s.Close()
+		return fmt.Errorf("tailnet: up: %w", err)
+	}
+	if len(status.TailscaleIPs) == 0 {
+		s.Close()
+		return errors.New("tailnet: up returned no tailnet IP")
+	}
+	p.server = s
+	p.started = true
+	return nil
+}
+
+// Listen creates a tailnet-only listener. It must not be a host OS listener.
+func (p *Provider) Listen(network, addr string) (net.Listener, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.started || p.server == nil {
+		return nil, ErrNotStarted
+	}
+	if network != "tcp" {
+		return nil, fmt.Errorf("tailnet: unsupported network %q", network)
+	}
+	return p.server.Listen(network, addr)
+}
+
+// Status returns the minimal tailnet identity/address facts needed by the app.
+func (p *Provider) Status(ctx context.Context) (Status, error) {
+	p.mu.Lock()
+	s := p.server
+	p.mu.Unlock()
+	if s == nil {
+		return Status{}, ErrNotStarted
+	}
+	st, err := s.Up(ctx) // cheap once running
+	if err != nil {
+		return Status{}, fmt.Errorf("tailnet: status: %w", err)
+	}
+	out := Status{
+		BackendState: string(st.BackendState),
+		IPs:          make([]string, 0, len(st.TailscaleIPs)),
+	}
+	for _, ip := range st.TailscaleIPs {
+		out.IPs = append(out.IPs, ip.String())
+	}
+	if st.Self != nil {
+		out.Hostname = st.Self.HostName
+		out.StableID = st.Self.PublicKey.String() // node public key identifies this node
+	}
+	return out, nil
+}
+
+// LocalClient returns the public tsnet local client for WhoIs. Callers must
+// not use it to modify node state.
+func (p *Provider) LocalClient() (*local.Client, error) {
+	p.mu.Lock()
+	s := p.server
+	p.mu.Unlock()
+	if s == nil {
+		return nil, ErrNotStarted
+	}
+	return s.LocalClient()
+}
+
+// Close stops the provider and releases all tailnet resources.
+func (p *Provider) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil
+	}
+	p.closed = true
+	if p.server == nil {
+		return nil
+	}
+	err := p.server.Close()
+	p.server = nil
+	p.started = false
+	return err
+}
+
+// Status is the minimal public status view.
+type Status struct {
+	BackendState string
+	Hostname     string
+	StableID     string
+	IPs          []string
+}
+
+// VerifyIdentity checks that the resolved node identity matches the expected
+// application node identity recorded during enrollment.
+func VerifyIdentity(actual Status, expected identityv2.OutboundAllNodeIdentity) error {
+	if actual.StableID == "" || actual.StableID != expected.ID {
+		return fmt.Errorf("%w: actual=%q expected=%q", ErrIdentityMismatch, actual.StableID, expected.ID)
+	}
+	return nil
+}
+
+// ResolvePeer resolves a remote tailnet address to a typed peer identity.
+// It fails closed on any incomplete result.
+func ResolvePeer(ctx context.Context, lc *local.Client, remoteAddr string) (identityv2.TailnetPeerIdentity, error) {
+	resp, err := lc.WhoIs(ctx, remoteAddr)
+	if err != nil {
+		return identityv2.TailnetPeerIdentity{}, fmt.Errorf("tailnet: whois: %w", err)
+	}
+	return identityFromWhoIs(resp)
+}
+
+// identityFromWhoIs converts a WhoIs response into the typed identity used by
+// the bridge. Missing node or stable ID is a hard failure.
+func identityFromWhoIs(resp *apitype.WhoIsResponse) (identityv2.TailnetPeerIdentity, error) {
+	if resp == nil || resp.Node == nil {
+		return identityv2.TailnetPeerIdentity{}, errors.New("tailnet: whois returned no node")
+	}
+	node := resp.Node
+	var stable string
+	if node.StableID != "" {
+		stable = string(node.StableID)
+	} else if node.ID != 0 {
+		stable = fmt.Sprintf("%d", node.ID)
+	}
+	if stable == "" {
+		return identityv2.TailnetPeerIdentity{}, errors.New("tailnet: whois returned no stable node id")
+	}
+	login := ""
+	if resp.UserProfile != nil {
+		login = resp.UserProfile.LoginName
+	}
+	return identityv2.TailnetPeerIdentity{
+		StableID: stable,
+		NodeKey:  node.Key.String(),
+		Login:    login,
+	}, nil
+}
+
+// tailcfg import used to keep the Node view explicit in docs/tests.
+var _ tailcfg.Node
