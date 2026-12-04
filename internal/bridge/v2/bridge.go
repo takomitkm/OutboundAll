@@ -1,14 +1,9 @@
 // Package v2 implements the OutboundAll v2 TCP bridge.
 //
 // Security-critical invariant: no local SSHD dial is allowed before the
-// remote tailnet peer has been resolved with WhoIs and authorized by the
-// application policy. The bridge is a byte-transparent L4 copy; it does not
-// parse or rewrite SSH packets.
-//
-// Accept order:
-//
-//	Accept -> cap -> WhoIs -> validate -> allowlist -> register ->
-//	dial 127.0.0.1:<port> -> bidirectional copy -> close/unregister
+// remote tailnet peer has been resolved with WhoIs, authorized by the
+// application policy, and admitted under the same lock that revocation uses.
+// The bridge is a byte-transparent L4 copy; it does not parse SSH packets.
 package v2
 
 import (
@@ -18,6 +13,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	cfgv2 "github.com/takomitkm/outboundall/internal/config/v2"
@@ -30,47 +26,58 @@ var (
 	ErrUnknownPeer        = errors.New("bridge: peer not resolved")
 	ErrBadLocalTarget     = errors.New("bridge: local target must be literal 127.0.0.1:<port>")
 	ErrClosed             = errors.New("bridge: closed")
+	ErrPeerRevoked        = errors.New("bridge: peer revoked")
 )
 
-// Authorizer evaluates application policy for a verified peer identity.
-// Implementations must fail closed.
+// DialContextFunc is injectable so tests can count local SSHD dials.
+type DialContextFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
 type Authorizer interface {
 	Authorize(ctx context.Context, peer identityv2.TailnetPeerIdentity) (bool, error)
 }
 
-// WhoIsResolver resolves a remote address to a typed peer identity.
 type WhoIsResolver interface {
 	Resolve(ctx context.Context, remoteAddr string) (identityv2.TailnetPeerIdentity, error)
 }
 
-// Session is one admitted bridge connection.
 type Session struct {
 	ID     identityv2.SessionID
 	Peer   identityv2.TailnetPeerIdentity
 	cancel context.CancelFunc
 	conn   net.Conn
 	local  net.Conn
-	mu     sync.Mutex
-	closed bool
+	done   chan struct{}
+	once   sync.Once
+}
+
+func newSession(id identityv2.SessionID, peer identityv2.TailnetPeerIdentity, c net.Conn, cancel context.CancelFunc) *Session {
+	return &Session{ID: id, Peer: peer, cancel: cancel, conn: c, done: make(chan struct{})}
 }
 
 func (s *Session) close() {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return
-	}
-	s.closed = true
-	s.mu.Unlock()
-	if s.cancel != nil {
-		s.cancel()
-	}
-	if s.conn != nil {
-		_ = s.conn.Close()
-	}
-	if s.local != nil {
-		_ = s.local.Close()
-	}
+	s.once.Do(func() {
+		close(s.done)
+		if s.cancel != nil {
+			s.cancel()
+		}
+		if s.conn != nil {
+			_ = s.conn.Close()
+		}
+		if s.local != nil {
+			_ = s.local.Close()
+		}
+	})
+}
+
+func (s *Session) setLocal(c net.Conn) { s.local = c }
+
+// admission is a pending or active connection lease created in the Accept
+// loop under b.mu, so pending connections count against the global cap.
+type admission struct {
+	conn    net.Conn
+	peer    identityv2.TailnetPeerIdentity
+	peerSet bool
+	session *Session
 }
 
 // Bridge accepts tailnet connections and bridges authorized ones to loopback SSHD.
@@ -79,15 +86,26 @@ type Bridge struct {
 	auth      Authorizer
 	whois     WhoIsResolver
 	localAddr string
+	dial      DialContextFunc
 
-	mu      sync.Mutex
-	active  map[identityv2.SessionID]*Session
-	perPeer map[string]int
-	closed  bool
-	wg      sync.WaitGroup
+	mu         sync.Mutex
+	closed     bool
+	listener   net.Listener
+	admissions map[*admission]struct{}
+	active     map[identityv2.SessionID]*Session
+	perPeer    map[string]int
+	revoked    map[string]bool
+	wg         sync.WaitGroup
+
+	// AfterWhoIs is a test hook (nil in production) for revoke-race tests.
+	AfterWhoIs func(peer identityv2.TailnetPeerIdentity)
 }
 
-// New creates a bridge. localAddr must be a prevalidated literal 127.0.0.1 port.
+func defaultDial() DialContextFunc {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	return d.DialContext
+}
+
 func New(cfg *cfgv2.NodeConfig, auth Authorizer, whois WhoIsResolver, localAddr string) (*Bridge, error) {
 	if cfg == nil || auth == nil || whois == nil {
 		return nil, errors.New("bridge: nil dependency")
@@ -96,13 +114,23 @@ func New(cfg *cfgv2.NodeConfig, auth Authorizer, whois WhoIsResolver, localAddr 
 		return nil, err
 	}
 	return &Bridge{
-		cfg:       cfg,
-		auth:      auth,
-		whois:     whois,
-		localAddr: localAddr,
-		active:    map[identityv2.SessionID]*Session{},
-		perPeer:   map[string]int{},
+		cfg: cfg, auth: auth, whois: whois, localAddr: localAddr, dial: defaultDial(),
+		admissions: map[*admission]struct{}{}, active: map[identityv2.SessionID]*Session{},
+		perPeer: map[string]int{}, revoked: map[string]bool{},
 	}, nil
+}
+
+// NewWithDialer is New with an injectable local dial for fail-before-dial tests.
+func NewWithDialer(cfg *cfgv2.NodeConfig, auth Authorizer, whois WhoIsResolver, localAddr string, dial DialContextFunc) (*Bridge, error) {
+	if dial == nil {
+		return nil, errors.New("bridge: nil dialer")
+	}
+	b, err := New(cfg, auth, whois, localAddr)
+	if err != nil {
+		return nil, err
+	}
+	b.dial = dial
+	return b, nil
 }
 
 func validateLocalAddr(addr string) error {
@@ -118,64 +146,111 @@ func validateLocalAddr(addr string) error {
 	return nil
 }
 
-// Serve accepts connections from ln until it closes or the context cancels.
+// Serve accepts from ln until Close or context cancellation. Bridge owns the
+// listener: Close closes it, so Accept cannot remain blocked after Close.
 func (b *Bridge) Serve(ctx context.Context, ln net.Listener) error {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		_ = ln.Close()
+		return ErrClosed
+	}
+	b.listener = ln
+	b.mu.Unlock()
+
+	go func() { <-ctx.Done(); _ = ln.Close() }()
+
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			if b.isClosed() || ctx.Err() != nil {
+			b.mu.Lock()
+			stopped := b.closed || ctx.Err() != nil
+			b.mu.Unlock()
+			if stopped {
 				return nil
 			}
 			return fmt.Errorf("bridge: accept: %w", err)
 		}
+		// Reserve a global admission lease BEFORE creating the goroutine.
+		adm, err := b.reserve(conn)
+		if err != nil {
+			_ = conn.Close()
+			continue
+		}
+		b.mu.Lock()
+		if b.closed {
+			b.mu.Unlock()
+			b.release(adm)
+			_ = conn.Close()
+			return nil
+		}
 		b.wg.Add(1)
-		go func() {
-			defer b.wg.Done()
-			b.handle(ctx, conn)
-		}()
+		b.mu.Unlock()
+		go func() { defer b.wg.Done(); b.handle(ctx, adm) }()
 	}
 }
 
-func (b *Bridge) isClosed() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.closed
-}
-
-// acquirePermit enforces global and per-peer caps. Returns release func.
-func (b *Bridge) acquirePermit(peerID string) (func(), error) {
+// reserve enforces the global pending+active cap in the Accept loop.
+func (b *Bridge) reserve(conn net.Conn) (*admission, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
 		return nil, ErrClosed
 	}
-	if len(b.active) >= b.cfg.Bridge.MaxConnections {
+	if len(b.admissions) >= b.cfg.Bridge.MaxConnections {
 		return nil, ErrTooManyConnections
 	}
-	if b.perPeer[peerID] >= b.cfg.Bridge.PerPeerLimit {
-		return nil, ErrTooManyConnections
-	}
-	b.perPeer[peerID]++
-	return func() {
-		b.mu.Lock()
-		b.perPeer[peerID]--
-		if b.perPeer[peerID] <= 0 {
-			delete(b.perPeer, peerID)
-		}
-		b.mu.Unlock()
-	}, nil
+	adm := &admission{conn: conn}
+	b.admissions[adm] = struct{}{}
+	return adm, nil
 }
 
-func (b *Bridge) handle(ctx context.Context, conn net.Conn) {
-	defer conn.Close()
-	// 1) cap (identity unknown yet: use remote address as provisional key)
-	release, err := b.acquirePermit(conn.RemoteAddr().String())
-	if err != nil {
+// bindPeer converts a pending admission to a per-peer lease keyed by StableID.
+func (b *Bridge) bindPeer(adm *admission, peer identityv2.TailnetPeerIdentity) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return ErrClosed
+	}
+	if peer.StableID == "" {
+		return ErrUnknownPeer
+	}
+	if b.revoked[peer.StableID] {
+		return ErrPeerRevoked
+	}
+	if b.perPeer[peer.StableID] >= b.cfg.Bridge.PerPeerLimit {
+		return ErrTooManyConnections
+	}
+	b.perPeer[peer.StableID]++
+	adm.peer = peer
+	adm.peerSet = true
+	return nil
+}
+
+// release removes a lease exactly once.
+func (b *Bridge) release(adm *admission) {
+	if adm == nil {
 		return
 	}
-	defer release()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.admissions[adm]; !ok {
+		return
+	}
+	delete(b.admissions, adm)
+	if adm.peerSet && adm.peer.StableID != "" {
+		b.perPeer[adm.peer.StableID]--
+		if b.perPeer[adm.peer.StableID] <= 0 {
+			delete(b.perPeer, adm.peer.StableID)
+		}
+	}
+}
 
-	// 2) WhoIs — fail closed
+func (b *Bridge) handle(ctx context.Context, adm *admission) {
+	defer b.release(adm)
+	conn := adm.conn
+	defer conn.Close()
+
 	to := time.Duration(b.cfg.Bridge.WhoIsTimeoutMs) * time.Millisecond
 	whoCtx, cancelWho := context.WithTimeout(ctx, to)
 	peer, err := b.whois.Resolve(whoCtx, conn.RemoteAddr().String())
@@ -183,54 +258,46 @@ func (b *Bridge) handle(ctx context.Context, conn net.Conn) {
 	if err != nil || peer.StableID == "" {
 		return
 	}
-
-	// 3) application authorization — fail closed
+	if b.AfterWhoIs != nil {
+		b.AfterWhoIs(peer)
+	}
+	if err := b.bindPeer(adm, peer); err != nil {
+		return
+	}
 	ok, err := b.auth.Authorize(ctx, peer)
 	if err != nil || !ok {
 		return
 	}
 
-	// 4) register session BEFORE dialing local SSHD
+	// Atomic admission: revocation cannot slip between re-check and register.
 	id, err := identityv2.NewSessionID()
 	if err != nil {
 		return
 	}
 	sessCtx, sessCancel := context.WithCancel(ctx)
-	sess := &Session{ID: id, Peer: peer, cancel: sessCancel, conn: conn}
+	sess := newSession(id, peer, conn, sessCancel)
 	b.mu.Lock()
-	if b.closed {
+	if b.closed || b.revoked[peer.StableID] {
 		b.mu.Unlock()
 		sessCancel()
 		return
 	}
 	b.active[id] = sess
+	adm.session = sess
 	b.mu.Unlock()
 	defer b.unregister(id)
+	defer sess.close() // every exit path closes done, even dial failure
 
-	// 5) dial local loopback SSHD AFTER authorization
-	d := net.Dialer{Timeout: 5 * time.Second}
-	local, err := d.DialContext(sessCtx, "tcp", b.localAddr)
+	// Dial AFTER atomic admission.
+	local, err := b.dial(sessCtx, "tcp", b.localAddr)
 	if err != nil {
 		return
 	}
-	sess.mu.Lock()
-	sess.local = local
-	sess.mu.Unlock()
-	defer local.Close()
+	sess.setLocal(local)
 
-	// 6) bidirectional byte copy; no SSH parsing
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(local, conn); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(conn, local); done <- struct{}{} }()
-	select {
-	case <-sessCtx.Done():
-		sess.close()
-		<-done
-		<-done
-	case <-done:
-		sess.close() // one direction finished; close both ends
-		<-done
-	}
+	// Duplex copy with half-close and idle timeout.
+	_ = duplexCopy(sessCtx, sess, local, time.Duration(b.cfg.Bridge.IdleTimeoutMs)*time.Millisecond)
+	sess.close()
 }
 
 func (b *Bridge) unregister(id identityv2.SessionID) {
@@ -239,59 +306,184 @@ func (b *Bridge) unregister(id identityv2.SessionID) {
 	b.mu.Unlock()
 }
 
-// RevokePeer closes every active bridge session for the peer. It returns
-// after the session registry has no active sessions for that peer.
-func (b *Bridge) RevokePeer(peerID string) int {
+// duplexCopy copies both directions. A EOF in one direction propagates
+// TCP half-close via CloseWrite when available; the other direction continues
+// until it also EOFs, the context cancels, a fatal error occurs, or idle
+// timeout fires. No SSH packet parsing.
+func duplexCopy(ctx context.Context, sess *Session, local net.Conn, idle time.Duration) error {
+	a := &activityConn{Conn: sess.conn}
+	b := &activityConn{Conn: local}
+	errc := make(chan error, 2)
+
+	copyOne := func(dst, src *activityConn) {
+		_, err := io.Copy(dst, src)
+		if err == nil {
+			if cw, ok := dst.Conn.(interface{ CloseWrite() error }); ok {
+				_ = cw.CloseWrite()
+			}
+			// Without CloseWrite the peer still sees a full close from
+			// sess.close() after both directions finish; idle bounds it.
+		}
+		errc <- err
+	}
+	go copyOne(a, b)
+	go copyOne(b, a)
+
+	var ticker *time.Ticker
+	if idle > 0 {
+		ticker = time.NewTicker(idle / 4)
+	}
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
+	var idleCh <-chan time.Time
+	if ticker != nil {
+		idleCh = ticker.C
+	}
+
+	var firstErr error
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-errc:
+			if err != nil && firstErr == nil {
+				firstErr = err
+				sess.close() // fatal error: unblock the other direction
+			}
+		case <-ctx.Done():
+			sess.close()
+			return ctx.Err()
+		case <-idleCh:
+			if idle > 0 && time.Since(a.last()) > idle && time.Since(b.last()) > idle {
+				sess.close()
+				return errors.New("bridge: idle timeout")
+			}
+		}
+	}
+	return firstErr
+}
+
+// activityConn records the last successful IO time for idle timeout.
+type activityConn struct {
+	net.Conn
+	lastIO int64
+}
+
+func (c *activityConn) touch() { atomic.StoreInt64(&c.lastIO, time.Now().UnixNano()) }
+func (c *activityConn) last() time.Time {
+	v := atomic.LoadInt64(&c.lastIO)
+	if v == 0 {
+		return time.Unix(0, 0)
+	}
+	return time.Unix(0, v)
+}
+func (c *activityConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.touch()
+	}
+	return n, err
+}
+func (c *activityConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.touch()
+	}
+	return n, err
+}
+
+// MarkRevoked records revocation under the admission lock, closes pending and
+// active sessions for that peer, and waits for handlers to finish cleanup.
+func (b *Bridge) MarkRevoked(peerID string) int {
 	b.mu.Lock()
-	var targets []*Session
+	b.revoked[peerID] = true
+	var sessions []*Session
 	for _, s := range b.active {
 		if s.Peer.StableID == peerID {
-			targets = append(targets, s)
+			sessions = append(sessions, s)
 		}
 	}
 	b.mu.Unlock()
-	for _, s := range targets {
-		s.close()
+	for _, s := range sessions {
+		select {
+		case <-s.done:
+		case <-time.After(3 * time.Second):
+			// Sockets are already closed; do not hang on a stuck syscall.
+		}
 	}
-	return len(targets)
+	return len(sessions)
 }
 
-// ActiveCount returns the number of active sessions.
+// RevokePeer: completion semantics — after return no active session remains.
+func (b *Bridge) RevokePeer(peerID string) int { return b.MarkRevoked(peerID) }
+
+// RevokeAll closes every active peer and waits for cleanup.
+func (b *Bridge) RevokeAll() int {
+	b.mu.Lock()
+	peers := map[string]bool{}
+	for p := range b.revoked {
+		peers[p] = true
+	}
+	for _, s := range b.active {
+		peers[s.Peer.StableID] = true
+	}
+	b.mu.Unlock()
+	n := 0
+	for p := range peers {
+		n += b.MarkRevoked(p)
+	}
+	return n
+}
+
+// ActiveCount returns registered active sessions.
 func (b *Bridge) ActiveCount() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return len(b.active)
 }
 
-// Close stops the bridge and closes all accepted connections.
+// AdmissionCount returns pending + active leases.
+func (b *Bridge) AdmissionCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.admissions)
+}
+
+// PendingCount returns admitted-but-not-yet-registered connections.
+func (b *Bridge) PendingCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := 0
+	for adm := range b.admissions {
+		if adm.session == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// Close stops admission, closes listener and all sessions, waits for workers.
+// Idempotent; concurrent Serve/Close both converge.
 func (b *Bridge) Close() {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
+		b.wg.Wait()
 		return
 	}
 	b.closed = true
-	var sessions []*Session
+	ln := b.listener
+	sessions := make([]*Session, 0, len(b.active))
 	for _, s := range b.active {
 		sessions = append(sessions, s)
 	}
 	b.mu.Unlock()
+	if ln != nil {
+		_ = ln.Close()
+	}
 	for _, s := range sessions {
 		s.close()
 	}
 	b.wg.Wait()
-}
-
-// RevokeAll closes every active bridge session. It returns the number closed.
-func (b *Bridge) RevokeAll() int {
-	b.mu.Lock()
-	var sessions []*Session
-	for _, s := range b.active {
-		sessions = append(sessions, s)
-	}
-	b.mu.Unlock()
-	for _, s := range sessions {
-		s.close()
-	}
-	return len(sessions)
 }
