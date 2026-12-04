@@ -3,14 +3,15 @@
 - 日期：2026-12-05
 - 分支：`v2`（本地；`origin/v2` 未推送，仍为基线 `98c27fe`）
 - 基线（加固开始）：`98c27fe`（= origin/v2）
-- 代码最终 HEAD：`2d943d4`
+- 代码最终 HEAD：`eebcff7`（Stage H 后的 WSL 修复/证据提交；本报告提交在其后）
 - 依据：`03-V2-HARDENING-AND-COMPLETION-PLAN.md` Stage A–H
 - **最终判定：`PoC GO / Production NO-GO`**
 
 > 结论先行：核心数据面/授权/配置/Controller argv 的加固已完成并有单元/模型证据，
-> PoC 可继续使用；但 Windows 标准用户无法启动 Win32-OpenSSH `sshd`（绑定端口
-> Permission denied）、产品配置下的 exec/PTY 未用非 root 用户复测、热撤销/状态
-> CLI 未实现、race 门禁未在本机执行——因此不能给 `Production Candidate: GO`。
+> PoC 可继续使用；且已在 WSL Ubuntu 上跑通当前代码的全仓 race 与产品配置
+> exec+PTY E2E。但 Windows 标准用户仍无法启动 Win32-OpenSSH `sshd`（绑定端口
+> Permission denied）、热撤销/状态 CLI 未实现、远程 tailnet Node 的加固后 E2E
+> 未复测——因此不能给 `Production Candidate: GO`。
 
 ## 1. 分支、基线、提交
 
@@ -18,7 +19,7 @@
 |---|---|
 | 工作分支 | `v2` |
 | 基线 HEAD | `98c27fe evidence: archive ssh -G default vs generated PQ-only config` |
-| 最终代码 HEAD | `2d943d4 ci: add v2 hardening gates (race/fuzz/TLC) and gofmt fixes` |
+| 最终代码 HEAD | `eebcff7 evidence: record WSL full race and controller exec+PTY E2E`（含其前的 WSL 修复提交） |
 | `main` | `985d2ce`（与 `origin/main` 一致，未改动） |
 
 提交序列（`main..v2` 的加固段）：
@@ -35,6 +36,9 @@
 | `04b90d1` | F/G | `OutboundAll v2 node run` 接入 Stage E runtime；手工 PreAuthKey 登记闭环文档 |
 | `fc2df4f` | G | TLA+ 模型按 admission/revoke 对齐；证据 manifest 归档；A08/分级勘误 |
 | `2d943d4` | H | CI v2 门禁：Linux race、bounded fuzz、TLC；gofmt 修正 |
+| `408339d` | H/修复 | WSL E2E 抓到 `ssh` 目标被写成 `host:port`（双重端口）→ 改为裸主机；E2E 增加 PTY shell |
+| `3314cc1` | H/修复 | WSL race 抓到 `enrollv2.Save` 与 `Revoke` 的 map 竞态→ Save 持 RLock 序列化 Validate+Marshal |
+| `eebcff7` | H/证据 | WSL 全仓 `go test -race ./...` PASS（19 包）+ Controller exec+PTY E2E PASS 日志归档 |
 | 本报告提交 | Final | `docs/V2_HARDENING_REPORT.md`（docs-only，无代码变更） |
 
 ## 2. v1 保持
@@ -79,7 +83,7 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | C Canonical config | ✅ 完成 | `97a1b3a` | `internal/configv2/config.go`, `migrate.go`, `internal/config/v2/config.go` |
 | D Controller PQ + pin | ✅ 完成 | `ff551fe`, `12c4880` | `internal/controller/v2/sshcmd.go`, `registry.go`, `internal/sshpolicy/v2/policy.go` |
 | E Node runtime | ✅ 完成 | `680594e` | `internal/node/v2/runtime.go`, `runtime_test.go`, `internal/platform/harden_*.go` |
-| F Controller CLI + node CLI | ✅ 完成（代码/单元） | `2956782`, `04b90d1` | `internal/cli/v2.go`, `internal/controller/v2/run.go`, `run_test.go`, `run_e2e_test.go` |
+| F Controller CLI + node CLI | ✅ 完成（WSL 真机 exec+PTY PASS） | `2956782`, `04b90d1` | `internal/cli/v2.go`, `internal/controller/v2/run.go`, `run_test.go`, `run_e2e_test.go` |
 | G PQ/Formal/证据/报告 | ✅ 完成 | `fc2df4f` | `formal/OutboundAllV2.tla`, `.cfg`, `README.md`, `docs/v2-evidence/manifest.md`, `docs/V2_ENROLLMENT_CLOSURE.md`, `docs/V2_IMPLEMENTATION_REPORT.md`（勘误） |
 | H CI 门禁 | ✅ 配置完成；CI 未实际运行 | `2d943d4` | `.github/workflows/ci.yml` |
 
@@ -176,7 +180,8 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | `gofmt -l .`（改后） | 空输出 = PASS | 修了 `internal/bridge/v2/hardening_test.go`、`internal/configv2/migrate_test.go` 两处历史格式 |
 | `go vet ./...` | PASS（无输出） | 本机 go1.27.4 windows/amd64 |
 | `go test ./... -count=1` | PASS（23 包） | 含全部 v1 包 + v2 包 |
-| `go test -race ./...`（本机） | **BLOCKED**：`-race requires cgo`，本机无 gcc/cgo | CI `v2-hardening` job 在 ubuntu-latest 执行；历史 102 race 日志见 `docs/v2-evidence/tests/v2-race.log` |
+| `go test -race ./...`（WSL Ubuntu，Go 1.27.4） | **PASS**（19 个有测试包，exit 0） | `docs/v2-evidence/tests/v2-race-20261205.log`；本机 Windows 因无 cgo 不能跑，CI 也有同一门禁 |
+| `go test ./internal/controller/v2 -run TestControllerExecEndToEnd -v`（WSL） | **PASS**（0.64s） | 真实产品 `GenerateSSHDConfig`（`PermitRootLogin no`）+ 非 root 用户 + exec + PTY shell；`docs/v2-evidence/tests/v2-controller-e2e-20261205.log` |
 | `go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzValidateLocalAddr$' -fuzztime 15s` | PASS，653,167 execs | 16.166s |
 | `go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzPeerIdentityFailClosed$' -fuzztime 15s` | PASS，1,693,798 execs | 15.239s |
 | TLC 2.16（tla2tools v1.7.1） | PASS：28450 states generated / 3501 distinct / depth 19 / exit 0 | `formal/TLC-OutboundAllV2.log` |
@@ -218,6 +223,20 @@ Cannot bind any address.
   Windows sshd 可用。
 - 若要产品化 Windows Node，需要：服务/特权安装（违背零管理员目标），或
   改用用户态 SSH server，或接受 Windows 仅作为 Controller/客户端。
+
+### 7.4 WSL Ubuntu（2026-12-05，当前代码的真机补充证据）
+
+- 环境：WSL Ubuntu，Go 1.27.4（toolchain），OpenSSH 10.2p1，gcc 15.2。
+- `go test -race ./...`：19 个有测试包全部 `ok`，exit=0
+  （`docs/v2-evidence/tests/v2-race-20261205.log`）。
+- `TestControllerExecEndToEnd`：用产品 `GenerateSSHDConfig` 生成
+  `PermitRootLogin no` 配置，以非 root 用户 `takomi` 启动真实 sshd，
+  `Session.Exec` 与 `Session.Shell`（PTY）均 PASS
+  （`docs/v2-evidence/tests/v2-controller-e2e-20261205.log`）。
+- 该轮还抓到并修复两个真实缺陷：`BuildSSHArgs` 把 `host:port` 当目标主机
+  （应为裸 host + `-p`）；`enrollv2.Save` 与并发 `Revoke` 的 map data race
+  （Save 现在持 RLock 序列化 Validate+Marshal）。
+- 该 E2E 是同一主机的 loopback sshd，**不是**远程 tailnet Node 的端到端。
 
 ## 8. PQ 证据（精确边界）
 
@@ -272,16 +291,20 @@ Cannot bind any address.
    `Permission denied`（本机 Win32-OpenSSH 10.4 与随机高端口实测）。因此
    Windows Node 的完整 sshd+tsnet+bridge 真机 E2E、A08 Windows 对等项、
    `OutboundAll v2 node run` 在 Windows 的成功路径全部 BLOCKED。
-2. **本机 `go test -race`**：`-race requires cgo`，本机无 gcc；CI Linux job
-   已配置但**尚未实际运行**（未 push）。
-3. **产品配置下的 exec/PTY 复测**：102 旧配置是 `PermitRootLogin prohibit-password`
-   + root；产品配置为 `PermitRootLogin no`，需非 root 用户环境重跑。
+2. **Windows 本机 `go test -race`**：`-race requires cgo`，本机无 gcc/cgo；
+   WSL Ubuntu 已跑全仓 race PASS（`docs/v2-evidence/tests/v2-race-20261205.log`），
+   CI Linux job 也已配置，但本机 Windows 这一条仍不能算 PASS。
+3. **产品配置下的 exec/PTY 复测（102 Node 语境）**：102 旧配置是
+   `PermitRootLogin prohibit-password` + root；产品配置为 `PermitRootLogin no`，
+   该条仍为 PARTIAL。注：WSL 2026-12-05 已用产品配置 + 非 root 用户跑通
+   Controller 的 exec+PTY E2E（见 §7.4），但那是同机 loopback，不是 102/tailnet
+   Node 的复测。
 
 ### UNVERIFIED
 
 1. Stage A–F 加固后的 WireGuard hybrid 双端证据（只有 2026-12-04 历史日志）。
-2. `OutboundAll v2 controller` CLI 对真实产品 sshd 的 exec/shell E2E
-   （本机 sshd 无法绑定；Linux CI 的 E2E 测试在缺 sshd 时会 skip，不产生 PASS）。
+2. 远程 tailnet Node 的加固后 Controller exec/shell E2E（WSL loopback E2E 已 PASS，
+   但没有跨 tailnet 的远程节点复测）。
 3. Windows 加固后宿主状态 before/after 快照（只有 bridge-only v2node 历史快照）。
 4. A15 revoke 延迟 p50/p95/max 批量统计（只有单例端到端 + 单测）。
 
@@ -315,7 +338,7 @@ Cannot bind any address.
 | A15 | PARTIAL | 单例端到端 revoke + 单测；p50/p95 未测 |
 | A16 | PASS（历史） | kill v2node 后客户端连接关闭 |
 | A17 | PASS(model) | 新模型 10 不变量 TLC PASS（28450/3501/depth19） |
-| A18 | PASS(historical) + 本机 fuzz PASS；race BLOCKED | 2026-12-04 race/fuzz 日志 + 本机 fuzz 653k/1.69M execs；本机 race 无 cgo |
+| A18 | PASS（WSL race + 本机 fuzz） | 2026-12-05 WSL `go test -race ./...` 19 包 exit 0；本机 fuzz 653k/1.69M execs；历史 102 race/fuzz 日志另存 |
 | A19 | PASS | 全仓 `hskey-auth-*` 真实 key 0 命中；typed secret 不可序列化 |
 | A20 | PASS | v1 全量 go test 通过；main 未改 |
 
@@ -341,12 +364,14 @@ Cannot bind any address.
    这直接违背 v2 的核心目标“Windows 标准用户、无 UAC/TUN/服务”。需要产品
    决策：服务/特权安装（放弃零管理员）、换用户态 SSH server，或 Windows
    只做 Controller。
-2. **产品配置下的 exec/PTY 与 v2 Controller CLI 真机 E2E 未验证**（A08
-   PARTIAL、Linux E2E 未跑）；只靠单元测试不能称 Production GO。
+2. **产品配置下的 102 Node exec/PTY 复测**：A08 仍为 PARTIAL（旧证据用
+   `PermitRootLogin prohibit-password` + root）。WSL 2026-12-05 已用产品配置 +
+   非 root 用户跑通 Controller exec+PTY（§7.4），但缺 102/tailnet Node 的复测；
+   只靠单元测试/同机 loopback 不能称 Production GO。
 3. **热撤销/状态/enrollment 自动化缺失**：`v2 node revoke|status` 未实现，
    registry 修改需手工 JSON + 重启；Headscale API 未接入。
-4. **race 门禁未在本机执行**，CI 虽已配置但未实际运行；当前只能给出
-   “CI 配置完成”，不能给出“CI 通过”。
+4. **远程 tailnet Node 的加固后 E2E 未复测**：只有 2026-12-04 历史日志与同机
+   WSL loopback E2E；CI 配置已加但未实际运行。
 5. TLA+ 只是有界模型检查，不是 Go 精化证明；安全保证边界见
    `docs/SECURITY_ASSURANCE.md`。
 
@@ -355,8 +380,9 @@ Cannot bind any address.
 - [ ] 在 Windows 上以目标部署方式（服务/特权或获批的用户态替代）跑通
       `v2 node run` + 真实 sshd + Controller exec/shell，并提供日志；
 - [ ] 用非 root OS 用户在产品生成的 `sshd_config`（`PermitRootLogin no`）下
-      重跑 A08 exec/PTY；
-- [ ] 在 Linux 真机/CI 实际跑 `go test -race ./...`、bounded fuzz、TLC 全绿；
+      重跑 102/tailnet Node 的 A08 exec/PTY；
+- [ ] 在 Linux CI 实际跑 `go test -race ./...`、bounded fuzz、TLC 全绿
+      （WSL 本机已 PASS，CI 运行记录仍缺）；
 - [ ] 完成 `v2 node status|revoke` 与 enrollment 自动化（至少热撤销）；
 - [ ] 重新采集 Stage A–F 后的双端 hybrid 证据（或证明依赖未变并接受历史证据）。
 
