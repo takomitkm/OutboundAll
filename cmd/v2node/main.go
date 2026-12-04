@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	v2bridge "github.com/takomitkm/outboundall/internal/bridge/v2"
 	cfgv2 "github.com/takomitkm/outboundall/internal/config/v2"
@@ -44,6 +45,7 @@ func main() {
 		registryPath = flag.String("registry", "", "v2 application registry path")
 		authKey      = flag.String("authkey", os.Getenv("TS_AUTHKEY"), "short-lived enrollment key (env preferred)")
 		verbose      = flag.Bool("v", false, "verbose tsnet logging (acceptance evidence)")
+		revokeAfter  = flag.Duration("revoke-after", 0, "test-only: application revoke (close all bridge sessions) after this delay")
 	)
 	flag.Parse()
 	if *configPath == "" || *registryPath == "" {
@@ -102,6 +104,14 @@ func main() {
 			log.Printf("serve: %v", err)
 		}
 	}()
+
+	if *revokeAfter > 0 {
+		go func() {
+			time.Sleep(*revokeAfter)
+			n := bridge.RevokeAll()
+			log.Printf("REVOKE_ALL_CLOSED=%d", n)
+		}()
+	}
 
 	<-ctx.Done()
 	bridge.Close()

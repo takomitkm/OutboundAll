@@ -83,7 +83,7 @@
 | A12 | UNVERIFIED | pre-v1.106 peer 降级负测未做 |
 | A13 | PASS(环境) | 两端 netcheck `udp=false`、DERP region 900 承载，SSH 会话经该路径完成；hybrid 握手证据同时存在 |
 | A14 | UNVERIFIED | 网络中断恢复未跑 |
-| A15 | PARTIAL | 应用 revoke 单测；延迟 p50/p95 未测 |
+| A15 | PASS(端到端 1 例) | 活跃 SSH 会话期间应用层 revoke（bridge.RevokeAll）→ `REVOKE_ALL_CLOSED=1`，客户端立即断开；延迟 p50/p95 未批量测 |
 | A16 | PASS | 活跃 SSH 长会话期间 kill v2node → 客户端立即 `Connection closed by remote host`，会话终止 |
 | A17 | PASS | TLC 实测：1758 states / depth 19 / 7 不变量全过（formal/TLC-OutboundAllV2.log） |
 | A18 | BLOCKED | race 无 gcc；fuzz 未实现 |
