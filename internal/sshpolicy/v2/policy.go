@@ -83,7 +83,6 @@ type SSHDConfigParams struct {
 	AuthorizedKeys string
 	PidFile        string
 	AllowUsers     string
-	SubsystemSFTP  string // path on Windows; "internal-sftp" on Unix
 	UsePAM         bool
 }
 
@@ -107,6 +106,8 @@ func GenerateSSHDConfig(p SSHDConfigParams) string {
 		"AllowTcpForwarding no",
 		"PermitTunnel no",
 		"GatewayPorts no",
+		"PermitUserRC no",
+		"PermitUserEnvironment no",
 		"KexAlgorithms " + KEXList(),
 		"LogLevel INFO",
 	}
@@ -116,10 +117,6 @@ func GenerateSSHDConfig(p SSHDConfigParams) string {
 	if p.UsePAM {
 		lines = append(lines, "UsePAM no")
 	}
-	sub := strings.TrimSpace(p.SubsystemSFTP)
-	if sub == "" {
-		sub = "internal-sftp"
-	}
-	lines = append(lines, "Subsystem sftp "+sub)
+	// Product scope is Shell / PTY / exec only: no SFTP subsystem.
 	return strings.Join(lines, "\n") + "\n"
 }

@@ -43,7 +43,7 @@ func TestCheckClientKEX(t *testing.T) {
 func TestGenerateSSHDConfig(t *testing.T) {
 	cfg := GenerateSSHDConfig(SSHDConfigParams{
 		Port: "19022", HostKey: "keys/host_ed25519", AuthorizedKeys: "keys/authorized_keys",
-		PidFile: "state/sshd.pid", AllowUsers: "outboundall", SubsystemSFTP: "internal-sftp",
+		PidFile: "state/sshd.pid", AllowUsers: "outboundall",
 	})
 	for _, want := range []string{
 		"ListenAddress 127.0.0.1", "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512",
