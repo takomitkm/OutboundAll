@@ -80,9 +80,9 @@
 | A09 | PASS | 真机 `ssh -vvv`：`kex: algorithm: mlkem768x25519-sha256`；服务端 `sshd -T` 生效值仅 PQ 两种算法（docs/v2-evidence/sshd-effective-kex.txt） |
 | A10 | PASS | 双端日志均有 `handshake initiation (hybrid)` + `handshake response (hybrid)`（docs/v2-evidence/v2node-server.log / forwarder-client.log）；两端 netcheck `udp=false` |
 | A11 | PASS | 139 已升级 Headscale v0.29.8（release note 确认 capability fix） |
-| A12 | UNVERIFIED | pre-v1.106 peer 降级负测未做 |
+| A12 | UNVERIFIED | 环境无独立 pre-v1.106 peer；配置层版本 gate 已有测试，但 WireGuard 实际降级/拒绝行为未实测（需专门旧版节点） |
 | A13 | PASS(环境) | 两端 netcheck `udp=false`、DERP region 900 承载，SSH 会话经该路径完成；hybrid 握手证据同时存在 |
-| A14 | UNVERIFIED | 网络中断恢复未跑 |
+| A14 | PASS | 139 上 iptables 阻断本机 20s → 解封后 SSH 重连成功（`RECOVERY_OK`/`root`），docs/v2-evidence/ssh-recovery.log |
 | A15 | PASS(端到端 1 例) | 活跃 SSH 会话期间应用层 revoke（bridge.RevokeAll）→ `REVOKE_ALL_CLOSED=1`，客户端立即断开；延迟 p50/p95 未批量测 |
 | A16 | PASS | 活跃 SSH 长会话期间 kill v2node → 客户端立即 `Connection closed by remote host`，会话终止 |
 | A17 | PASS | TLC 实测：1758 states / depth 19 / 7 不变量全过（formal/TLC-OutboundAllV2.log） |
