@@ -46,6 +46,7 @@ working.
 | E-TEST-02 | `tests/v2-fuzz1.log`, `tests/v2-fuzz2.log` | bounded fuzz smoke, 250k+ executions | PASS (2026-12-04) |
 | E-TEST-03 | `tests/v2-race-20261205.log` | `go test -race ./...` on WSL Ubuntu (Go 1.27.4) after Stage A–F; 19 packages ok, exit 0 | PASS (2026-12-05, current code) |
 | E-TEST-04 | `tests/v2-controller-e2e-20261205.log` | `TestControllerExecEndToEnd`: real product `GenerateSSHDConfig` (`PermitRootLogin no`), non-root user, exec + PTY shell through strict PQ argv | PASS (2026-12-05, WSL) |
+| E-WIN-02 | `tests/v2-controller-e2e-windows-20261205.log` | **Same E2E on Windows**: real Win32-OpenSSH 10.4 portable package (complete copy, standard user, no `-D`), exec + PTY shell through strict PQ argv | **PASS (2026-12-05, Windows real sshd)** |
 | E-FORMAL-01 | `../formal/OutboundAllV2.tla`, `../formal/OutboundAllV2.cfg` | Stage A-aligned admission/revoke model incl. pending + LocalDial transition | PASS (model) |
 | E-FORMAL-02 | `../formal/TLC-OutboundAllV2.log` | TLC 2.16: 28450 states generated / 3501 distinct / depth 19 / exit 0 | PASS (model) |
 
@@ -119,6 +120,7 @@ d30dce6cd1bd6f8ef71e7a3cb3bb330b3738f7bb87e0c4c254ff5fed43e62a15  ssh/ssh-G-pq-c
 ed75f2dc535ac266fb4d027ab2d24f76c6b744d2bcff5293c895314f53d89cab  tests/v2-race.log
 d4ac445c3ff365c25a73657de7267d4dba523122e1b0edf6d7762104025df111  tests/v2-race-20261205.log
 91c1f6ceb6d6a1be87221adbb7f222bd164486c6820cb705bca225c25cb4e8b4  tests/v2-controller-e2e-20261205.log
+50a3dedf2fe7929b9f5b1ab196998e74cbaeb90765048485d3c2f42ef91bf3ee  tests/v2-controller-e2e-windows-20261205.log
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/before.integrity.txt
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/after.integrity.txt
 51f2c8ddb79bb444f55bdec9cec22173d9d7ce742eeab0ca5f15781d0ba32792  windows/snapshot-diff.txt
@@ -139,7 +141,8 @@ dc14d6f5710c2c6d0dd48bf25531d10e722bf86710c205648d1f97077027e7bf  windows/v2node
    Win32-OpenSSH `sshd.exe` cannot bind as an ordinary desktop user on this
    host (`Bind to port ... Permission denied`).
 4. The new `OutboundAll v2 controller` CLI has a real exec + PTY E2E PASS on
-   WSL Ubuntu against the product-generated sshd config (E-TEST-04), but no
-   end-to-end run against a remote tailnet Node after the hardening stages.
+   both WSL Ubuntu and **Windows** (real Win32-OpenSSH portable 10.4, standard
+   user) — E-TEST-04 / E-WIN-02. There is still no end-to-end run against a
+   remote tailnet Node after the hardening stages.
 5. TLC is bounded model checking (2 peers / 3 connections / 2 per peer), not
    a refinement proof of the Go implementation.

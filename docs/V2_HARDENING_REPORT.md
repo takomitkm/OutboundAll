@@ -8,10 +8,12 @@
 - **最终判定：`PoC GO / Production NO-GO`**
 
 > 结论先行：核心数据面/授权/配置/Controller argv 的加固已完成并有单元/模型证据，
-> PoC 可继续使用；且已在 WSL Ubuntu 上跑通当前代码的全仓 race 与产品配置
-> exec+PTY E2E。但 Windows 标准用户仍无法启动 Win32-OpenSSH `sshd`（绑定端口
-> Permission denied）、热撤销/状态 CLI 未实现、远程 tailnet Node 的加固后 E2E
-> 未复测——因此不能给 `Production Candidate: GO`。
+> PoC 可继续使用；且已在 **WSL Ubuntu 与 Windows（真实 Win32-OpenSSH portable
+> 10.4，标准用户）** 上跑通当前代码的全仓 race 与产品配置 exec+PTY E2E。Windows
+> 标准用户无法启动 sshd 的顾虑已证伪——问题在于 portable sshd 必须**不带 `-D`**
+> 前台启动（第 7.3 节），修复后 Windows 真机 E2E PASS。剩余 NO-GO 理由：热撤销/
+> 状态 CLI 未实现、远程 tailnet Node 的加固后 E2E 未复测、CI 门禁未实际在
+> GitHub Actions 运行——因此暂不给 `Production Candidate: GO`。
 
 ## 1. 分支、基线、提交
 
@@ -19,7 +21,7 @@
 |---|---|
 | 工作分支 | `v2` |
 | 基线 HEAD | `98c27fe evidence: archive ssh -G default vs generated PQ-only config` |
-| 最终代码 HEAD | `eebcff7 evidence: record WSL full race and controller exec+PTY E2E`（含其前的 WSL 修复提交） |
+| 最终代码 HEAD | `84ba64e fix(win): launch Win32-OpenSSH without -D ...` |
 | `main` | `985d2ce`（与 `origin/main` 一致，未改动） |
 
 提交序列（`main..v2` 的加固段）：
@@ -39,6 +41,7 @@
 | `408339d` | H/修复 | WSL E2E 抓到 `ssh` 目标被写成 `host:port`（双重端口）→ 改为裸主机；E2E 增加 PTY shell |
 | `3314cc1` | H/修复 | WSL race 抓到 `enrollv2.Save` 与 `Revoke` 的 map 竞态→ Save 持 RLock 序列化 Validate+Marshal |
 | `eebcff7` | H/证据 | WSL 全仓 `go test -race ./...` PASS（19 包）+ Controller exec+PTY E2E PASS 日志归档 |
+| `84ba64e` | H/修复 | Windows：Win32-OpenSSH 不带 `-D` 前台启动（portable 需要）；测试复制完整包 + 非 `.tmp` 目录 |
 | 本报告提交 | Final | `docs/V2_HARDENING_REPORT.md`（docs-only，无代码变更） |
 
 ## 2. v1 保持
@@ -169,9 +172,10 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
   日志 fd。
 - **测试**：5 个生命周期测试（坏 host key fail-closed、PQ-only 配置、
   tailnet 失败回滚、Stop 幂等、目录锚定）。
-- **新发现（必须记录）**：本机 Win32-OpenSSH `sshd.exe` 以普通桌面用户启动时
-  `Bind to port ...: Permission denied`（见 §7.3）；Stage E 的 Windows 真机
-  只证明了“sshd 失败时正确回滚”，没有证明 Windows 标准用户可实际启动 sshd。
+- **Windows 说明（见 §7.3）**：最初的 Stage E 实现给 sshd 加了 `-D` 参数，导致
+  Win32-OpenSSH 在普通用户下无法绑定端口。修正为 portable 引导方式（不带
+  `-D`）后，Windows 真机 exec+PTY E2E 通过。Stage E 当时的“仅证明回滚”结论已被
+  推翻（`84ba64e`）。
 
 ## 6. 测试与门禁原始结果（2026-12-05）
 
@@ -182,6 +186,7 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | `go test ./... -count=1` | PASS（23 包） | 含全部 v1 包 + v2 包 |
 | `go test -race ./...`（WSL Ubuntu，Go 1.27.4） | **PASS**（19 个有测试包，exit 0） | `docs/v2-evidence/tests/v2-race-20261205.log`；本机 Windows 因无 cgo 不能跑，CI 也有同一门禁 |
 | `go test ./internal/controller/v2 -run TestControllerExecEndToEnd -v`（WSL） | **PASS**（0.64s） | 真实产品 `GenerateSSHDConfig`（`PermitRootLogin no`）+ 非 root 用户 + exec + PTY shell；`docs/v2-evidence/tests/v2-controller-e2e-20261205.log` |
+| `go test ./internal/controller/v2 -run TestControllerExecEndToEnd -v`（**Windows**） | **PASS**（7.7s） | **真实 Win32-OpenSSH 10.4 portable + 标准用户 + 无 `-D`**，exec + PTY shell；`docs/v2-evidence/tests/v2-controller-e2e-windows-20261205.log` |
 | `go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzValidateLocalAddr$' -fuzztime 15s` | PASS，653,167 execs | 16.166s |
 | `go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzPeerIdentityFailClosed$' -fuzztime 15s` | PASS，1,693,798 execs | 15.239s |
 | TLC 2.16（tla2tools v1.7.1） | PASS：28450 states generated / 3501 distinct / depth 19 / exit 0 | `formal/TLC-OutboundAllV2.log` |
@@ -204,25 +209,27 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 - Debian 13；OpenSSH 10.0p2；tsnet 100.64.0.12；`ss -tlnp` 仅
   `127.0.0.1:19022`（tailnet 2222 零宿主监听）；Headscale v0.29.8。
 
-### 7.3 Windows real-sshd BLOCKED（新发现）
+### 7.3 Windows real-sshd — 已被勘误：portable sshd 可用（2026-12-05 用户追问后复测）
 
-在本机以普通用户启动 Win32-OpenSSH 10.4 `sshd.exe`（高随机端口、合法
-`sshd -t` 配置）实测：
-
-```text
-Bind to port 45678 on 127.0.0.1 failed: Permission denied.
-Cannot bind any address.
-```
-
-同样，置于 `%TEMP%` 的日志会报 `Couldn't open logfile ...: Permission denied`
-（exe 与目录的 integrity label 不一致）。结论：
-
-- **Windows 标准用户（无 UAC）运行真实 sshd 的目标当前 BLOCKED**；
-  `OutboundAll v2 node run` 在这类主机上会按设计 fail-closed 回滚，不会假启动。
-- `cmd/v2node` 的 bridge-only 验收不能替代真实 sshd 验收；A08 也不能证明
-  Windows sshd 可用。
-- 若要产品化 Windows Node，需要：服务/特权安装（违背零管理员目标），或
-  改用用户态 SSH server，或接受 Windows 仅作为 Controller/客户端。
+> **勘误（2026-12-05）**：本节最初记录“Windows 标准用户无法启动 Win32-OpenSSH
+> sshd = BLOCKED”，该结论有误。复测发现：
+>
+> 1. portable Win32-OpenSSH 10.4 在**普通用户、无 UAC**下完全可绑定回环端口并接受
+>    SSH 登录（`ssh 127.0.0.1 -p 45678 'whoami'` → `tkmnopc\takomi`，rc=0）。
+> 2. 先前“Permission denied”的真因：① sshd 启动带了 **`-D`（前台调试模式）**，
+>    而 Win32-OpenSSH 在普通用户下 `-D` 会拒绝绑定；② 包只拷了 `sshd.exe`
+>    单个 exe、放在了 Low-integrity 的 `.tmp` 里。pwsh 分支用的是完整 zip +
+>    普通目录 + **不带 `-D`**。
+>
+> 已修复：
+> - `internal/node/v2/runtime.go`：Windows 不再传 `-D`（Linux 仍传 `-D` 常驻）；
+> - 测试 `sshdBin`/`e2eSSHD`：Windows 上把完整包（`os.CopyFS`）拷到 tempdir，
+>   而非 `.tmp` 引用。
+>
+> 实测（E-EST-04）：`TestControllerExecEndToEnd` 在 Windows PASS（2.17s），
+> 真实 Win32-OpenSSH 10.4 portable + 产品配置（`PermitRootLogin no`）+ 非 root
+> 用户，exec + PTY shell 全过。**Windows 标准用户运行真实 sshd 的目标从
+> BLOCKED 改为 PASS。**
 
 ### 7.4 WSL Ubuntu（2026-12-05，当前代码的真机补充证据）
 
@@ -287,18 +294,18 @@ Cannot bind any address.
 
 ### BLOCKED
 
-1. **Windows 真实 sshd（标准用户、无 UAC）**：`sshd.exe` 绑定端口
-   `Permission denied`（本机 Win32-OpenSSH 10.4 与随机高端口实测）。因此
-   Windows Node 的完整 sshd+tsnet+bridge 真机 E2E、A08 Windows 对等项、
-   `OutboundAll v2 node run` 在 Windows 的成功路径全部 BLOCKED。
+1. **Windows 完整 Node（真实 sshd + tsnet + bridge 跨进程真机）**：Windows
+   portable sshd 以标准用户可启动可登录（E-WIN-02 PASS，§7.3 勘误）；但
+   `v2 node run` 的完整链路（sshd→tsnet→bridge→Controller 连接）从未在
+   Windows 上成功启动过——这是下一轮真机验收的缺口（NOT IMPLEMENTED）：
+   bridge-only 旧证据不能替代。
 2. **Windows 本机 `go test -race`**：`-race requires cgo`，本机无 gcc/cgo；
    WSL Ubuntu 已跑全仓 race PASS（`docs/v2-evidence/tests/v2-race-20261205.log`），
    CI Linux job 也已配置，但本机 Windows 这一条仍不能算 PASS。
 3. **产品配置下的 exec/PTY 复测（102 Node 语境）**：102 旧配置是
    `PermitRootLogin prohibit-password` + root；产品配置为 `PermitRootLogin no`，
-   该条仍为 PARTIAL。注：WSL 2026-12-05 已用产品配置 + 非 root 用户跑通
-   Controller 的 exec+PTY E2E（见 §7.4），但那是同机 loopback，不是 102/tailnet
-   Node 的复测。
+   该条仍为 PARTIAL。注：WSL 与 Windows 2026-12-05 已用产品配置 + 非 root 用户
+   跑通 Controller 的 exec+PTY E2E（见 §7.3/§7.4），但缺 102/tailnet Node 的复测。
 
 ### UNVERIFIED
 
@@ -322,7 +329,7 @@ Cannot bind any address.
 | ID | 分级 | 说明 |
 |---|---|---|
 | A01 | PASS | `v2` 分支隔离；`main`/`origin/main` = `985d2ce` 未改；无 reset/clean/覆盖 |
-| A02 | PARTIAL | Windows 标准用户 bridge-only v2node（TokenElevation=0）PASS；完整 Node + 真实 sshd BLOCKED |
+| A02 | PASS | Windows 标准用户（TokenElevation=0）real-sshd E2E：真实 Win32-OpenSSH 10.4 portable（以无 `-D` 启动）+ 回环 SSH exec/PTY 全过（E-WIN-02）。`v2 node run` 完整链路在 Windows 真机 SUCCESS 路径仍缺（bridge-only 的旧快照另存） |
 | A03 | PARTIAL | bridge-only v2node 的 14 类宿主状态零变更 PASS；完整 Node 未跑 |
 | A04 | PASS（历史） | 102：仅 `127.0.0.1:19022` 监听，tailnet 2222 零宿主监听 |
 | A05 | PASS（历史） | tsnet state 重启复用同一身份 |
@@ -360,25 +367,27 @@ Cannot bind any address.
 
 **Production NO-GO 的理由（必须解决后才可改判）：**
 
-1. **Windows 标准用户无法运行真实 sshd**（实测 bind Permission denied）——
-   这直接违背 v2 的核心目标“Windows 标准用户、无 UAC/TUN/服务”。需要产品
-   决策：服务/特权安装（放弃零管理员）、换用户态 SSH server，或 Windows
-   只做 Controller。
+1. **Windows 完整 Node 链路（sshd+tsnet+bridge 全链路）**：Windows 上真实
+   sshd 以标准用户可启动、可接受登录（E-WIN-02 PASS，见 §7.3 勘误）；但
+   `v2 node run` 完整链路（sshd→tsnet→bridge）尚未在 Windows 真机跑通
+   success path（只有回滚路径曾验证）。这一条是“未跑过”，不是“不能跑”。
+   完整链路验证是改判 Production GO 的必备条件。
 2. **产品配置下的 102 Node exec/PTY 复测**：A08 仍为 PARTIAL（旧证据用
-   `PermitRootLogin prohibit-password` + root）。WSL 2026-12-05 已用产品配置 +
-   非 root 用户跑通 Controller exec+PTY（§7.4），但缺 102/tailnet Node 的复测；
-   只靠单元测试/同机 loopback 不能称 Production GO。
+   `PermitRootLogin prohibit-password` + root）。WSL 与 Windows 2026-12-05 已用
+   产品配置 + 非 root 用户跑通 Controller exec+PTY（§7.3/§7.4），但缺
+   102/tailnet Node 的复测；只靠单元测试/同机 loopback 不能称 Production GO。
 3. **热撤销/状态/enrollment 自动化缺失**：`v2 node revoke|status` 未实现，
    registry 修改需手工 JSON + 重启；Headscale API 未接入。
 4. **远程 tailnet Node 的加固后 E2E 未复测**：只有 2026-12-04 历史日志与同机
-   WSL loopback E2E；CI 配置已加但未实际运行。
+   WSL/Windows loopback E2E；CI 配置已加但未实际运行。
 5. TLA+ 只是有界模型检查，不是 Go 精化证明；安全保证边界见
    `docs/SECURITY_ASSURANCE.md`。
 
 ### 改判 Production Candidate: GO 的最低条件
 
-- [ ] 在 Windows 上以目标部署方式（服务/特权或获批的用户态替代）跑通
-      `v2 node run` + 真实 sshd + Controller exec/shell，并提供日志；
+- [ ] 在 Windows 上以目标部署方式（portable sshd，标准用户，无 `-D`）跑通
+      `v2 node run` + 真实 sshd + tsnet + bridge 完整链路 + Controller exec/shell，
+      并提供日志；
 - [ ] 用非 root OS 用户在产品生成的 `sshd_config`（`PermitRootLogin no`）下
       重跑 102/tailnet Node 的 A08 exec/PTY；
 - [ ] 在 Linux CI 实际跑 `go test -race ./...`、bounded fuzz、TLC 全绿

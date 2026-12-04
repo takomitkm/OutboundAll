@@ -1,0 +1,4 @@
+=== RUN   TestControllerExecEndToEnd
+--- PASS: TestControllerExecEndToEnd (7.73s)
+PASS
+ok  	github.com/takomitkm/outboundall/internal/controller/v2	7.806s
