@@ -41,9 +41,8 @@ func TestPQGuardsMandatory(t *testing.T) {
 	}
 	c = Defaults()
 	c.Security.RequirePQSSHKEX = false
-	c.Security.AllowInsecure = true // explicit opt-out only
-	if err := c.Validate(); err != nil {
-		t.Fatalf("explicit allow_insecure rejected: %v", err)
+	if err := c.Validate(); err == nil {
+		t.Fatal("accepted disabled SSH PQ guard in production mode")
 	}
 }
 

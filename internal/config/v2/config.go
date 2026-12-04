@@ -1,48 +1,25 @@
-// Package v2 defines the isolated config_version=2 schema for the
-// tailnet/bridge topology. It deliberately does NOT reinterpret v1 fields:
-// v1 (reverse SSH) stays in internal/config; v2 lives here.
+// Package v2 is a compatibility adapter for the canonical v2 config schema.
 //
-// Security invariants enforced here:
-//   - config_version must be exactly 2; no silent v1 upgrade.
-//   - SSHD listen must be a literal 127.0.0.1:<port> (never wildcard/LAN/public).
-//   - Tailnet listener is a separate tailnet-only address, never used for SSHD.
-//   - PQ guards default to true in production mode; disabling them requires
-//     explicit allow_insecure flag.
-//   - No secret values (PreAuthKey, private key) appear in this schema.
+// The canonical schema and validator live in internal/configv2 (which also
+// owns v1->v2 migration). This package keeps the field names used by the
+// earlier bridge/provider prototypes and converts to/from the canonical
+// type. New code should import internal/configv2 directly.
 package v2
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
-
-	"github.com/takomitkm/outboundall/internal/platform"
+	canonical "github.com/takomitkm/outboundall/internal/configv2"
 )
 
-const Version = 2
+const Version = canonical.Version
 
-var (
-	ErrBadVersion       = errors.New("v2: config_version must be 2")
-	ErrLoopbackRequired = errors.New("v2: sshd listen must be literal 127.0.0.1:<port>")
-	ErrPQRequired       = errors.New("v2: PQ guards cannot be disabled in production mode")
-	ErrBadPeer          = errors.New("v2: peer allowlist invalid")
-	ErrBadPort          = errors.New("v2: invalid port")
-)
-
-// Tailnet holds tsnet control-plane/listener settings.
 type Tailnet struct {
 	ControlURL    string   `json:"control_url"`
 	StateDir      string   `json:"state_dir"`
-	ListenAddress string   `json:"listen_address"` // tailnet listener (":2222"), never a host address
+	ListenAddress string   `json:"listen_address"`
 	Hostname      string   `json:"hostname"`
 	Tags          []string `json:"tags,omitempty"`
 }
 
-// SSHD holds the loopback-only OpenSSH daemon settings.
 type SSHD struct {
 	Listen         string `json:"listen"`
 	OpenSSHDir     string `json:"openssh_dir"`
@@ -52,7 +29,6 @@ type SSHD struct {
 	PidFile        string `json:"pid_file"`
 }
 
-// Bridge holds WhoIs-gated bridge policy.
 type Bridge struct {
 	MaxConnections        int  `json:"max_connections"`
 	WhoIsTimeoutMs        int  `json:"whois_timeout_ms"`
@@ -62,7 +38,6 @@ type Bridge struct {
 	IdleTimeoutMs         int  `json:"idle_timeout_ms"`
 }
 
-// Security holds version floors and PQ requirements.
 type Security struct {
 	RequireTailnetClientVersion string   `json:"require_tailnet_client_version"`
 	RequirePQWireGuardHandshake bool     `json:"require_pq_wireguard_handshake"`
@@ -71,21 +46,18 @@ type Security struct {
 	AllowInsecure               bool     `json:"allow_insecure,omitempty"`
 }
 
-// PeerRule is an application-level allowlist entry for a Tailscale peer.
-// Authorization binds to stable identity, never to tailnet IP alone.
 type PeerRule struct {
-	StableID  string   `json:"stable_id"` // peer.StableID() (headscale: decimal node id)
+	StableID  string   `json:"stable_id"`
 	NodeKey   string   `json:"node_key,omitempty"`
-	Hostname  string   `json:"hostname,omitempty"` // informational only
+	Hostname  string   `json:"hostname,omitempty"`
 	Tags      []string `json:"tags,omitempty"`
 	LoginName string   `json:"login_name,omitempty"`
 	Enabled   bool     `json:"enabled"`
 }
 
-// NodeConfig is the v2 node configuration (config_version=2).
 type NodeConfig struct {
 	ConfigVersion int        `json:"config_version"`
-	Mode          string     `json:"mode"` // persistent|temporary
+	Mode          string     `json:"mode"`
 	Tailnet       Tailnet    `json:"tailnet"`
 	SSHD          SSHD       `json:"sshd"`
 	Bridge        Bridge     `json:"bridge"`
@@ -93,183 +65,123 @@ type NodeConfig struct {
 	Peers         []PeerRule `json:"peers"`
 }
 
-// Defaults returns a conservative v2 baseline (all PQ guards on).
-func Defaults() *NodeConfig {
-	return &NodeConfig{
-		ConfigVersion: Version,
-		Mode:          "persistent",
-		Tailnet: Tailnet{
-			ControlURL:    "https://headscale.example.invalid",
-			StateDir:      "v2/tsnet-state",
-			ListenAddress: ":2222",
-			Hostname:      "outboundall-node",
-			Tags:          []string{"tag:outboundall-node"},
-		},
-		SSHD: SSHD{
-			Listen:         "127.0.0.1:19022",
-			OpenSSHDir:     "openssh",
-			HostKey:        "keys/host_ed25519",
-			AuthorizedKeys: "keys/authorized_keys",
-			Log:            "logs/sshd.log",
-			PidFile:        "state/sshd.pid",
-		},
-		Bridge: Bridge{
-			MaxConnections:        16,
-			WhoIsTimeoutMs:        3000,
-			CloseOnPolicyChange:   true,
-			RequireAuthorizedPeer: true,
-			PerPeerLimit:          4,
-			IdleTimeoutMs:         300000,
-		},
-		Security: Security{
-			RequireTailnetClientVersion: "1.106.0",
-			RequirePQWireGuardHandshake: true,
-			RequirePQSSHKEX:             true,
-			AllowedSSHKEX: []string{
-				"mlkem768x25519-sha256",
-				"sntrup761x25519-sha512",
+// ToCanonical converts the adapter shape into the canonical config.
+func (c *NodeConfig) ToCanonical() *canonical.Config {
+	return &canonical.Config{
+		ConfigVersion: c.ConfigVersion,
+		DataDir:       c.Tailnet.StateDir,
+		Peers:         toCanonicalPeers(c.Peers),
+		Node: canonical.Node{
+			Name: c.Tailnet.Hostname,
+			Mode: c.Mode,
+			Tailnet: canonical.Tailnet{
+				ControlURL: c.Tailnet.ControlURL, StateDir: c.Tailnet.StateDir,
+				ListenAddr: c.Tailnet.ListenAddress, Hostname: c.Tailnet.Hostname,
+				EnrollTags: c.Tailnet.Tags, RequireReady: true,
+			},
+			SSHD: canonical.SSHD{
+				Listen: c.SSHD.Listen, OpenSSHDir: c.SSHD.OpenSSHDir,
+				HostKey: c.SSHD.HostKey, AuthorizedKeys: c.SSHD.AuthorizedKeys,
+				Log: c.SSHD.Log, PidFile: c.SSHD.PidFile, AllowedKEX: c.Security.AllowedSSHKEX,
+			},
+			Bridge: canonical.BridgePolicy{
+				MaxConnections:        c.Bridge.MaxConnections,
+				WhoIsTimeoutSeconds:   c.Bridge.WhoIsTimeoutMs / 1000,
+				CloseOnPolicyChange:   c.Bridge.CloseOnPolicyChange,
+				RequireAuthorizedPeer: c.Bridge.RequireAuthorizedPeer,
+				MaxIdleSeconds:        c.Bridge.IdleTimeoutMs / 1000,
+				PerPeerLimit:          c.Bridge.PerPeerLimit,
+			},
+			Security: canonical.Security{
+				RequireTailnetClientVersion: c.Security.RequireTailnetClientVersion,
+				RequirePQWireGuardHandshake: c.Security.RequirePQWireGuardHandshake,
+				RequirePQSSHKEX:             c.Security.RequirePQSSHKEX,
+				AllowedSSHKEX:               c.Security.AllowedSSHKEX,
 			},
 		},
 	}
 }
 
-// Load reads and validates a v2 config file.
+// FromCanonical converts a canonical config into the adapter shape.
+func FromCanonical(c *canonical.Config) *NodeConfig {
+	return &NodeConfig{
+		ConfigVersion: c.ConfigVersion,
+		Mode:          c.Node.Mode,
+		Peers:         fromCanonicalPeers(c.Peers),
+		Tailnet: Tailnet{
+			ControlURL: c.Node.Tailnet.ControlURL, StateDir: c.Node.Tailnet.StateDir,
+			ListenAddress: c.Node.Tailnet.ListenAddr, Hostname: c.Node.Tailnet.Hostname,
+			Tags: c.Node.Tailnet.EnrollTags,
+		},
+		SSHD: SSHD{
+			Listen: c.Node.SSHD.Listen, OpenSSHDir: c.Node.SSHD.OpenSSHDir,
+			HostKey: c.Node.SSHD.HostKey, AuthorizedKeys: c.Node.SSHD.AuthorizedKeys,
+			Log: c.Node.SSHD.Log, PidFile: c.Node.SSHD.PidFile,
+		},
+		Bridge: Bridge{
+			MaxConnections:        c.Node.Bridge.MaxConnections,
+			WhoIsTimeoutMs:        c.Node.Bridge.WhoIsTimeoutSeconds * 1000,
+			CloseOnPolicyChange:   c.Node.Bridge.CloseOnPolicyChange,
+			RequireAuthorizedPeer: c.Node.Bridge.RequireAuthorizedPeer,
+			PerPeerLimit:          c.Node.Bridge.PerPeerLimit,
+			IdleTimeoutMs:         c.Node.Bridge.MaxIdleSeconds * 1000,
+		},
+		Security: Security{
+			RequireTailnetClientVersion: c.Node.Security.RequireTailnetClientVersion,
+			RequirePQWireGuardHandshake: c.Node.Security.RequirePQWireGuardHandshake,
+			RequirePQSSHKEX:             c.Node.Security.RequirePQSSHKEX,
+			AllowedSSHKEX:               c.Node.Security.AllowedSSHKEX,
+		},
+	}
+}
+
+func Defaults() *NodeConfig {
+	c := canonical.Defaults("")
+	c.Node.Tailnet.ControlURL = "https://headscale.example.invalid"
+	c.Node.Tailnet.Hostname = "outboundall-node"
+	return FromCanonical(c)
+}
+
 func Load(path string) (*NodeConfig, error) {
-	raw, err := os.ReadFile(path)
+	c, err := canonical.Load(path)
 	if err != nil {
 		return nil, err
 	}
-	var cfg NodeConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return nil, fmt.Errorf("v2 config %s: %w", path, err)
-	}
-	if err := cfg.Validate(); err != nil {
-		return nil, fmt.Errorf("v2 config %s: %w", path, err)
-	}
-	return &cfg, nil
+	return FromCanonical(c), nil
 }
 
-// Save writes atomically with hardened permissions (0600 / NTFS ACL).
 func Save(path string, cfg *NodeConfig) error {
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	raw = append(raw, '\n')
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := platform.HardenFile(tmpName); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return canonical.Save(path, cfg.ToCanonical())
 }
 
-// Validate enforces the v2 security invariants.
 func (c *NodeConfig) Validate() error {
-	if c.ConfigVersion != Version {
-		return fmt.Errorf("%w: got %d", ErrBadVersion, c.ConfigVersion)
-	}
-	if c.Mode != "persistent" && c.Mode != "temporary" {
-		return fmt.Errorf("v2: mode must be persistent or temporary, got %q", c.Mode)
-	}
-	if err := checkLoopback(c.SSHD.Listen); err != nil {
-		return err
-	}
-	if err := checkPort(c.SSHD.Listen); err != nil {
-		return err
-	}
-	if strings.TrimSpace(c.Tailnet.ControlURL) == "" {
-		return errors.New("v2: tailnet.control_url is required")
-	}
-	if strings.TrimSpace(c.Tailnet.StateDir) == "" {
-		return errors.New("v2: tailnet.state_dir is required")
-	}
-	if err := checkTailnetListen(c.Tailnet.ListenAddress); err != nil {
-		return err
-	}
-	if c.Bridge.MaxConnections < 1 || c.Bridge.WhoIsTimeoutMs < 1 {
-		return errors.New("v2: bridge connection cap and WhoIs timeout must be positive")
-	}
-	if c.Bridge.PerPeerLimit < 1 || c.Bridge.PerPeerLimit > c.Bridge.MaxConnections {
-		return errors.New("v2: bridge per_peer_limit out of range")
-	}
-	if c.Bridge.IdleTimeoutMs < 0 {
-		return errors.New("v2: bridge idle timeout must not be negative")
-	}
-	// PQ guards are mandatory in production mode.
-	if c.Mode == "persistent" && !c.Security.AllowInsecure {
-		if !c.Security.RequirePQWireGuardHandshake || !c.Security.RequirePQSSHKEX {
-			return fmt.Errorf("%w: disable require_pq_* only with allow_insecure", ErrPQRequired)
-		}
-	}
-	for _, kex := range c.Security.AllowedSSHKEX {
-		if kex != "mlkem768x25519-sha256" && kex != "sntrup761x25519-sha512" {
-			return fmt.Errorf("v2: non-PQ KEX %q not allowed", kex)
-		}
-	}
-	if len(c.Security.AllowedSSHKEX) == 0 {
-		return errors.New("v2: allowed_ssh_kex must not be empty")
-	}
-	seen := map[string]bool{}
-	for _, p := range c.Peers {
-		if strings.TrimSpace(p.StableID) == "" {
-			return fmt.Errorf("%w: peer stable_id required", ErrBadPeer)
-		}
-		if seen[p.StableID] {
-			return fmt.Errorf("%w: duplicate stable_id %q", ErrBadPeer, p.StableID)
-		}
-		seen[p.StableID] = true
-	}
-	return nil
+	return c.ToCanonical().Validate()
 }
 
-func checkLoopback(addr string) error {
-	const prefix = "127.0.0.1:"
-	if len(addr) <= len(prefix) || addr[:len(prefix)] != prefix {
-		return fmt.Errorf("%w: got %q", ErrLoopbackRequired, addr)
+func toCanonicalPeers(in []PeerRule) []canonical.PeerRule {
+	if len(in) == 0 {
+		return nil
 	}
-	return checkPort(addr)
+	out := make([]canonical.PeerRule, 0, len(in))
+	for _, p := range in {
+		out = append(out, canonical.PeerRule{
+			StableID: p.StableID, NodeKey: p.NodeKey, Hostname: p.Hostname,
+			Tags: p.Tags, LoginName: p.LoginName, Enabled: p.Enabled,
+		})
+	}
+	return out
 }
 
-func checkPort(addr string) error {
-	const prefix = "127.0.0.1:"
-	part := addr
-	if strings.HasPrefix(addr, prefix) {
-		part = addr[len(prefix):]
+func fromCanonicalPeers(in []canonical.PeerRule) []PeerRule {
+	if len(in) == 0 {
+		return nil
 	}
-	n, err := strconv.Atoi(part)
-	if err != nil || n < 1 || n > 65535 {
-		return fmt.Errorf("%w: %q", ErrBadPort, addr)
+	out := make([]PeerRule, 0, len(in))
+	for _, p := range in {
+		out = append(out, PeerRule{
+			StableID: p.StableID, NodeKey: p.NodeKey, Hostname: p.Hostname,
+			Tags: p.Tags, LoginName: p.LoginName, Enabled: p.Enabled,
+		})
 	}
-	return nil
-}
-
-// checkTailnetListen accepts only ":port" (tailnet listener, no host address).
-func checkTailnetListen(addr string) error {
-	if len(addr) < 2 || addr[0] != ':' {
-		return fmt.Errorf("v2: tailnet listen must be \":<port>\", got %q", addr)
-	}
-	n, err := strconv.Atoi(addr[1:])
-	if err != nil || n < 1 || n > 65535 {
-		return fmt.Errorf("%w: %q", ErrBadPort, addr)
-	}
-	return nil
+	return out
 }

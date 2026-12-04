@@ -80,6 +80,7 @@ type BridgePolicy struct {
 	CloseOnPolicyChange   bool `json:"close_on_policy_change"`
 	RequireAuthorizedPeer bool `json:"require_authorized_peer"`
 	MaxIdleSeconds        int  `json:"max_idle_seconds"`
+	PerPeerLimit          int  `json:"per_peer_limit"`
 }
 
 // Security holds the P0 post-quantum gates.
@@ -100,11 +101,22 @@ type Node struct {
 	Mode     string       `json:"mode"` // persistent|temporary
 }
 
+// PeerRule is an application allowlist entry bound to stable peer identity.
+type PeerRule struct {
+	StableID  string   `json:"stable_id"`
+	NodeKey   string   `json:"node_key,omitempty"`
+	Hostname  string   `json:"hostname,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
+	LoginName string   `json:"login_name,omitempty"`
+	Enabled   bool     `json:"enabled"`
+}
+
 // Config is the top-level v2 config document.
 type Config struct {
-	ConfigVersion int    `json:"config_version"`
-	DataDir       string `json:"data_dir"` // platform data dir anchor for relative paths
-	Node          Node   `json:"node"`
+	ConfigVersion int        `json:"config_version"`
+	DataDir       string     `json:"data_dir"` // platform data dir anchor for relative paths
+	Node          Node       `json:"node"`
+	Peers         []PeerRule `json:"peers,omitempty"`
 }
 
 // Defaults returns the production-safe v2 defaults.
@@ -137,6 +149,7 @@ func Defaults(dataDir string) *Config {
 				CloseOnPolicyChange:   true,
 				RequireAuthorizedPeer: true,
 				MaxIdleSeconds:        300,
+				PerPeerLimit:          4,
 			},
 			Security: Security{
 				RequireTailnetClientVersion: MinTailnetClientVersion,
@@ -218,6 +231,17 @@ func (c *Config) Validate() error {
 	}
 	if c.Node.Tailnet.ControlURL == "" {
 		return fmt.Errorf("tailnet.control_url is required")
+	}
+
+	// P0 PQ gates: hybrid WireGuard + PQ-only SSH KEX are mandatory in
+	// production (persistent) mode. Disabling them is not a supported config.
+	if c.Node.Mode == "persistent" {
+		if !c.Node.Security.RequirePQWireGuardHandshake {
+			return fmt.Errorf("security.require_pq_wireguard_handshake must be true in production mode")
+		}
+		if !c.Node.Security.RequirePQSSHKEX {
+			return fmt.Errorf("security.require_pq_ssh_kex must be true in production mode")
+		}
 	}
 
 	// State directory must be resolvable and stay anchored (defence in depth;
@@ -331,7 +355,10 @@ func checkTailnetListen(addr string) error {
 		}
 		return nil
 	}
-	return checkLoopback(addr, "tailnet.listen_addr")
+	// Strict: only ":<port>" is valid for the tailnet listener. Host binding
+	// (including 127.0.0.1) would make it a host OS listener, contradicting
+	// the architecture invariant.
+	return fmt.Errorf("%w: tailnet.listen_addr must be :<port>, got %q", ErrBadPort, addr)
 }
 
 // checkStateDir ensures the state dir is anchored under the data dir after

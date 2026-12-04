@@ -30,7 +30,7 @@ type MigrationResult struct {
 //     non-conflicting suggestion; the operator must confirm, since relay
 //     remote ports are meaningless once the relay is gone
 //   - keeps sshd loopback port from the v1 ssh channel local port when valid
-func MigrateV1ToV2(v1Path, v2Path, dataDir string, tailnetPort int, confirm func(r *MigrationResult) bool) (*MigrationResult, error) {
+func MigrateV1ToV2(v1Path, v2Path, dataDir string, tailnetPort int, controlURL string, confirm func(r *MigrationResult) bool) (*MigrationResult, error) {
 	if tailnetPort < 1 || tailnetPort > 65535 {
 		return nil, fmt.Errorf("tailnet port out of range: %d", tailnetPort)
 	}
@@ -54,6 +54,10 @@ func MigrateV1ToV2(v1Path, v2Path, dataDir string, tailnetPort int, confirm func
 	}
 
 	cfg := Defaults(dataDir)
+	if controlURL == "" {
+		return nil, fmt.Errorf("control_url is required for v2 migration (v1 relay topology has no equivalent)")
+	}
+	cfg.Node.Tailnet.ControlURL = controlURL
 	cfg.Node.Name = v1.Node.Name
 	if cfg.Node.Name == "" {
 		cfg.Node.Name = "node"
