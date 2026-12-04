@@ -63,7 +63,7 @@
 - `go test -race ./...`：**BLOCKED**（本机无 gcc/cgo；102 有 gcc 但无 Go）。
 - bridge 单测：未知 peer / WhoIs 失败 / 未授权 peer 零 local dial；允许 peer
   字节桥；revoke 关闭 session；loopback validator。
-- TLA+ TLC：**进行中**（工具包下载中）；未拿到真实 TLC 日志前 A17 = UNVERIFIED。
+- TLA+ TLC：**PASS**（真实日志：1758 states、depth 19、exit=0；`formal/TLC-OutboundAllV2.log`）。
 
 ## 6. 验收矩阵 A01–A20（当前）
 
@@ -85,7 +85,7 @@
 | A14 | UNVERIFIED | 网络中断恢复未跑 |
 | A15 | PARTIAL | 应用 revoke 单测；延迟 p50/p95 未测 |
 | A16 | UNVERIFIED | Node shutdown 主动会话清理未跑 |
-| A17 | UNVERIFIED | TLC 工具下载中 |
+| A17 | PASS | TLC 实测：1758 states / depth 19 / 7 不变量全过（formal/TLC-OutboundAllV2.log） |
 | A18 | BLOCKED | race 无 gcc；fuzz 未实现 |
 | A19 | PARTIAL | schema/身份类型无 secret；日志/备份扫描未跑 |
 | A20 | PASS | v1 全量测试通过且 main 未改 |
