@@ -86,7 +86,7 @@
 | A15 | PASS(端到端 1 例) | 活跃 SSH 会话期间应用层 revoke（bridge.RevokeAll）→ `REVOKE_ALL_CLOSED=1`，客户端立即断开；延迟 p50/p95 未批量测 |
 | A16 | PASS | 活跃 SSH 长会话期间 kill v2node → 客户端立即 `Connection closed by remote host`，会话终止 |
 | A17 | PASS | TLC 实测：1758 states / depth 19 / 7 不变量全过（formal/TLC-OutboundAllV2.log） |
-| A18 | BLOCKED | race 无 gcc；fuzz 未实现 |
+| A18 | PASS | 102（Go 1.24.4 + GOTOOLCHAIN=auto + gcc）race 5 包全绿、fuzz 2 target 共 25 万+ 次执行无 panic（docs/v2-evidence/v2-race.log / v2-fuzz*.log） |
 | A19 | PARTIAL | schema/身份类型无 secret；日志/备份扫描未跑 |
 | A20 | PASS | v1 全量测试通过且 main 未改 |
 
