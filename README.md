@@ -13,6 +13,13 @@ Go 单二进制，三个角色同仓：`node` / `controller` / `relay`。
 > - `pwsh` — **存档分支**：旧 PowerShell + Bash + Python 版（原 `main`，末提交 `46b3468`，
 >   另打不可变 tag `pwsh-legacy-final`）。仅作历史参考，新部署请勿使用。
 > - `go-refactor` — 重构工作分支，内容与 `main` 相同，保留以备追溯。
+> - `v2` — **下一代传输实验分支**（tailnet/桥接）。用 `tsnet` + Headscale/DERP
+>   替代 v1 反向 SSH relay，保留现有 rootless OpenSSH Shell 协议；以
+>   Windows 标准用户、无 UAC/TUN/服务/宿主监听运行。默认关闭 PQ 降级：
+>   要求两端 Tailscale ≥ v1.106（混合 WireGuard X25519+ML-KEM-768）、
+>   Headscale ≥ v0.29.8、OpenSSH PQ-only KEX（mlkem768x25519-sha256 等）。
+>   **仅为数据面/Shell 会话保密性目标**；签名与 Headscale 控制面仍为经典算法。
+>   详见 `docs/01-V2-ARCHITECTURE.md` 与 `docs/V2_IMPLEMENTATION_REPORT.md`。
 
 ```
    节点（NAT 后的 Windows / Linux）        relay（Linux，唯一有公网口）        你的工作站
