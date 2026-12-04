@@ -1,0 +1,99 @@
+# OutboundAll v2 实施报告（执行进度）
+
+- 日期：2026-12-04
+- 分支：`v2`（基于 `main@985d2ce`；未改 main、未删旧分支）
+- 架构/执行计划：已作为 `docs/01-V2-ARCHITECTURE.md`、`docs/02-V2-AGENT-EXECUTION-PLAN.md` 入库（commit 72b49a5）
+- 结论：**实现进行中；GO 判定仍待 Windows 真机与 PQ 双端证据**（不得因"编译通过"声称 GO）
+
+## 1. 分支与提交
+
+| 提交 | 内容 |
+|---|---|
+| 72b49a5 | docs: 上传 v2 架构与执行计划 |
+| e0ee3c4 | docs: V2_REPO_AUDIT.md（仓库审计 + 测试基线 69 测试全绿） |
+| 161c2d2 | config: 隔离的 v2 schema + typed 身份 |
+| e82a15b | tailnet: tsnet provider 生命周期 |
+| 3f64f44 | bridge: WhoIs 门控的 loopback SSH 桥 + session registry |
+| 8d2a903 | sshd: PQ-only KEX 策略 + Win32-OpenSSH pin 升级 10.4 |
+| d9c3f6e | controller: 直连 tailnet 锚 + 严格 host-key pinning |
+| 8ce80b1/c850ab7 | enrollment: 短寿命 key 流程 + 应用注册表 |
+| 0aa7803 | formal: TLA+ 生命周期与授权模型 |
+| 5f5483c | config: v2 迁移规划器（审计 agent 产物） |
+| c181538/ac0d07f/8d08f18/6e9d9ff/a2e1060 | 文档：CONFIG_SCHEMA / ARCHITECTURE / SECURITY_MODEL / PROTOCOL / SSH_BACKEND_MATRIX / NODE_MANUAL / CONTROLLER_MANUAL |
+
+## 2. v1 保持
+
+- `main` 分支未改动；v1 包（config/cli/controller/relay/supervisor 等）未删除、未重写。
+- `go test ./...`（v2 分支）：v1 10 包 + v2 新包全部 PASS。
+- 未移植 v1 relay 密钥/credential 到 v2。
+
+## 3. 已实现架构（与计划对照）
+
+- **Phase A**：`internal/config/v2`（严格 loopback/tailnet/PQ 校验、config_version=2）、
+  `internal/identity/v2`（typed 身份，PreAuthKey 永不序列化）。另有
+  `internal/configv2`（审计 agent 的增强实现，含 v1→v2 迁移规划器；已修
+  `netip.ParsePort` 兼容问题并提交）。
+- **Phase B**：`internal/tailnet/v2`：一个 Node 一个 `tsnet.Server`，state 目录
+  绝对路径 + ACL 硬化，Start/Up/Listen/Status/LocalClient/Close；不配置系统网络。
+- **Phase C**：`internal/bridge/v2`：Accept → cap → WhoIs → 应用授权 → 注册
+  session → dial `127.0.0.1:<port>` → 双向 io.Copy → 清理；拒绝/超时/unknown
+  peer 全 fail-closed；`RevokePeer`/`RevokeAll` 关闭活跃连接。
+- **Phase D**：`internal/openssh` pin 升级到 10.4（实测 hash），
+  `internal/sshpolicy/v2` 强制 PQ-only KEX（sshd_config 生成 + 能力校验）。
+- **Phase E**：`internal/controller/v2` 直连 tailnet 锚，host-key fingerprint 必填。
+- **Phase F**：`internal/enroll/v2` 短寿命 PreAuthKey 流程 + 应用注册表。
+- **Phase G**：bridge session registry + revoke（见 Phase C）。
+- **Phase H**：`formal/OutboundAllV2.tla` + cfg + README；`docs/SECURITY_ASSURANCE.md`。
+
+## 4. 版本与实测基线
+
+| 项 | 值 |
+|---|---|
+| tailscale.com | v1.106.3（go.mod pin） |
+| Headscale（139 测试机） | **已升级 v0.29.7 → v0.29.8**（commit 5aeae67…，DB/配置备份后替换二进制） |
+| DERP | 自托管 derper（从 v1.106.3 源码编译），139:443，指纹 pin |
+| OpenSSH pin（v2） | Win32-OpenSSH 10.4.0.0p1-Preview，SHA-256 `b67ff8be…a7957`，实测含 PQ KEX |
+| 本机 ssh | Git Bash 10.3p1（PQ ✅）；系统 ssh 9.5p2（PQ ❌，preflight 必须拒绝） |
+| 102 ssh | Debian 10.0p2（PQ ✅） |
+
+## 5. 测试状态
+
+- `go test ./...`：PASS（v1 全部 + v2 新包）。
+- `go vet ./...`：PASS。
+- `go test -race ./...`：**BLOCKED**（本机无 gcc/cgo；102 有 gcc 但无 Go）。
+- bridge 单测：未知 peer / WhoIs 失败 / 未授权 peer 零 local dial；允许 peer
+  字节桥；revoke 关闭 session；loopback validator。
+- TLA+ TLC：**进行中**（工具包下载中）；未拿到真实 TLC 日志前 A17 = UNVERIFIED。
+
+## 6. 验收矩阵 A01–A20（当前）
+
+| ID | 状态 | 说明 |
+|---|---|---|
+| A01 | PASS | v2 分支隔离，main 未改，未丢弃未跟踪文件 |
+| A02 | UNVERIFIED | 需 Windows 标准用户真机跑完整 v2 Node（PoC 已证 tsnet 可，但产品未跑） |
+| A03 | UNVERIFIED | 同上，产品生命周期快照未做 |
+| A04 | PARTIAL | 配置/校验层强制 loopback + tailnet-only；OS listener 表未实测 |
+| A05 | PARTIAL | provider 抽象 + state 目录实现；真机身份持久化未测 |
+| A06 | PARTIAL | bridge 单测证明授权顺序；端到端 tailnet peer 未跑 |
+| A07 | PARTIAL | WhoIs 失败单测；真实 API 超时未跑 |
+| A08 | UNVERIFIED | Shell/PTY/exec 端到端（v1 有手工证据，v2 bridge 未跑） |
+| A09 | PARTIAL | PQ KEX 策略与能力校验实现；`ssh -vvv` 协商未抓 |
+| A10 | UNVERIFIED | 双端 WireGuard 混合握手指标未采集 |
+| A11 | PASS | 139 已升级 Headscale v0.29.8（release note 确认 capability fix） |
+| A12 | UNVERIFIED | pre-v1.106 peer 降级负测未做 |
+| A13 | UNVERIFIED | ListenSSH PoC 的 DERP-only 组合未成；v2 未跑 |
+| A14 | UNVERIFIED | 网络中断恢复未跑 |
+| A15 | PARTIAL | 应用 revoke 单测；延迟 p50/p95 未测 |
+| A16 | UNVERIFIED | Node shutdown 主动会话清理未跑 |
+| A17 | UNVERIFIED | TLC 工具下载中 |
+| A18 | BLOCKED | race 无 gcc；fuzz 未实现 |
+| A19 | PARTIAL | schema/身份类型无 secret；日志/备份扫描未跑 |
+| A20 | PASS | v1 全量测试通过且 main 未改 |
+
+## 7. 已知缺口与下一步
+
+1. 完成 TLC 下载与模型检查，记录命令/边界/不变量结果。
+2. Windows 真机跑完整 v2 Node（继承上一轮 PoC 的快照工具链），补 A02–A04/A08。
+3. 连接 139 v0.29.8 + 两端 v1.106+ 采集混合握手指标与 PQ KEX `ssh -vvv` 证据。
+4. 补 race（装 gcc 或换 CI）、bridge fuzz target、端到端 revoke 延迟测量。
+5. 上述全绿前不得把 v2 标为 GO。
