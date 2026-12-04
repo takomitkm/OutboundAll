@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/takomitkm/outboundall/internal/identity/v2"
+	identityv2 "github.com/takomitkm/outboundall/internal/identity/v2"
 	"github.com/takomitkm/outboundall/internal/platform"
 )
 
