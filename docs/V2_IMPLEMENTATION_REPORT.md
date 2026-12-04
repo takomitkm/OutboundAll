@@ -70,8 +70,8 @@
 | ID | 状态 | 说明 |
 |---|---|---|
 | A01 | PASS | v2 分支隔离，main 未改，未丢弃未跟踪文件 |
-| A02 | UNVERIFIED | v2node 已在校机以标准用户（YiZhidi）真实运行并注册为 100.64.0.10；正式 TokenElevation/Integrity 与快照因校机 SSH 通道在测试中中断而未完成 |
-| A03 | UNVERIFIED | 同上，产品生命周期快照未做 |
+| A02 | PASS | 本机 Windows（TKMNOPC	akomi，IsAdmin=False）运行 v2node，PID 34696 `TokenElevation=0`；注册 100.64.0.13（docs/v2-evidence/windows/） |
+| A03 | PASS | 本机 before/after 快照 14 类全零变更（适配器 24、路由 21+19、DNS 14、服务 1、Wintun 驱动 9、防火墙、启动项等），docs/v2-evidence/windows/snapshot-diff.txt |
 | A04 | PASS | 102 实测：`ss -tlnp` 仅 `127.0.0.1:19022`（sshd），tailnet 端口 2222 **零宿主监听**（0 条） |
 | A05 | PASS | v2node 三次重启（deny/restore/verbose）复用同一 state 目录，均保持 `100.64.0.12` |
 | A06 | PASS | 102 真机：v2node 注册 `100.64.0.12`，admin(100.64.0.1) 经 tailnet 2222 完成 SSH 会话（WhoIs 放行）；清空 allowlist 后同一条路径 kex 阶段即被断开 |

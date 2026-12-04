@@ -1,0 +1,14 @@
+﻿== ADAPTERS : before=24 after=24 added=0 removed=0
+== IP_INTERFACES : before=14 after=14 added=0 removed=0
+== ROUTES_V4 : before=21 after=21 added=0 removed=0
+== ROUTES_V6 : before=19 after=19 added=0 removed=0
+== DNS_SERVERS : before=14 after=14 added=0 removed=0
+== DNS_CLIENT : before=8 after=8 added=0 removed=0
+== TAILSCALE_LIKE_SERVICES : before=0 after=0 added=0 removed=0
+== SERVICE_COUNT : before=1 after=1 added=0 removed=0
+== DRIVERS_WINTUN_TAP_WG : before=9 after=9 added=0 removed=0
+== FIREWALL_TAILSCALE_LIKE : before=5 after=5 added=0 removed=0
+== FIREWALL_RULE_COUNT : before=1 after=1 added=0 removed=0
+== HKCU_RUN_STARTUP : before=18 after=18 added=0 removed=0
+== SCHEDULED_TASKS : before=0 after=0 added=0 removed=0
+== TSNET_PROCESSES : before=9 after=9 added=0 removed=0
