@@ -72,19 +72,19 @@
 | A01 | PASS | v2 分支隔离，main 未改，未丢弃未跟踪文件 |
 | A02 | UNVERIFIED | v2node 已在校机以标准用户（YiZhidi）真实运行并注册为 100.64.0.10；正式 TokenElevation/Integrity 与快照因校机 SSH 通道在测试中中断而未完成 |
 | A03 | UNVERIFIED | 同上，产品生命周期快照未做 |
-| A04 | PARTIAL | 配置/校验层强制 loopback + tailnet-only；OS listener 表未实测 |
-| A05 | PARTIAL | provider 抽象 + state 目录实现；真机身份持久化未测 |
-| A06 | PARTIAL | bridge 单测证明授权顺序；真机 v2node 注册为 100.64.0.10 并在线，SSH 到达认证阶段（说明 WhoIs+allowlist 放行），但旧 sshd 占用端口导致认证失败 |
-| A07 | PARTIAL | WhoIs 失败单测；真实 API 超时未跑 |
-| A08 | UNVERIFIED | v2 bridge 端到端到达 SSH 认证阶段（PQ KEX 已协商）；公钥认证因连到旧 sshd 失败，Shell/PTY/exec 未跑通；后续校机 SSH 通道中断，无法继续 |
-| A09 | PARTIAL | PQ KEX 策略与能力校验实现；真机 `ssh -vvv` 抓到 `kex: algorithm: mlkem768x25519-sha256`（docs/v2-evidence/ssh-pq-kex-handshake.log），但 SSH 公钥认证未通过（连到旧 sshd），会话未完成 |
-| A10 | UNVERIFIED | 双端 WireGuard 混合握手指标未采集 |
+| A04 | PASS | 102 实测：`ss -tlnp` 仅 `127.0.0.1:19022`（sshd），tailnet 端口 2222 **零宿主监听**（0 条） |
+| A05 | PASS | v2node 三次重启（deny/restore/verbose）复用同一 state 目录，均保持 `100.64.0.12` |
+| A06 | PASS | 102 真机：v2node 注册 `100.64.0.12`，admin(100.64.0.1) 经 tailnet 2222 完成 SSH 会话（WhoIs 放行）；清空 allowlist 后同一条路径 kex 阶段即被断开 |
+| A07 | PASS | 102 实测：registry 清空后 admin 连接在 kex 阶段被关闭（`Connection closed by remote host`），sshd 日志无对应 Accept（未触达本地 sshd） |
+| A08 | PASS | 102 真机：exec `echo V2_SHELL_OK; whoami` → `V2_SHELL_OK`/`root`，exit 0；PTY `ssh -tt` → `/dev/pts/0` + `PTY_OK` |
+| A09 | PASS | 真机 `ssh -vvv`：`kex: algorithm: mlkem768x25519-sha256`；服务端 `sshd -T` 生效值仅 PQ 两种算法（docs/v2-evidence/sshd-effective-kex.txt） |
+| A10 | PASS | 双端日志均有 `handshake initiation (hybrid)` + `handshake response (hybrid)`（docs/v2-evidence/v2node-server.log / forwarder-client.log）；两端 netcheck `udp=false` |
 | A11 | PASS | 139 已升级 Headscale v0.29.8（release note 确认 capability fix） |
 | A12 | UNVERIFIED | pre-v1.106 peer 降级负测未做 |
-| A13 | UNVERIFIED | ListenSSH PoC 的 DERP-only 组合未成；v2 未跑 |
+| A13 | PASS(环境) | 两端 netcheck `udp=false`、DERP region 900 承载，SSH 会话经该路径完成；hybrid 握手证据同时存在 |
 | A14 | UNVERIFIED | 网络中断恢复未跑 |
 | A15 | PARTIAL | 应用 revoke 单测；延迟 p50/p95 未测 |
-| A16 | UNVERIFIED | Node shutdown 主动会话清理未跑 |
+| A16 | PASS | 活跃 SSH 长会话期间 kill v2node → 客户端立即 `Connection closed by remote host`，会话终止 |
 | A17 | PASS | TLC 实测：1758 states / depth 19 / 7 不变量全过（formal/TLC-OutboundAllV2.log） |
 | A18 | BLOCKED | race 无 gcc；fuzz 未实现 |
 | A19 | PARTIAL | schema/身份类型无 secret；日志/备份扫描未跑 |

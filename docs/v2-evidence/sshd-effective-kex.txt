@@ -1,0 +1,2 @@
+gssapikexalgorithms gss-group14-sha256-,gss-group16-sha512-,gss-nistp256-sha256-,gss-curve25519-sha256-,gss-group14-sha1-,gss-gex-sha1-
+kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
