@@ -281,3 +281,17 @@ func (b *Bridge) Close() {
 	}
 	b.wg.Wait()
 }
+
+// RevokeAll closes every active bridge session. It returns the number closed.
+func (b *Bridge) RevokeAll() int {
+	b.mu.Lock()
+	var sessions []*Session
+	for _, s := range b.active {
+		sessions = append(sessions, s)
+	}
+	b.mu.Unlock()
+	for _, s := range sessions {
+		s.close()
+	}
+	return len(sessions)
+}
