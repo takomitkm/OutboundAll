@@ -1,0 +1,5 @@
+ok  	github.com/takomitkm/outboundall/internal/bridge/v2	(cached)
+ok  	github.com/takomitkm/outboundall/internal/config/v2	(cached)
+ok  	github.com/takomitkm/outboundall/internal/identity/v2	(cached)
+ok  	github.com/takomitkm/outboundall/internal/tailnet/v2	(cached)
+ok  	github.com/takomitkm/outboundall/cmd/v2node	(cached)

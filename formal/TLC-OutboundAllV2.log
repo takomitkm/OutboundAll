@@ -1,0 +1,21 @@
+TLC2 Version 2.16 of 31 December 2020 (rev: cdddf55)
+Running breadth-first search Model-Checking with fp 122 and seed 8478196935840768644 with 1 worker on 16 cores with 227MB heap and 64MB offheap memory (Windows 11 10.0 x86, Oracle Corporation 1.8.0_513 x86, MSBDiskFPSet, DiskStateQueue).
+Parsing file S:\apps\llm\agentwork\dialhome\formal\OutboundAllV2.tla
+Parsing file C:\Users\takomi\AppData\Local\Temp\Naturals.tla
+Parsing file C:\Users\takomi\AppData\Local\Temp\FiniteSets.tla
+Parsing file C:\Users\takomi\AppData\Local\Temp\Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module OutboundAllV2
+Starting... (2026-12-05 02:54:56)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-05 02:54:57.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 4.7E-12
+28450 states generated, 3501 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 19.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 4).
+Finished in 01s at (2026-12-05 02:54:58)

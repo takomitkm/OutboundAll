@@ -2,6 +2,24 @@
 
 这份文件的作用：**区分"证过的"和"没证的"**，避免以后把猜测当结论。
 
+> **v2 加固分支（`v2`）现状 — 2026-12-05**
+>
+> 最终判定与逐项证据见 **[V2_HARDENING_REPORT.md](V2_HARDENING_REPORT.md)**；
+> 证据索引见 **[v2-evidence/manifest.md](v2-evidence/manifest.md)**。
+>
+> | 能力 | 状态 | 说明 |
+> |---|---|---|
+> | Bridge admission/revoke P0（pending cap、StableID per-peer、half-close、TOCTOU） | ✅ PASS(unit) | `internal/bridge/v2` hardening tests |
+> | v2 canonical config + v1→v2 迁移 round-trip | ✅ PASS(unit) | `internal/configv2` |
+> | Node runtime（sshd→tsnet→bridge→rollback） | ✅ PASS(unit)；Windows 真机 `sshd.exe` **BLOCKED**（普通用户无法绑定端口） | `internal/node/v2` |
+> | Controller v2 CLI `shell/exec/status` | ✅ PASS(unit)；Linux 真机 E2E 待 CI/102；Windows 本机 sshd BLOCKED | `internal/controller/v2`, `internal/cli` |
+> | PQ-only SSH KEX | ✅ PASS（2026-12-04 证据）；产品配置 A08 **PARTIAL**（旧证据用 `PermitRootLogin prohibit-password`） | manifest E-SSH-01/02 |
+> | WireGuard hybrid 双端日志 | ✅ PASS（2026-12-04 logged）；加固后未重跑 | manifest E-TN-01/02 |
+> | TLA+ 模型（admission/revoke 对齐） | ✅ PASS(model)：28450 states / 3501 distinct / depth 19 | `formal/TLC-OutboundAllV2.log` |
+> | race/fuzz | ✅ PASS(historical 2026-12-04)；加固后 CI 重跑 | manifest E-TEST-01/02 |
+>
+> v2 是**追加命名空间**（`OutboundAll v2 ...`）；v1 `main` 行为未改。
+
 > **Go 重构版（`go-refactor` 分支）现状 — 2026-11-15**
 >
 > 完整的分阶段验收证据见 **[REFACTOR_FINAL_REPORT.md](REFACTOR_FINAL_REPORT.md)**；

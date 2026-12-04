@@ -1,0 +1,29 @@
+debug1: OpenSSH_10.3p1, OpenSSL 3.5.7 9 Jun 2026
+debug3: Running on MINGW64_NT-10.0-26300 3.6.9-b4195d69.x86_64 2026-06-06 17:49 UTC x86_64
+debug3: Started with: ssh -vvv -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/kh_v2d -o BatchMode=yes -p 2322 root@127.0.0.1 "echo SHOULD_NOT_REACH"
+debug1: Reading configuration data /c/Users/takomi/.ssh/config
+debug1: Reading configuration data /etc/ssh/ssh_config
+debug2: resolve_canonicalize: hostname 127.0.0.1 is address
+debug3: channel_clear_timeouts: clearing
+debug3: ssh_connect_direct: entering
+debug1: Connecting to 127.0.0.1 [127.0.0.1] port 2322.
+debug3: set_sock_tos: set socket 4 IP_TOS 0xb8
+debug1: Connection established.
+debug1: no pubkey loaded from /c/Users/takomi/.ssh/id_rsa
+debug1: identity file /c/Users/takomi/.ssh/id_rsa type -1
+debug1: no identity pubkey loaded from /c/Users/takomi/.ssh/id_rsa
+debug1: no pubkey loaded from /c/Users/takomi/.ssh/id_ecdsa
+debug1: identity file /c/Users/takomi/.ssh/id_ecdsa type -1
+debug1: no identity pubkey loaded from /c/Users/takomi/.ssh/id_ecdsa
+debug1: no pubkey loaded from /c/Users/takomi/.ssh/id_ecdsa_sk
+debug1: identity file /c/Users/takomi/.ssh/id_ecdsa_sk type -1
+debug1: no identity pubkey loaded from /c/Users/takomi/.ssh/id_ecdsa_sk
+debug1: loaded pubkey from /c/Users/takomi/.ssh/id_ed25519: ED25519 SHA256:ZsKWpglE24Yyg8U2KyKxzKhJmfBTW80sRSE5TUMMcLQ
+debug1: identity file /c/Users/takomi/.ssh/id_ed25519 type 2
+debug1: no identity pubkey loaded from /c/Users/takomi/.ssh/id_ed25519
+debug1: no pubkey loaded from /c/Users/takomi/.ssh/id_ed25519_sk
+debug1: identity file /c/Users/takomi/.ssh/id_ed25519_sk type -1
+debug1: no identity pubkey loaded from /c/Users/takomi/.ssh/id_ed25519_sk
+debug1: Local version string SSH-2.0-OpenSSH_10.3
+kex_exchange_identification: Connection closed by remote host
+Connection closed by 127.0.0.1 port 2322

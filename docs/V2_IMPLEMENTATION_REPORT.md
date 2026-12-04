@@ -152,3 +152,53 @@ SSH 握手 KEX = mlkem768x25519-sha256。恢复校机通道后可直接按报告
 10. 已知限制：见本报告 §7；不影响 GO 判定。
 
 **最终决定：GO**（仅限 v2 实验分支；生产合并需按组织流程单独评审）。
+
+---
+
+## 12. 2026-12-05 加固勘误（Stage G，必须与上文一起读）
+
+本报告 §6/§9/§11 记录的是 **2026-12-04 的加固前基线**。2026-12-05 的
+`03-V2-HARDENING-AND-COMPLETION-PLAN.md` 系列（Stage A–F）修正了多处正确性
+与集成问题，并重写了 TLA+ 模型。下列条目按统一分级重述；最终判定以
+`docs/V2_HARDENING_REPORT.md` 为准。
+
+### 12.1 判定词汇
+
+- **PASS**：真实端到端命令/日志，且与当前受测代码一致。
+- **PASS(unit)**：单元/集成测试通过，不等于真机端到端。
+- **PASS(model)**：TLC 模型检查通过，不等于 Go 精化证明。
+- **PARTIAL**：证据存在但配置/范围与当前产品不一致。
+- **BLOCKED**：环境阻止执行（如 Windows sshd 无法以普通用户绑定端口）。
+- **UNVERIFIED**：没有执行过。
+- **NOT IMPLEMENTED**：功能/CLI 尚不存在。
+
+### 12.2 A08 `PermitRootLogin` 矛盾（修正）
+
+A08 的原始 exec/PTY 证据使用 `.run-v2/setup-v2sshd-102.sh` 手工配置，其中是
+`PermitRootLogin prohibit-password`，登录用户是 `root`。当前产品生成器
+`internal/sshpolicy/v2.GenerateSSHDConfig` 输出的是 `PermitRootLogin no`。
+因此：
+
+- A09/A10 的 PQ KEX/握手证据仍成立（与 `PermitRootLogin` 无关）。
+- A08 只能是 **PASS (legacy manual config)**；对当前产品配置为 **PARTIAL**。
+  产品配置下用 root 账户复测会按设计被拒绝；必须改用非 root OS 用户重跑
+  exec/PTY 才能标 PASS。
+- 该差异已写入 `docs/v2-evidence/manifest.md` 的 "A08 correction"。
+
+### 12.3 分级重述
+
+| ID | 原状态 | 加固后分级 | 说明 |
+|---|---|---|---|
+| A02/A03 | PASS | PASS (scope: bridge-only) | Windows 上只跑了 `cmd/v2node` + echo 目标；真实 `sshd.exe` 以普通用户绑定端口被 Windows 拒绝（BLOCKED），不是产品缺陷 |
+| A08 | PASS | PARTIAL | 证据配置是 `PermitRootLogin prohibit-password` + root；产品生成器是 `PermitRootLogin no` |
+| A09/A10 | PASS | PASS (logged 2026-12-04) | 双端 hybrid 与 mlkem 握手日志见 `docs/v2-evidence/manifest.md`；未在 Stage A–F 后重跑（tsnet/WireGuard 栈未改） |
+| A15 | PASS(端到端 1 例) | PASS(unit)+PASS(1 例) | revoke 延迟 p50/p95 仍无批量数据；不得称 "<1s 已验证" |
+| A17 | PASS | PASS(model) | 模型已按 Stage A 真实 admission/revoke 重写：10 个不变量、28450 states / 3501 distinct / depth 19 / exit 0；旧报告 7 不变量/12307 states 是加固前模型 |
+| A18 | PASS | PASS(historical) | race/fuzz 日志是 2026-12-04 代码；Stage A–F 后必须在 CI 重跑才能标当前 |
+| 其余 A 项 | PASS | 见 hardening report | 未受影响或仅有历史证据 |
+
+### 12.4 与 §11 的关系
+
+§11 的 "最终决定：GO" 仅代表 **2026-12-04 实验分支验收**。加固系列的最终
+结论（Production Candidate: GO / PoC GO / Production NO-GO / NO-GO）在
+`docs/V2_HARDENING_REPORT.md` 单独给出，本勘误不预先给出该结论。

@@ -1,6 +1,6 @@
 # Security Assurance — OutboundAll v2
 
-**Date:** 2026-12-04
+**Date:** 2026-12-05 (supersedes the 2026-12-04 text; Stage G model alignment)
 **Language rule:** this document distinguishes a proved protocol model, a
 verified primitive implementation, a model-checked application state machine,
 and ordinary testing. The product is **not** described as "formally verified".
@@ -28,46 +28,63 @@ and ordinary testing. The product is **not** described as "formally verified".
 ## 3. v2 model checking (what we did check)
 
 `formal/OutboundAllV2.tla` + `formal/OutboundAllV2.cfg` model the v2 Node
-lifecycle and bridge authorization state machine with TLA+/TLC.
+lifecycle and bridge admission/authorization state machine with TLA+/TLC. The
+model was aligned with the Stage A hardening implementation on 2026-12-05:
+pending admission leases count against the global cap; WhoIs binds a pending
+lease to a StableID and enforces the per-peer cap; `LocalDial` is a real state
+transition available only for authorized, non-revoked active sessions;
+`RevokePeer` atomically drops bound pending leases and active sessions.
 
-Checked invariants:
+Checked invariants (10):
 
 - `TypeInvariant`
 - `NoUnauthenticatedLocalDial`
 - `NoNewSessionAfterRevocation`
 - `RevocationClosesTrackedSessions`
+- `NoPendingBindAfterRevocation`
 - `NoCredentialConfusion`
 - `ShutdownIsTerminal`
 - `NoListenerBypass`
+- `GlobalCapRespected`
+- `PerPeerCapRespected`
 
-Bounds/assumptions: 2 peers, max 3 sessions; revocation linearization point is
-the `RevokePeer` action (peer marked revoked + sessions removed atomically);
-WhoIs may fail and fail-closed is modeled. See `formal/README.md`.
+Bounds/assumptions: 2 peers, max 3 connections, per-peer limit 2; revocation
+linearization point is the `RevokePeer` action; WhoIs may fail and fail-closed
+is modeled. See `formal/README.md`.
 
-**TLC run (2026-12-04, real log)**: `java
--XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config OutboundAllV2.cfg
+**TLC run (2026-12-05, real log)**: `java
+-XX:+UseParallelGC -cp tla2tools-1.7.1.jar tlc2.TLC -config OutboundAllV2.cfg
 OutboundAllV2.tla` → "Model checking completed. No error has been found."
-12307 states generated, 1758 distinct states, depth 19, exit=0.
-Log: `formal/TLC-OutboundAllV2.log`.
-installed at the time of the implementation; the model and config are in the
-repo and the exact command is documented). Do not claim A17 passed without a
-real TLC log.
+28450 states generated, 3501 distinct states, depth 19, exit=0.
+Log: `formal/TLC-OutboundAllV2.log`. The local host only has Java 8, so
+tla2tools v1.7.1 / TLC 2.16 was used; CI downloads tla2tools v1.8.0 and runs
+the same model. Do not claim A17 passed without a real TLC log.
 
 ## 4. Implementation-boundary tests (not formal proof)
 
 - `internal/bridge/v2`: unknown peer and WhoIs failure reject before local
   dial; unauthorized peer rejected; allowed peer bridges bytes; revoke closes
-  sessions; loopback target validator.
-- `internal/config/v2`: loopback-only SSHD, tailnet-only listener, PQ guards
-  mandatory, non-PQ KEX rejected, config_version=2 enforced.
+  sessions; global pending+active cap; per-StableID limit; revoke-between-
+  WhoIs-and-register race keeps the dial counter at zero; loopback validator.
+- `internal/config/v2` / `internal/configv2`: loopback-only SSHD, tailnet-only
+  listener, PQ guards mandatory, non-PQ KEX rejected, config_version=2,
+  v1→v2 migration round-trip with no secret leak.
 - `internal/identity/v2`: enrollment secret never serialized/formatted;
-  session IDs validated; identity domains have distinct Go types.
-- `internal/sshpolicy/v2`: PQ-only KEX list and effective-config checks.
+  session IDs validated; identity domains have distinct Go types; CapVer 152
+  hard floor.
+- `internal/sshpolicy/v2`: PQ-only KEX list and effective-config checks;
+  `PermitRootLogin no`, no SFTP subsystem, no forwarding.
+- `internal/controller/v2`: strict argv with `KexAlgorithms=...` (PQ-only),
+  `StrictHostKeyChecking=yes`, dedicated `known_hosts-v2`, HostKeyAlias pin;
+  known_hosts fingerprint verification; error categories; `ssh -G` effective
+  KEX check; real exec E2E when a host sshd can bind (Linux CI).
 - `internal/enroll/v2`: application registry authorization and revoke.
 - `internal/tailnet/v2`: provider lifecycle and fail-closed status.
+- `internal/node/v2`: runtime state machine, `sshd -t`/`-T` gating, rollback,
+  idempotent Stop, Windows directory ACL inheritance fix.
 
-These tests, `go vet`, and future fuzz/race runs are **evidence**, not formal
-verification.
+These tests, `go vet`, race/fuzz runs, and TLC model checking are **evidence**,
+not formal verification.
 
 ## 5. Post-quantum claim precision
 
@@ -84,6 +101,6 @@ verification.
 
 "The base WireGuard protocol has published formal analyses; selected v2
 lifecycle and authorization invariants are modeled in TLA+ and
-TLC-verified (2026-12-04, 1758 states, depth 19); the Go implementation is
-additionally unit-tested and reviewed; cryptographic operations are delegated to upstream Tailscale and
-OpenSSH."
+TLC-verified (2026-12-05, 28450 states / 3501 distinct, depth 19); the Go
+implementation is additionally unit-tested, race/fuzz-tested, and reviewed;
+cryptographic operations are delegated to upstream Tailscale and OpenSSH."

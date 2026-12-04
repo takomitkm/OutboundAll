@@ -19,7 +19,19 @@ Go 单二进制，三个角色同仓：`node` / `controller` / `relay`。
 >   要求两端 Tailscale ≥ v1.106（混合 WireGuard X25519+ML-KEM-768）、
 >   Headscale ≥ v0.29.8、OpenSSH PQ-only KEX（mlkem768x25519-sha256 等）。
 >   **仅为数据面/Shell 会话保密性目标**；签名与 Headscale 控制面仍为经典算法。
->   详见 `docs/01-V2-ARCHITECTURE.md` 与 `docs/V2_IMPLEMENTATION_REPORT.md`。
+>   详见 `docs/01-V2-ARCHITECTURE.md`、`docs/V2_IMPLEMENTATION_REPORT.md`、
+>   `docs/V2_HARDENING_REPORT.md`（加固/完成度与最终判定）。
+>
+>   ```bash
+>   OutboundAll v2 node run --config config-v2.json --registry registry-v2.json --sshd /usr/sbin/sshd
+>   OutboundAll v2 controller status [--probe]
+>   OutboundAll v2 controller exec <machine> -- 'hostname && whoami'
+>   OutboundAll v2 controller shell <machine>
+>   ```
+>
+>   手工登记闭环（PreAuthKey → tsnet state → host-key pin → allowlist）见
+>   `docs/V2_ENROLLMENT_CLOSURE.md`。v2 命令是**追加命名空间**，v1 的
+>   `OutboundAll node|controller|relay` 行为不变。
 
 ```
    节点（NAT 后的 Windows / Linux）        relay（Linux，唯一有公网口）        你的工作站

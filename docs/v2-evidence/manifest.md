@@ -1,0 +1,141 @@
+# OutboundAll v2 evidence manifest
+
+Updated: 2026-12-05 (Stage G). This manifest indexes the v2 acceptance
+evidence, states exactly what each file proves, and marks what it does **not**
+prove. Evidence was produced on 2026-12-04 by the v2 acceptance run (commits
+before the 2026-12-05 hardening series unless stated otherwise); no file in
+this directory is fabricated or hand-written as a substitute for a real log.
+
+## Layout
+
+```
+docs/v2-evidence/
+  manifest.md              this index
+  environment/             exact versions, toolchains, package hashes
+  tailnet/                 WireGuard hybrid handshake evidence (both endpoints)
+  ssh/                     SSH PQ KEX / effective-config evidence
+  bridge/                  bridge session revoke/shutdown evidence
+  downgrade/               pre-v1.106 peer downgrade negative test
+  windows/                 Windows no-UAC / host-state snapshots
+  tests/                   race/fuzz logs from the 102 Linux host
+  (root *.log/*.txt)       original flat paths kept for compatibility
+```
+
+Category directories contain byte-identical copies; SHA-256 values below let a
+reviewer confirm that. Root originals are retained so older reports' links keep
+working.
+
+## Evidence index
+
+| ID | File | Proves | Grade |
+|---|---|---|---|
+| E-ENV-01 | `environment/versions.md` | exact host/toolchain/package versions and the Windows sshd limitation | reference |
+| E-TN-01 | `tailnet/v2node-server.log` | Node side: `Received handshake initiation (hybrid)` + `Sending handshake response (hybrid)` at 2026-12-04 16:33:07 | PASS (logged evidence) |
+| E-TN-02 | `tailnet/forwarder-client.log` | Peer side: `Sending handshake initiation (hybrid)` + `Received handshake response (hybrid)` at the same second | PASS (logged evidence) |
+| E-SSH-01 | `ssh/ssh-pq-kex-handshake.log` | Actual SSH session negotiated `kex: algorithm: mlkem768x25519-sha256` (`debug1`) | PASS |
+| E-SSH-02 | `ssh/sshd-effective-kex.txt` | `sshd -T` effective KEX is only `mlkem768x25519-sha256,sntrup761x25519-sha512` | PASS |
+| E-SSH-03 | `ssh/ssh-G-default.txt`, `ssh/ssh-G-pq-config.txt` | default client config vs explicit PQ-only config (`ssh -G`) | PASS |
+| E-SSH-04 | `ssh/ssh-pq-kex-exec.log` | exec over PQ-only SSH (manual acceptance sshd config) | PASS (legacy config) |
+| E-SSH-05 | `ssh/ssh-pty.log` | PTY allocation over PQ-only SSH | PASS (legacy config) |
+| E-SSH-06 | `ssh/ssh-deny-callback.log` | unauthorized / denied path at SSH layer | PASS (scope: manual config) |
+| E-BR-01 | `bridge/ssh-revoke.log` | active session revocation closes the connection | PASS (single run) |
+| E-BR-02 | `bridge/ssh-shutdown.log`, `bridge/v2node-revoke.log` | shutdown/revoke behavior on the node side | PASS (single run) |
+| E-DN-01 | `downgrade/NOTE.md`, `downgrade/oldpeer-v1.104.7.log`, `downgrade/v2node-during-oldpeer.log` | pre-v1.106 peer cannot reach the Shell (TCP-layer timeout + CapVer gate unit test) | PASS (unit + observed timeout) |
+| E-WIN-01 | `windows/before.integrity.txt`, `windows/after.integrity.txt`, `windows/snapshot-diff.txt`, `windows/v2node.log` | Windows standard-user run: TokenElevation=0 and before/after host-state diff empty | PASS (bridge-only node; no real sshd on Windows) |
+| E-TEST-01 | `tests/v2-race.log` | `go test -race` on 102 (5 packages) | PASS |
+| E-TEST-02 | `tests/v2-fuzz1.log`, `tests/v2-fuzz2.log` | bounded fuzz smoke, 250k+ executions | PASS |
+| E-FORMAL-01 | `../formal/OutboundAllV2.tla`, `../formal/OutboundAllV2.cfg` | Stage A-aligned admission/revoke model incl. pending + LocalDial transition | PASS (model) |
+| E-FORMAL-02 | `../formal/TLC-OutboundAllV2.log` | TLC 2.16: 28450 states generated / 3501 distinct / depth 19 / exit 0 | PASS (model) |
+
+## Exact excerpts (line numbers refer to copies)
+
+### Dual-end WireGuard hybrid (E-TN-01/02)
+
+`tailnet/v2node-server.log:173-174`:
+
+```text
+2026/12/04 16:33:07 wg: [v2] [Ve0S6] - Received handshake initiation (hybrid)
+2026/12/04 16:33:07 wg: [v2] [Ve0S6] - Sending handshake response (hybrid)
+```
+
+`tailnet/forwarder-client.log:301/304`:
+
+```text
+2026/12/04 16:33:07 wg: [v2] [Zr23U] - Sending handshake initiation (hybrid)
+2026/12/04 16:33:07 wg: [v2] [Zr23U] - Received handshake response (hybrid)
+```
+
+The two logs are from the two endpoints of the same 16:33:07 session; the peer
+labels differ because each side labels the other by its own disco identity.
+`udp=false` in both netchecks means the session was carried over DERP region
+900 (A13 environmental constraint), which does not change the hybrid
+WireGuard handshake evidence.
+
+### SSH KEX (E-SSH-01/02)
+
+`ssh/ssh-pq-kex-handshake.log:68`:
+
+```text
+debug1: kex: algorithm: mlkem768x25519-sha256
+```
+
+`ssh/sshd-effective-kex.txt`:
+
+```text
+kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
+```
+
+### A08 correction (config mismatch)
+
+The original A08 exec/PTY run used `.run-v2/setup-v2sshd-102.sh`, whose config
+contains `PermitRootLogin prohibit-password` and logs in as `root`. The current
+product generator `internal/sshpolicy/v2.GenerateSSHDConfig` emits
+`PermitRootLogin no`, so the original A08 evidence is **PASS (legacy manual
+config)** only; it is **not** a pass of the hardened product config with a root
+account. A product-config rerun must use a non-root OS user. This is recorded
+again in `docs/V2_HARDENING_REPORT.md`.
+
+## Integrity hashes (SHA-256)
+
+```text
+88e270dbb90be64f5bc65be59f9ec1d31e6da1afa55d56a3e9531acd7583bcea  bridge/ssh-revoke.log
+b6d0cc0d47eab0b08a1dddefe64d7d6ae5b848d44ca43cfae9cbebac8ef81e14  bridge/ssh-shutdown.log
+99fb80e2bfd0c0277a4f82d8ff50be73004b0c2e8f2f176f7714c6ed9c71296d  bridge/v2node-revoke.log
+75d5cc25a26849ab628267179ca3ab8e1bd839a6b271b62fcd303c4538604eb0  downgrade/NOTE.md
+4baf95532ba15387f0c88ad722ce80aa236c52c659554937ac6000a37252db22  downgrade/oldpeer-v1.104.7.log
+c6c2d6a72a0a014cd144802b808d5d420c4cf8e1a5900d03aab29d358698e856  downgrade/v2node-during-oldpeer.log
+c5abd76a7f0fb0d97f7ec2c4f94e53fc71d45f8eb9753703940e532b763a7fdb  tailnet/forwarder-client.log
+20a5bf0112ac04714d8248aa1d2a43720451b6bea0c2773e956e83824404fd31  tailnet/v2node-server.log
+07ce8824562e8e4328db77b7b905dce1bf05d751eaeb2909f2c6d16ab167f598  ssh/ssh-pq-kex-handshake.log
+1981024f815214c9fa2da237f6a719057b20e96037d8213f6799634b61b58be4  ssh/ssh-pq-kex-exec.log
+b2b42dbaaf64959a02baa4a75c31ccd5cf76a26d2afd1383c3e6e31980705755  ssh/ssh-pty.log
+47e8b448b7855e7885d7944699fce5a9663699998dcd6912f34a011dd0688484  ssh/sshd-effective-kex.txt
+c998f04e5c042daf102403c3e930f19f6983fa2ebdedb1491a5a04c795c1adff  ssh/ssh-G-default.txt
+d30dce6cd1bd6f8ef71e7a3cb3bb330b3738f7bb87e0c4c254ff5fed43e62a15  ssh/ssh-G-pq-config.txt
+72c07fc65019ba1fd1e4b11b811c1c464bd26fc270222b81f1a12d2f5474a457  tests/v2-fuzz1.log
+7ee0ba905093b0b22596621d3d02a47db83bdafb1ff8e7d1e93dbcf2cec8f84d  tests/v2-fuzz2.log
+ed75f2dc535ac266fb4d027ab2d24f76c6b744d2bcff5293c895314f53d89cab  tests/v2-race.log
+f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/before.integrity.txt
+f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/after.integrity.txt
+51f2c8ddb79bb444f55bdec9cec22173d9d7ce742eeab0ca5f15781d0ba32792  windows/snapshot-diff.txt
+dc14d6f5710c2c6d0dd48bf25531d10e722bf86710c205648d1f97077027e7bf  windows/v2node.log
+```
+
+## Known gaps (must not be graded PASS)
+
+1. The 2026-12-04 dual-end/tailnet evidence predates the 2026-12-05
+   hardening commits (Stages A–F) but those commits do not change the tsnet
+   provider or WireGuard stack; the evidence is still labelled "logged
+   2026-12-04" and not re-generated after hardening.
+2. A08/A09 exec/PTY evidence used the manual 102 sshd config
+   (`PermitRootLogin prohibit-password`); product-config rerun with a non-root
+   user is not done → **PARTIAL** for product config.
+3. Windows A02/A03 evidence is for the bridge-only `cmd/v2node` against an
+   echo target; a real Windows `sshd.exe` E2E is **BLOCKED** because
+   Win32-OpenSSH `sshd.exe` cannot bind as an ordinary desktop user on this
+   host (`Bind to port ... Permission denied`).
+4. No dual-end hybrid evidence after the hardening stages; no Linux rerun of
+   the new `OutboundAll v2 controller` CLI end-to-end (local sshd cannot bind
+   on the Windows host; Linux rerun is pending).
+5. TLC is bounded model checking (2 peers / 3 connections / 2 per peer), not
+   a refinement proof of the Go implementation.

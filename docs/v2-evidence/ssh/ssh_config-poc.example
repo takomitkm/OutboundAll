@@ -1,0 +1,7 @@
+Host outboundall-v2
+  HostName 100.64.0.12
+  Port 2222
+  User root
+  KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
+  StrictHostKeyChecking yes
+  UserKnownHostsFile /tmp/kh_v2d

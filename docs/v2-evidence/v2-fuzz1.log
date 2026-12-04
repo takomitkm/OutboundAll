@@ -1,0 +1,7 @@
+fuzz: elapsed: 0s, gathering baseline coverage: 0/58 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 58/58 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 7378 (2459/sec), new interesting: 6 (total: 64)
+fuzz: elapsed: 6s, execs: 7378 (0/sec), new interesting: 6 (total: 64)
+fuzz: elapsed: 6s, execs: 7378 (0/sec), new interesting: 6 (total: 64)
+PASS
+ok  	github.com/takomitkm/outboundall/internal/bridge/v2	6.010s
