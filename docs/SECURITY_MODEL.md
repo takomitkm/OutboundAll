@@ -80,3 +80,24 @@ logging 包对以下模式统一替换 `[REDACTED]`：`-----BEGIN`、`sk-[A-Za-z
 
 继承自旧实现的已实测证据：B1（127.0.0.1 精确匹配）、permitopen=1 拒 -L、
 错 key/密码通道拒绝（REFACTOR_BASELINE §3.2、SSH_BACKEND_MATRIX §1）。
+
+---
+
+## v2 补充：peer 身份与桥接信任边界
+
+v2 在 v1 的三重身份之外引入 **Tailnet peer 身份**，并新增一个安全关键边界：
+
+- **Tailscale peer identity**（`WhoIs` 返回）：由 bridge 在 TCP Accept 后解析，
+  绑定 `peer.StableID()` / node key / user / tags；它不是 Shell 权限本身。
+- **bridge 是身份转换边界**：SSH daemon 看到的源地址是 `127.0.0.1`，因此
+  `authorized_keys from=` 与 sshd 日志**不能**作为原始 Controller 身份依据。
+  审计必须记录 bridge 验证后的 Tailnet stable identity + session ID。
+- **三个独立闸门**（不可互相替代）：Headscale TCP ACL → bridge WhoIs +
+  应用 allowlist → OpenSSH manager 公钥认证。
+- **fail-closed**：WhoIs 错误、未知 peer、空身份、策略查询错误、吊销状态
+  都不得触达本地 `127.0.0.1:<sshd-port>` dial。
+- **撤销**：应用层 revoke 必须关闭活跃 bridge session；Headscale 设备过期
+  仅阻止新连接，不能假设即时切断已有 TCP 流。
+- **凭据分离**：tsnet state / SSH host key / manager key / PreAuthKey /
+  应用身份 / session ID 是不同类型、不同存储、不同轮换语义（见
+  `docs/01-V2-ARCHITECTURE.md` §7 与 `internal/identity/v2`）。
