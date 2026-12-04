@@ -1,0 +1,24 @@
+# sshd_config.template -- portable (rootless) OpenSSH server for pwshselfheal
+# Copy to %USERPROFILE%\sshserver\sshd_config and replace YOUR_USER with the
+# Windows account name (also fix the C:/Users/YOUR_USER paths if needed).
+
+Port 19022
+ListenAddress 127.0.0.1
+HostKey C:/Users/YOUR_USER/sshserver/ssh_host_ed25519_key
+PidFile C:/Users/YOUR_USER/sshserver/sshd.pid
+AuthorizedKeysFile C:/Users/YOUR_USER/sshserver/authorized_keys
+PubkeyAuthentication yes
+PasswordAuthentication no
+PermitEmptyPasswords no
+PermitRootLogin no
+StrictModes no
+MaxAuthTries 3
+LoginGraceTime 20
+X11Forwarding no
+AllowAgentForwarding no
+PermitTunnel no
+AllowUsers YOUR_USER
+ClientAliveInterval 60
+ClientAliveCountMax 5
+Subsystem sftp C:/Users/YOUR_USER/sshserver/OpenSSH-Win64/sftp-server.exe
+LogLevel INFO
