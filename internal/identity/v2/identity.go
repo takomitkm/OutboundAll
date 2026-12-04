@@ -15,14 +15,20 @@ import (
 
 // TailnetPeerIdentity is a verified Tailscale peer identity from WhoIs.
 type TailnetPeerIdentity struct {
-	StableID string
-	NodeKey  string
-	Login    string
+	StableID   string
+	NodeKey    string
+	Login      string
+	CapVersion int
 }
 
 func (i TailnetPeerIdentity) String() string {
-	return fmt.Sprintf("peer(stable=%s node=%s login=%s)", i.StableID, shortKey(i.NodeKey), i.Login)
+	return fmt.Sprintf("peer(stable=%s node=%s login=%s capver=%d)", i.StableID, shortKey(i.NodeKey), i.Login, i.CapVersion)
 }
+
+// PQHybridHandshakeCap is the minimum Tailscale capability version for the
+// hybrid (ML-KEM-768) WireGuard handshake: CapabilityVersion 152, introduced
+// in Tailscale v1.106 ("Client supports hybrid post-quantum handshakes").
+const PQHybridHandshakeCap = 152
 
 // SSHHostIdentity identifies the Node SSH host key (classical Ed25519).
 type SSHHostIdentity struct {

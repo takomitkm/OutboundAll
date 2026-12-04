@@ -174,6 +174,22 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
 }
 ```
 
+### 7.2.1 应用注册表（`registry.json`，v2）
+
+```json
+{
+  "config_version": 2,
+  "min_peer_capability_version": 152,
+  "peers": { "<stable-id>": { "peer_stable_id": "...", "status": "active" } }
+}
+```
+
+`min_peer_capability_version` 默认 **152**（Tailscale CapabilityVersion，
+"Client supports hybrid post-quantum handshakes"，对应 v1.106+）。低于该
+值的 peer 即使出现在 allowlist 也会被 `AuthorizePeer` 拒绝
+（`ErrPeerCapTooOld`）——这是 A12 降级负测的实现层保障。旧文件缺字段时
+`Load` 自动补 152，fail-closed。
+
 ### 7.2 强校验规则
 
 - `config_version` 必须等于 2；拒绝 v1/未来版本。

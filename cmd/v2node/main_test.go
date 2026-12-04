@@ -38,7 +38,7 @@ func TestIntegrationOrder(t *testing.T) {
 	}
 
 	cfg := cfgv2.Defaults()
-	b, err := v2bridge.New(cfg, registryAuthorizer{r: reg}, fakeWhoIs{peer: v2identity.TailnetPeerIdentity{StableID: "42", NodeKey: "nodekey:abc"}}, localLn.Addr().String())
+	b, err := v2bridge.New(cfg, registryAuthorizer{r: reg}, fakeWhoIs{peer: v2identity.TailnetPeerIdentity{StableID: "42", NodeKey: "nodekey:abc", CapVersion: v2identity.PQHybridHandshakeCap}}, localLn.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}

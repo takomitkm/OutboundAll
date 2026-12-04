@@ -233,9 +233,10 @@ func identityFromWhoIs(resp *apitype.WhoIsResponse) (identityv2.TailnetPeerIdent
 		login = resp.UserProfile.LoginName
 	}
 	return identityv2.TailnetPeerIdentity{
-		StableID: stable,
-		NodeKey:  node.Key.String(),
-		Login:    login,
+		StableID:   stable,
+		NodeKey:    node.Key.String(),
+		Login:      login,
+		CapVersion: int(node.Cap),
 	}, nil
 }
 

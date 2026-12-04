@@ -1,6 +1,7 @@
 package v2
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -14,7 +15,7 @@ func TestEnrollmentFlow(t *testing.T) {
 	if err := r.AddNode(rec, secret); err != nil {
 		t.Fatal(err)
 	}
-	peer := identityv2.TailnetPeerIdentity{StableID: "42", NodeKey: "nodekey:abc"}
+	peer := identityv2.TailnetPeerIdentity{StableID: "42", NodeKey: "nodekey:abc", CapVersion: identityv2.PQHybridHandshakeCap}
 	if ok, err := r.AuthorizePeer(peer); err != nil || !ok {
 		t.Fatalf("authorized peer rejected: ok=%v err=%v", ok, err)
 	}
@@ -55,5 +56,23 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	got, err := Load(path)
 	if err != nil || len(got.Nodes) != 1 {
 		t.Fatalf("roundtrip: %v %+v", err, got)
+	}
+}
+
+// TestDowngradeRefused verifies that a pre-v1.106 peer (CapVersion below the
+// hybrid-handshake floor 152) is rejected even when it is in the allowlist.
+// This is the implementation-side evidence for acceptance A12.
+func TestDowngradeRefused(t *testing.T) {
+	r := NewRegistry()
+	if err := r.AddNode(EnrollmentRecord{NodeID: "n1", PeerStableID: "42", MinTailscale: "1.106.0"}, identityv2.NewEnrollmentSecret("k")); err != nil {
+		t.Fatal(err)
+	}
+	oldPeer := identityv2.TailnetPeerIdentity{StableID: "42", NodeKey: "nodekey:abc", CapVersion: 151} // pre-v1.106
+	ok, err := r.AuthorizePeer(oldPeer)
+	if ok || err == nil {
+		t.Fatalf("downgraded peer accepted: ok=%v err=%v", ok, err)
+	}
+	if !errors.Is(err, ErrPeerCapTooOld) {
+		t.Fatalf("wrong error: %v", err)
 	}
 }

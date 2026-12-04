@@ -24,6 +24,7 @@ var (
 	ErrNotFound      = errors.New("enrollv2: not found")
 	ErrBadEnrollment = errors.New("enrollv2: invalid enrollment record")
 	ErrRevoked       = errors.New("enrollv2: peer revoked")
+	ErrPeerCapTooOld = errors.New("enrollv2: peer below PQ hybrid-handshake capability (downgrade refused)")
 )
 
 // EnrollmentRecord is the app-level record for one enrolled Node or peer.
@@ -40,13 +41,21 @@ type EnrollmentRecord struct {
 
 // Registry is the v2 application registry (separate from Headscale).
 type Registry struct {
-	ConfigVersion int                         `json:"config_version"`
-	Nodes         map[string]EnrollmentRecord `json:"nodes"`
-	Peers         map[string]EnrollmentRecord `json:"peers"`
+	ConfigVersion int `json:"config_version"`
+	// MinPeerCapVersion refuses peers below this Tailscale capability version.
+	// Default 152 = hybrid ML-KEM-768 handshake capability (Tailscale v1.106+).
+	MinPeerCapVersion int                         `json:"min_peer_capability_version"`
+	Nodes             map[string]EnrollmentRecord `json:"nodes"`
+	Peers             map[string]EnrollmentRecord `json:"peers"`
 }
 
 func NewRegistry() *Registry {
-	return &Registry{ConfigVersion: RegistryVersion, Nodes: map[string]EnrollmentRecord{}, Peers: map[string]EnrollmentRecord{}}
+	return &Registry{
+		ConfigVersion:     RegistryVersion,
+		MinPeerCapVersion: identityv2.PQHybridHandshakeCap,
+		Nodes:             map[string]EnrollmentRecord{},
+		Peers:             map[string]EnrollmentRecord{},
+	}
 }
 
 func Load(path string) (*Registry, error) {
@@ -60,6 +69,10 @@ func Load(path string) (*Registry, error) {
 	r := &Registry{}
 	if err := json.Unmarshal(raw, r); err != nil {
 		return nil, fmt.Errorf("enrollv2: %w", err)
+	}
+	// Safe default: files written before this field existed get the PQ floor.
+	if r.MinPeerCapVersion == 0 {
+		r.MinPeerCapVersion = identityv2.PQHybridHandshakeCap
 	}
 	if err := r.Validate(); err != nil {
 		return nil, err
@@ -132,7 +145,8 @@ func (r *Registry) AddNode(rec EnrollmentRecord, secret identityv2.HeadscaleEnro
 	return nil
 }
 
-// AuthorizePeer implements bridge.Authorizer: only active, recorded peers.
+// AuthorizePeer implements bridge.Authorizer: only active, recorded peers
+// whose capability version meets the PQ hybrid-handshake floor.
 func (r *Registry) AuthorizePeer(peer identityv2.TailnetPeerIdentity) (bool, error) {
 	rec, ok := r.Peers[peer.StableID]
 	if !ok {
@@ -140,6 +154,11 @@ func (r *Registry) AuthorizePeer(peer identityv2.TailnetPeerIdentity) (bool, err
 	}
 	if rec.Status == "revoked" {
 		return false, ErrRevoked
+	}
+	// Deployment policy: a peer below the hybrid-handshake capability must not
+	// reach the Shell service; the session cannot be described as PQ-protected.
+	if peer.CapVersion < r.MinPeerCapVersion {
+		return false, fmt.Errorf("%w: got capver %d want >= %d", ErrPeerCapTooOld, peer.CapVersion, r.MinPeerCapVersion)
 	}
 	// If the record pins a node key, require it to match.
 	if rec.PeerNodeKey != "" && rec.PeerNodeKey != peer.NodeKey {
