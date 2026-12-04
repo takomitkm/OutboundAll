@@ -298,3 +298,28 @@ sudo OutboundAll service uninstall --scope system
 载入强制的不变式：通道 `local/remote` 必须以 `127.0.0.1:` 开头；至少有一个名为 `ssh` 的通道；`mode ∈ {persistent, temporary}`；重试参数自洽。
 
 > 2026-11-15 审评修复：凭证里的 `relay_user` 由 relay 侧 `--relay-user` 配置（不再写死 `user`）；部署参数见 RELAY_MANUAL。
+
+---
+
+## v2 Node（tailnet/bridge）操作说明
+
+> v2 在 `v2` 分支开发；v1 reverse-SSH 流程保持原样用于维护。
+
+1. 前置条件：Headscale **v0.29.8+**、官方 Tailscale 客户端版本目标
+   **v1.106+**（两端都要满足，否则拒绝称 PQ）、Win32-OpenSSH 10.4 pin
+   （`internal/openssh`，SHA-256 见 `docs/V2_REPO_AUDIT.md`）。
+2. 写 `config_version=2` 配置（见 `docs/CONFIG_SCHEMA.md` §7）：
+   - `sshd.listen` 必须是 `127.0.0.1:<port>`；
+   - `tailnet.listen_address` 形如 `:2222`（tsnet tailnet-only，非宿主监听）；
+   - `security.require_pq_*` 生产模式强制 true。
+3. 注册（手动短寿命 PreAuthKey）：从受保护输入路径（交互/管道）提供
+   `TS_AUTHKEY`，不要写进配置文件、命令行或日志。tsnet state 落在
+   `tailnet.state_dir`（受 ACL 保护，**不可复制/提交**）。
+4. 运行 Node：保持标准用户、无 UAC。`tsnet.Server` 建立 tailnet 监听，
+   bridge 对每个连接做 WhoIs → 应用 allowlist → 才 dial 本地 sshd。
+5. 状态诊断：`node status` 展示 tailnet 身份、SSH host-key fingerprint、
+   Tailscale/OpenSSH 版本、PQ 要求；**不得**打印 PreAuthKey/私钥。
+6. 撤销：`node revoke <peer-stable-id>` 先标记应用注册表 revoked，再关闭
+   该 peer 的所有活跃 bridge session；控制面设备过期是独立操作。
+7. 故障：若 Controller 缺少 PQ KEX（`ssh -Q kex` 无 mlkem/sntrup）或
+   Headscale < 0.29.8，启动/连接应明确失败（PQCUnsupported），不得静默降级。

@@ -251,3 +251,17 @@ machine school: all anchors failed (see trail above)
 5. **验证**：`OutboundAll controller list` → `OutboundAll controller status` → `OutboundAll controller exec <node> 'hostname && whoami'`
 
 > 2026-11-15 审评修复：撤销节点现在同时撤销未消费的登记凭证，Controller 侧无需改动；详见 SECURITY_MODEL N11。
+
+---
+
+## v2 Controller（直连 tailnet 锚）
+
+- `machines-v2.json` 使用 `config_version=2`；anchor 字段见
+  `internal/controller/v2`：alias、node_id、tailnet_target（MagicDNS/IP）、
+  tailnet_port、os_user、**host_key_fingerprint（必填，注册时带外 pin）**、
+  expected_peer_stable_id、min_tailscale_version、min_openssh_version、
+  allowed_kex（仅 PQ）。
+- tailnet 名称/IP 只是定位符，不是信任锚；连接前校验已 pin 的 SSH host key。
+- 预检：`ssh -V`（≥9.9，推荐 10.x）、`ssh -Q kex`（含 PQ 算法）、
+  `ssh -G <alias>`（确认 KexAlgorithms 仅 PQ）、严格 known_hosts。
+- 保留 v1 `machines.json` 与 ProxyJump/relay 路径不动；v2 是独立文件。
