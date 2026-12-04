@@ -25,13 +25,15 @@ type PinnedPackage struct {
 	Version string
 }
 
-// Current is the pinned Win32-OpenSSH 10.0.0.0p2-Preview package.
+// Current is the v2 baseline: Win32-OpenSSH 10.4.0.0p1-Preview with PQ KEX
+// (mlkem768x25519-sha256, sntrup761x25519-sha512). Hash and size were
+// computed from the upstream release asset on 2026-12-04 (V2_REPO_AUDIT §6).
 func Current() PinnedPackage {
 	return PinnedPackage{
-		URL:     "https://github.com/PowerShell/Win32-OpenSSH/releases/download/V10.0.0.0p2-Preview/OpenSSH-Win64.zip",
-		SHA256:  "23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5",
-		Size:    5704583,
-		Version: "V10.0.0.0p2-Preview",
+		URL:     "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip",
+		SHA256:  "b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957",
+		Size:    6021393,
+		Version: "10.4.0.0p1-Preview",
 	}
 }
 
