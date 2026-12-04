@@ -43,9 +43,18 @@ With the TLA+ tools installed (Java 8+):
 tlc -config OutboundAllV2.cfg OutboundAllV2.tla
 ```
 
-**Status in this environment**: TLC was not installed on the build machine;
-the model and config are committed, and the TLC run is recorded as
-**UNVERIFIED** in the final report rather than claimed as passed.
+**TLC run (2026-12-04, real log)**:
+
+```text
+$ java -XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config OutboundAllV2.cfg OutboundAllV2.tla
+TLC2 Version 2.19 (rev: 5a47802)
+Model checking completed. No error has been found.
+12307 states generated, 1758 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 19.
+exit=0
+```
+
+Log: `formal/TLC-OutboundAllV2.log`. Bounds: 2 peers, max 3 sessions.
 
 ## Relationship to Go implementation
 
