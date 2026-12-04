@@ -1,0 +1,97 @@
+// Package v2 defines typed identity objects for v2. Each identity has a
+// distinct Go type so that credentials cannot be confused across domains.
+//
+// Security rule (architecture §7): a Tailscale identity is not permission to
+// run a Shell; an SSH key is not permission to bypass bridge authorization;
+// a Headscale PreAuthKey is not a runtime session credential.
+package v2
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+)
+
+// TailnetPeerIdentity is a verified Tailscale peer identity from WhoIs.
+type TailnetPeerIdentity struct {
+	StableID string
+	NodeKey  string
+	Login    string
+}
+
+func (i TailnetPeerIdentity) String() string {
+	return fmt.Sprintf("peer(stable=%s node=%s login=%s)", i.StableID, shortKey(i.NodeKey), i.Login)
+}
+
+// SSHHostIdentity identifies the Node SSH host key (classical Ed25519).
+type SSHHostIdentity struct {
+	Fingerprint string
+}
+
+func (i SSHHostIdentity) String() string { return "sshhost(" + i.Fingerprint + ")" }
+
+// ControllerSSHIdentity identifies a Controller manager SSH key.
+type ControllerSSHIdentity struct {
+	KeyID       string
+	Fingerprint string
+}
+
+func (i ControllerSSHIdentity) String() string { return "sshmgr(" + i.KeyID + ")" }
+
+// HeadscaleEnrollmentSecret is a short-lived, single-use PreAuthKey.
+// It must never be logged, serialized, or formatted.
+type HeadscaleEnrollmentSecret struct {
+	value string
+}
+
+func NewEnrollmentSecret(v string) HeadscaleEnrollmentSecret {
+	return HeadscaleEnrollmentSecret{value: v}
+}
+
+func (s HeadscaleEnrollmentSecret) Value() string    { return s.value }
+func (s HeadscaleEnrollmentSecret) String() string   { return "<redacted>" }
+func (s HeadscaleEnrollmentSecret) GoString() string { return "<redacted>" }
+func (s HeadscaleEnrollmentSecret) MarshalJSON() ([]byte, error) {
+	return []byte(`"<redacted>"`), nil
+}
+
+// OutboundAllNodeIdentity is the application-level Node identity.
+type OutboundAllNodeIdentity struct {
+	ID string
+}
+
+func (i OutboundAllNodeIdentity) String() string { return "node(" + i.ID + ")" }
+
+// SessionID is an ephemeral, auditable bridge session identifier.
+type SessionID string
+
+func NewSessionID() (SessionID, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return SessionID(hex.EncodeToString(b)), nil
+}
+
+func (s SessionID) String() string { return "session(" + string(s) + ")" }
+
+// ParseSessionID validates a session ID string.
+func ParseSessionID(s string) (SessionID, error) {
+	if len(s) != 32 {
+		return "", errors.New("identity: bad session id length")
+	}
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return "", errors.New("identity: bad session id format")
+		}
+	}
+	return SessionID(s), nil
+}
+
+func shortKey(k string) string {
+	if len(k) <= 12 {
+		return k
+	}
+	return k[:12] + "..."
+}
