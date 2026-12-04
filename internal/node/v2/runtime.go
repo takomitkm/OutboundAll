@@ -90,6 +90,9 @@ type Runtime struct {
 	AfterSSHDConfigTest func()
 }
 
+// New constructs a Runtime. Start/Stop drive the full lifecycle.
+func New(cfg Config) *Runtime { return &Runtime{cfg: cfg} }
+
 func (r *Runtime) setState(s State) {
 	r.mu.Lock()
 	r.state = s

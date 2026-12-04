@@ -60,6 +60,7 @@ func usage() error {
   OutboundAll node install [--mode temporary|persistent] [--credential FILE] [--relay USER@HOST:PORT] [--name NAME] [--openssh-zip FILE]
   OutboundAll node run | status | stop | uninstall | logs [channel]
   OutboundAll controller init | list | status | anchors <node> | shell <node> | sftp <node> | exec <node> <command...>
+  OutboundAll v2 node run --config FILE --registry FILE [--sshd PATH]
   OutboundAll v2 controller list | status [--probe] | shell <machine> | exec <machine> [--] <command...>
   OutboundAll relay init [--advertise HOST:PORT] [--relay-user USER] | list | inspect <name> | revoke <name> | purge <name> | ports | audit [--last N]
   OutboundAll relay credentials issue <name> [--manager-pub FILE] [--ttl-hours N] | revoke <id>

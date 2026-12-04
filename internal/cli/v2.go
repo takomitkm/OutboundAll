@@ -7,12 +7,18 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
+	configv2 "github.com/takomitkm/outboundall/internal/configv2"
 	controllerv2 "github.com/takomitkm/outboundall/internal/controller/v2"
+	enrollv2 "github.com/takomitkm/outboundall/internal/enroll/v2"
 	"github.com/takomitkm/outboundall/internal/errs"
+	noderuntime "github.com/takomitkm/outboundall/internal/node/v2"
 	"github.com/takomitkm/outboundall/internal/platform"
 )
 
@@ -26,16 +32,19 @@ func runV2Impl(args []string) error {
 	switch args[0] {
 	case "-h", "--help", "help":
 		return v2Usage()
+	case "node":
+		return runV2Node(args[1:])
 	case "controller":
 		return runV2Controller(args[1:])
 	default:
-		return fmt.Errorf("%w: unknown v2 role %q (only 'controller' is wired in this build)", errs.ErrUsage, args[0])
+		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller)", errs.ErrUsage, args[0])
 	}
 }
 
 func v2Usage() error {
 	fmt.Print(`OutboundAll v2 (tailnet/bridge) -- additive namespace; v1 commands unchanged
 
+  OutboundAll v2 node run [--config FILE] [--registry FILE] [--sshd PATH] [--allow-users USER]
   OutboundAll v2 controller list   [--registry FILE]
   OutboundAll v2 controller status [--probe] [--ssh PATH] [machine...]
   OutboundAll v2 controller shell  [--ssh PATH] [--timeout 10s] <machine>
@@ -92,6 +101,84 @@ func (o *v2Options) resolve() error {
 	return nil
 }
 
+func runV2Node(args []string) error {
+	if len(args) == 0 || args[0] != "run" {
+		return fmt.Errorf("%w: v2 node run --config FILE --registry FILE [--sshd PATH] [--allow-users USER]", errs.ErrUsage)
+	}
+	fs := flag.NewFlagSet("v2 node run", flag.ContinueOnError)
+	configPath := fs.String("config", "", "canonical config_version=2 JSON")
+	registryPath := fs.String("registry", "", "v2 application registry JSON")
+	sshdPath := fs.String("sshd", envOr("OUTBOUNDALL_SSHD", ""), "sshd binary (default: search PATH / pinned locations)")
+	allowUsers := fs.String("allow-users", os.Getenv("USERNAME"), "sshd AllowUsers value (default: current user)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *configPath == "" || *registryPath == "" {
+		return fmt.Errorf("%w: v2 node run requires --config and --registry", errs.ErrUsage)
+	}
+	cfg, err := configv2.Load(*configPath)
+	if err != nil {
+		return fmt.Errorf("v2 node: %w", err)
+	}
+	reg, err := enrollv2.Load(*registryPath)
+	if err != nil {
+		return fmt.Errorf("v2 node: %w", err)
+	}
+	sshd, err := resolveV2SSHD(*sshdPath)
+	if err != nil {
+		return err
+	}
+	rt := noderuntime.New(noderuntime.Config{
+		Config:     cfg,
+		Registry:   reg,
+		SSHdExe:    sshd,
+		AllowUsers: *allowUsers,
+	})
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := rt.Start(ctx); err != nil {
+		return fmt.Errorf("v2 node: %w", err)
+	}
+	fmt.Printf("V2 NODE READY hostname=%s tailnet_listen=%s sshd=%s state=%s\n",
+		cfg.Node.Tailnet.Hostname, cfg.Node.Tailnet.ListenAddr, cfg.Node.SSHD.Listen, rt.State())
+	<-ctx.Done()
+	if err := rt.Stop(); err != nil {
+		return fmt.Errorf("v2 node: stop: %w", err)
+	}
+	fmt.Println("V2 NODE STOPPED")
+	return nil
+}
+
+// resolveV2SSHD finds an sshd binary. Product installs should pass --sshd or
+// set OUTBOUNDALL_SSHD; the fallbacks are conventional portable locations.
+func resolveV2SSHD(p string) (string, error) {
+	if p != "" {
+		if _, err := os.Stat(p); err != nil {
+			return "", fmt.Errorf("v2 node: sshd %s: %w", p, err)
+		}
+		return p, nil
+	}
+	if p, err := exec.LookPath("sshd"); err == nil {
+		return p, nil
+	}
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		candidates = []string{
+			`C:\Program Files\OpenSSH\sshd.exe`,
+			filepath.Join(os.Getenv("LOCALAPPDATA"), "OutboundAll", "openssh", "sshd.exe"),
+			filepath.Join(os.Getenv("LOCALAPPDATA"), "OutboundAll", "OpenSSH-Win64", "sshd.exe"),
+		}
+	} else {
+		candidates = []string{"/usr/sbin/sshd", "/usr/local/sbin/sshd"}
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("v2 node: sshd not found; pass --sshd PATH")
+}
+
 func runV2Controller(args []string) error {
 	if len(args) == 0 {
 		return v2Usage()
@@ -109,7 +196,6 @@ func runV2Controller(args []string) error {
 		return fmt.Errorf("%w: unknown v2 controller subcommand %q", errs.ErrUsage, args[0])
 	}
 }
-
 func loadV2Registry(o *v2Options) (*controllerv2.Registry, error) {
 	reg, err := controllerv2.Load(o.registryPath)
 	if err != nil {
