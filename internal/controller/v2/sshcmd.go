@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	sshpolicy "github.com/takomitkm/outboundall/internal/sshpolicy/v2"
 )
@@ -70,10 +71,32 @@ type SSHCommand struct {
 	Args []string // argv (no shell)
 }
 
+// BuildOptions carries per-invocation options that do not weaken the base
+// policy. Zero value keeps BuildSSHArgs' exact historical argv.
+type BuildOptions struct {
+	ForcePTY       bool          // -t: interactive shell/PTY
+	ConnectTimeout time.Duration // -o ConnectTimeout=N (bounded probes)
+	IdentityFile   string        // -i FILE -o IdentitiesOnly=yes
+}
+
+// HostKeyAlias returns the stable alias used for the host-key pin: the
+// OutboundAll Node ID when present, otherwise the expected peer stable ID.
+func (a Anchor) HostKeyAlias() string {
+	if strings.TrimSpace(a.NodeID) != "" {
+		return a.NodeID
+	}
+	return a.ExpectedPeerID
+}
+
 // BuildSSHArgs builds the strict argv for a remote command (empty = shell).
 // knownHostsPath must be a dedicated v2 file; hostKeyAlias must equal the
 // OutboundAll Node ID so the pin survives tailnet IP/DNS changes.
 func BuildSSHArgs(a Anchor, knownHostsPath, hostKeyAlias string, remoteCmd []string) ([]string, error) {
+	return BuildSSHArgsOpts(a, knownHostsPath, hostKeyAlias, remoteCmd, BuildOptions{})
+}
+
+// BuildSSHArgsOpts is BuildSSHArgs plus non-weakening invocation options.
+func BuildSSHArgsOpts(a Anchor, knownHostsPath, hostKeyAlias string, remoteCmd []string, opts BuildOptions) ([]string, error) {
 	kex, err := a.ApprovedKEX()
 	if err != nil {
 		return nil, err
@@ -84,6 +107,9 @@ func BuildSSHArgs(a Anchor, knownHostsPath, hostKeyAlias string, remoteCmd []str
 	if strings.TrimSpace(knownHostsPath) == "" || strings.TrimSpace(hostKeyAlias) == "" {
 		return nil, errors.New("controllerv2: known_hosts path and host key alias required")
 	}
+	if strings.ContainsAny(knownHostsPath, "\r\n") || strings.ContainsAny(hostKeyAlias, " \t\r\n") {
+		return nil, errors.New("controllerv2: known_hosts path/alias contains unsupported whitespace")
+	}
 	if err := ValidateUser(a.OSUser); err != nil {
 		return nil, err
 	}
@@ -91,14 +117,20 @@ func BuildSSHArgs(a Anchor, knownHostsPath, hostKeyAlias string, remoteCmd []str
 	if err != nil {
 		return nil, err
 	}
-	args := []string{
-		"-p", strconv.Itoa(a.TailnetPort),
-		"-l", a.OSUser,
-		"-o", "KexAlgorithms=" + strings.Join(kex, ","),
+	var args []string
+	if opts.ForcePTY {
+		args = append(args, "-t")
+	}
+	args = append(args, "-p", strconv.Itoa(a.TailnetPort), "-l", a.OSUser)
+	if opts.IdentityFile != "" {
+		args = append(args, "-i", opts.IdentityFile, "-o", "IdentitiesOnly=yes")
+	}
+	args = append(args,
+		"-o", "KexAlgorithms="+strings.Join(kex, ","),
 		"-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile=" + filepath.ToSlash(knownHostsPath),
+		"-o", "UserKnownHostsFile="+filepath.ToSlash(knownHostsPath),
 		"-o", "GlobalKnownHostsFile=none",
-		"-o", "HostKeyAlias=" + hostKeyAlias,
+		"-o", "HostKeyAlias="+hostKeyAlias,
 		"-o", "UpdateHostKeys=no",
 		"-o", "BatchMode=yes",
 		"-o", "PasswordAuthentication=no",
@@ -109,8 +141,11 @@ func BuildSSHArgs(a Anchor, knownHostsPath, hostKeyAlias string, remoteCmd []str
 		"-o", "ControlMaster=no",
 		"-o", "ControlPath=none",
 		"-o", "PermitLocalCommand=no",
-		target,
+	)
+	if opts.ConnectTimeout > 0 {
+		args = append(args, "-o", "ConnectTimeout="+strconv.Itoa(int(opts.ConnectTimeout/time.Second)))
 	}
+	args = append(args, target)
 	args = append(args, remoteCmd...)
 	return args, nil
 }

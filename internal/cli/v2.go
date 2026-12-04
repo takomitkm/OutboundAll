@@ -1,0 +1,320 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	controllerv2 "github.com/takomitkm/outboundall/internal/controller/v2"
+	"github.com/takomitkm/outboundall/internal/errs"
+	"github.com/takomitkm/outboundall/internal/platform"
+)
+
+// runV2Impl routes the next-generation (tailnet/bridge) role commands. v1
+// stays untouched: this is an additive "v2" namespace, not a rewrite of the
+// existing controller CLI.
+func runV2Impl(args []string) error {
+	if len(args) == 0 {
+		return v2Usage()
+	}
+	switch args[0] {
+	case "-h", "--help", "help":
+		return v2Usage()
+	case "controller":
+		return runV2Controller(args[1:])
+	default:
+		return fmt.Errorf("%w: unknown v2 role %q (only 'controller' is wired in this build)", errs.ErrUsage, args[0])
+	}
+}
+
+func v2Usage() error {
+	fmt.Print(`OutboundAll v2 (tailnet/bridge) -- additive namespace; v1 commands unchanged
+
+  OutboundAll v2 controller list   [--registry FILE]
+  OutboundAll v2 controller status [--probe] [--ssh PATH] [machine...]
+  OutboundAll v2 controller shell  [--ssh PATH] [--timeout 10s] <machine>
+  OutboundAll v2 controller exec   [--ssh PATH] [--timeout 10s] <machine> [--] <command...>
+
+v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).
+Host keys are pinned in <controller data dir>/known_hosts-v2 with a dedicated
+HostKeyAlias; StrictHostKeyChecking=yes and PQ-only KEX are always in argv.
+`)
+	return nil
+}
+
+type v2Options struct {
+	sshPath      string
+	registryPath string
+	knownHosts   string
+	timeout      time.Duration
+}
+
+func addV2Flags(fs *flag.FlagSet, o *v2Options) {
+	fs.StringVar(&o.sshPath, "ssh", envOr("OUTBOUNDALL_V2_SSH", ""), "ssh client binary (default: resolve from PATH)")
+	fs.StringVar(&o.registryPath, "registry", envOr("OUTBOUNDALL_V2_REGISTRY", ""), "machines-v2.json path")
+	fs.StringVar(&o.knownHosts, "known-hosts", envOr("OUTBOUNDALL_V2_KNOWN_HOSTS", ""), "dedicated v2 known_hosts file")
+	fs.DurationVar(&o.timeout, "timeout", 10*time.Second, "SSH connect timeout")
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func controllerV2Layout() (dir, registryPath, knownHostsPath string) {
+	dir = platform.DataDir("controller")
+	return dir, filepath.Join(dir, "machines-v2.json"), filepath.Join(dir, "known_hosts-v2")
+}
+
+func (o *v2Options) resolve() error {
+	_, defReg, defKH := controllerV2Layout()
+	if o.sshPath == "" {
+		p, err := exec.LookPath("ssh")
+		if err != nil {
+			return fmt.Errorf("%w: ssh client not found in PATH; pass --ssh", errs.ErrGeneric)
+		}
+		o.sshPath = p
+	}
+	if o.registryPath == "" {
+		o.registryPath = defReg
+	}
+	if o.knownHosts == "" {
+		o.knownHosts = defKH
+	}
+	return nil
+}
+
+func runV2Controller(args []string) error {
+	if len(args) == 0 {
+		return v2Usage()
+	}
+	switch args[0] {
+	case "list":
+		return runV2ControllerList(args[1:])
+	case "status":
+		return runV2ControllerStatus(args[1:])
+	case "shell":
+		return runV2ControllerShell(args[1:])
+	case "exec":
+		return runV2ControllerExec(args[1:])
+	default:
+		return fmt.Errorf("%w: unknown v2 controller subcommand %q", errs.ErrUsage, args[0])
+	}
+}
+
+func loadV2Registry(o *v2Options) (*controllerv2.Registry, error) {
+	reg, err := controllerv2.Load(o.registryPath)
+	if err != nil {
+		return nil, fmt.Errorf("v2 controller: load registry %s: %w", o.registryPath, err)
+	}
+	return reg, nil
+}
+
+func runV2ControllerList(args []string) error {
+	fs := flag.NewFlagSet("v2 controller list", flag.ContinueOnError)
+	var o v2Options
+	addV2Flags(fs, &o)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := o.resolve(); err != nil {
+		return err
+	}
+	reg, err := loadV2Registry(&o)
+	if err != nil {
+		return err
+	}
+	names := reg.Names()
+	if len(names) == 0 {
+		fmt.Println("(no v2 machines registered -- create " + o.registryPath + ")")
+		return nil
+	}
+	fmt.Printf("%-24s %-34s %-14s %s\n", "NAME", "TARGET", "OS-USER", "HOST-KEY-PIN")
+	for _, n := range names {
+		a, err := reg.SelectAnchor(n)
+		if err != nil {
+			fmt.Printf("%-24s %s\n", n, "INVALID: "+err.Error())
+			continue
+		}
+		target, _ := a.SSHTarget()
+		fmt.Printf("%-24s %-34s %-14s %s\n", n, target, a.OSUser, a.HostKeyFP)
+	}
+	return nil
+}
+
+func runV2ControllerStatus(args []string) error {
+	fs := flag.NewFlagSet("v2 controller status", flag.ContinueOnError)
+	var o v2Options
+	addV2Flags(fs, &o)
+	probe := fs.Bool("probe", false, "actively connect to each machine (remote echo)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := o.resolve(); err != nil {
+		return err
+	}
+	reg, err := loadV2Registry(&o)
+	if err != nil {
+		return err
+	}
+	info, err := controllerv2.PreflightClientFull(o.sshPath)
+	if err != nil {
+		fmt.Printf("SSH      = %s\n", o.sshPath)
+		fmt.Printf("PQ-KEX   = FAIL: %v\n", err)
+		return err
+	}
+	fmt.Printf("SSH      = %s\n", info.Path)
+	fmt.Printf("VERSION  = %s\n", info.Version)
+	fmt.Printf("PQ-KEX   = PASS\n")
+	fmt.Printf("REGISTRY = %s\n", o.registryPath)
+	fmt.Printf("KNOWNHOSTS = %s\n", o.knownHosts)
+
+	names := fs.Args()
+	if len(names) == 0 {
+		names = reg.Names()
+	}
+	bad := false
+	fmt.Printf("\n%-24s %-34s %-10s %s\n", "MACHINE", "TARGET", "PIN", "PROBE")
+	for _, n := range names {
+		a, err := reg.SelectAnchor(n)
+		if err != nil {
+			fmt.Printf("%-24s %-34s %-10s %s\n", n, "-", "MISSING", "machine not registered")
+			bad = true
+			continue
+		}
+		target, _ := a.SSHTarget()
+		pin := "OK"
+		if err := controllerv2.VerifyKnownHostsPin(o.knownHosts, a.HostKeyAlias(), a.HostKeyFP); err != nil {
+			pin = "FAIL"
+			bad = true
+		}
+		probeState := "skipped (use --probe)"
+		if *probe {
+			sess := &controllerv2.Session{SSHPath: o.sshPath, KnownHostsPath: o.knownHosts, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+			if err := sess.Probe(context.Background(), a, o.timeout); err != nil {
+				probeState = "FAIL " + v2ErrorSummary(err)
+				bad = true
+			} else {
+				probeState = "READY"
+			}
+		}
+		fmt.Printf("%-24s %-34s %-10s %s\n", n, target, pin, probeState)
+	}
+	if bad {
+		return fmt.Errorf("%w: v2 controller status found configuration or reachability problems", errs.ErrGeneric)
+	}
+	return nil
+}
+
+// preflightMachine performs the client-side gates that must pass before any
+// shell/exec: PQ-capable ssh, version floor, known_hosts pin, effective KEX.
+func preflightMachine(o *v2Options, reg *controllerv2.Registry, machine string) (controllerv2.Anchor, error) {
+	a, err := reg.SelectAnchor(machine)
+	if err != nil {
+		return controllerv2.Anchor{}, fmt.Errorf("v2 controller: machine %q: %w", machine, err)
+	}
+	info, err := controllerv2.PreflightClientFull(o.sshPath)
+	if err != nil {
+		return controllerv2.Anchor{}, err
+	}
+	if err := controllerv2.CheckVersionFloor(info.Version, a.MinOpenSSH); err != nil {
+		return controllerv2.Anchor{}, err
+	}
+	if err := controllerv2.VerifyKnownHostsPin(o.knownHosts, a.HostKeyAlias(), a.HostKeyFP); err != nil {
+		return controllerv2.Anchor{}, err
+	}
+	if err := controllerv2.CheckEffectiveClientConfig(o.sshPath, a, o.knownHosts); err != nil {
+		return controllerv2.Anchor{}, err
+	}
+	fmt.Fprintf(os.Stderr, "v2 controller: ssh=%s (%s) machine=%s kex=%s\n",
+		info.Path, info.Version, machine, strings.Join(a.AllowedKEX, ","))
+	return a, nil
+}
+
+func newV2Session(o *v2Options) *controllerv2.Session {
+	return &controllerv2.Session{
+		SSHPath:        o.sshPath,
+		KnownHostsPath: o.knownHosts,
+		Stdin:          os.Stdin,
+		Stdout:         os.Stdout,
+		Stderr:         os.Stderr,
+		ConnectTimeout: o.timeout,
+	}
+}
+
+func runV2ControllerShell(args []string) error {
+	fs := flag.NewFlagSet("v2 controller shell", flag.ContinueOnError)
+	var o v2Options
+	addV2Flags(fs, &o)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	rest := fs.Args()
+	if len(rest) != 1 {
+		return fmt.Errorf("%w: v2 controller shell <machine>", errs.ErrUsage)
+	}
+	if err := o.resolve(); err != nil {
+		return err
+	}
+	reg, err := loadV2Registry(&o)
+	if err != nil {
+		return err
+	}
+	a, err := preflightMachine(&o, reg, rest[0])
+	if err != nil {
+		return err
+	}
+	return newV2Session(&o).Shell(context.Background(), a)
+}
+
+func runV2ControllerExec(args []string) error {
+	fs := flag.NewFlagSet("v2 controller exec", flag.ContinueOnError)
+	var o v2Options
+	addV2Flags(fs, &o)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	rest := fs.Args()
+	if len(rest) < 2 {
+		return fmt.Errorf("%w: v2 controller exec <machine> [--] <command...>", errs.ErrUsage)
+	}
+	machine := rest[0]
+	cmdParts := rest[1:]
+	if len(cmdParts) > 0 && cmdParts[0] == "--" {
+		cmdParts = cmdParts[1:]
+	}
+	if len(cmdParts) == 0 {
+		return fmt.Errorf("%w: v2 controller exec <machine> [--] <command...>", errs.ErrUsage)
+	}
+	if err := o.resolve(); err != nil {
+		return err
+	}
+	reg, err := loadV2Registry(&o)
+	if err != nil {
+		return err
+	}
+	a, err := preflightMachine(&o, reg, machine)
+	if err != nil {
+		return err
+	}
+	// The command is a single remote argument; no local shell is involved.
+	return newV2Session(&o).Exec(context.Background(), a, strings.Join(cmdParts, " "))
+}
+
+// v2ErrorSummary renders a classified error for status lines without leaking
+// multi-line ssh stderr.
+func v2ErrorSummary(err error) string {
+	var re *controllerv2.RunError
+	if errors.As(err, &re) {
+		return "[" + string(re.Category) + "] " + re.Hint
+	}
+	return err.Error()
+}

@@ -265,3 +265,25 @@ machine school: all anchors failed (see trail above)
 - 预检：`ssh -V`（≥9.9，推荐 10.x）、`ssh -Q kex`（含 PQ 算法）、
   `ssh -G <alias>`（确认 KexAlgorithms 仅 PQ）、严格 known_hosts。
 - 保留 v1 `machines.json` 与 ProxyJump/relay 路径不动；v2 是独立文件。
+
+### v2 Controller CLI（2026-12-05 加固 Stage F）
+
+```bash
+OutboundAll v2 controller list                         # 机器与锚点概览
+OutboundAll v2 controller status [--probe] [machine…]  # 客户端预检 + pin 校验；--probe 才发起连接
+OutboundAll v2 controller shell <machine>              # 交互式 PTY（ssh -t，键-only）
+OutboundAll v2 controller exec  <machine> -- <command…> # 远程命令；本地不经 shell
+```
+
+- 专用 pin 文件：`known_hosts-v2`（默认与 `machines-v2.json` 同目录），行格式
+  `node_id keytype base64`；`status`/`shell`/`exec` 会校验其 SHA256 指纹与
+  anchor 的 `host_key_fingerprint` 一致，缺行或不等即拒绝（绝不 accept-new）。
+- `--ssh PATH` 可指定客户端二进制。Windows 自带系统 `ssh.exe`（9.5）**没有**
+  mlkem768x25519-sha256，必须指向 Git for Windows 10.3+ 或其它带 PQ KEX 的客户端；
+  preflight 会 fail-closed 并给出修复提示。
+- 失败分类与退出码：`14` host key mismatch、`15` SSH auth、`21` local/preflight、
+  `22` network unreachable、`23` tailnet policy、`24` bridge authorization（含
+  pre-handshake close / sshd 不可达）、`25` PQ KEX unavailable。
+- 可选字段 `identity_file`：Controller 侧私钥路径（`-i` + `IdentitiesOnly=yes`）；
+  不填则用 ssh 默认身份。
+

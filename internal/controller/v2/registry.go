@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -31,7 +32,8 @@ type Anchor struct {
 	TailnetTarget  string   `json:"tailnet_target"` // MagicDNS name or tailnet IP
 	TailnetPort    int      `json:"tailnet_port"`   // tsnet listener port
 	OSUser         string   `json:"os_user"`
-	HostKeyFP      string   `json:"host_key_fingerprint"` // pinned out of band at enrollment
+	IdentityFile   string   `json:"identity_file,omitempty"` // Controller-side SSH private key (optional; default ssh identities)
+	HostKeyFP      string   `json:"host_key_fingerprint"`    // pinned out of band at enrollment
 	ExpectedPeerID string   `json:"expected_peer_stable_id"`
 	MinTailscale   string   `json:"min_tailscale_version"`
 	MinOpenSSH     string   `json:"min_openssh_version"`
@@ -140,6 +142,16 @@ func (r *Registry) SelectAnchor(name string) (Anchor, error) {
 		}
 	}
 	return Anchor{}, ErrNoAnchor
+}
+
+// Names returns machine names in stable sorted order.
+func (r *Registry) Names() []string {
+	names := make([]string, 0, len(r.Machines))
+	for n := range r.Machines {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // SSHTarget returns host:port passed to ssh, IPv6-safe and validated.

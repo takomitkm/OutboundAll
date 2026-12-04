@@ -15,9 +15,16 @@ var (
 
 // ExitCode maps an error to a process exit code.
 func ExitCode(err error) int {
-	switch {
-	case err == nil:
+	if err == nil {
 		return 0
+	}
+	// Domain errors can carry their own exit code (e.g. v2 controller
+	// categories). Check this before the generic catch-all.
+	var coder interface{ ExitCode() int }
+	if errors.As(err, &coder) {
+		return coder.ExitCode()
+	}
+	switch {
 	case isErr(err, ErrUsage):
 		return 2
 	case isErr(err, ErrNotImplemented):
