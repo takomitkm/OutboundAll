@@ -78,3 +78,19 @@ restrict,command="<helper> enroll --credential <id>",no-port-forwarding,no-pty,n
 - helper 同时接受旧 `register {json}` 与新协议（同一入口）
 - `migrate --from-legacy` 读取基线 §6 全部旧格式，生成新 config/identity，**不重分配**端口与身份
 - 双版本并行验证步骤见规格 §10
+
+---
+
+## v2 协议定位（不发明新协议）
+
+v1 的 reverse-SSH（`ssh -N -R` + relay 回环端口）在 `main` 分支保留为 legacy。
+
+v2 不定义 OutboundAll 自己的加密/握手/SSH 线协议：
+- 网络层：上游 Tailscale WireGuard（v1.106+ 可协商 X25519+ML-KEM-768 混合握手）
+  + DERP 中继；控制面 Headscale v0.29.8+。
+- Shell 层：标准 OpenSSH 协议（现有 rootless sshd + 系统 `ssh.exe`/`ssh`），
+  PQ-only KEX 策略（`mlkem768x25519-sha256` / `sntrup761x25519-sha512`）。
+- OutboundAll 新增的只有 **L4 字节桥**（transparent TCP copy），它在授权后
+  把 tailnet TCP 连接转发到 `127.0.0.1:<sshd-port>`；它不解析、不改写 SSH 包。
+
+详见 `docs/ARCHITECTURE.md` §7 与 `docs/01-V2-ARCHITECTURE.md`。

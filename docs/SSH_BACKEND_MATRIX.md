@@ -58,3 +58,18 @@
 3. ssh 会话连坐清理（job object）→ 一切要活过 ssh 会话的进程由「用户级自启动/计划任务」入口拉起，绝不从 ssh 命令树直接起（SOP 第七节，实测）
 4. 登录后网络未就绪 → 开机等待循环（最多 ~10 分钟探测 relay）保留进 Go supervisor
 5. Linux privsep 目录 `/run/sshd`：系统装过 sshd 的机器天然存在；**全新无 sshd 的 Linux** 需要验证（未测场景，记录为 Phase 5 待办：`sshd -d` 用户态在无 `/run/sshd` 时的真实行为，必要时文档要求一次性 `install -d /run/sshd` 或评估 `-o` 规避——以实测为准，不猜测）
+
+---
+
+## v2 基线更新（2026-12-04 实测）
+
+| 后端 | 版本 | PQ KEX | 用途 |
+|---|---|---|---|
+| Git Bash ssh.exe（本机） | OpenSSH_10.3p1 | mlkem768x25519-sha256 + sntrup761x25519-sha512 ✅ | Controller 预检基线 |
+| Windows System32 OpenSSH（本机） | 9.5p2 | ❌ 无 PQ KEX | Controller preflight 必须拒绝 |
+| Debian ssh（102） | 10.0p2 Debian-7+deb13u4 | ✅ | Linux 对照 |
+| Win32-OpenSSH 10.4.0.0p1-Preview（实测下载） | OpenSSH_for_Windows_10.4p1 | ✅ | v2 pin 升级目标，SHA-256 `b67ff8be…a7957` |
+| 原 v1 pin 10.0.0.0p2-Preview | 10.0p2 preview | 未验证 | v1 维护保留 |
+
+v2 策略：`sshd_config` 与 Controller 配置只允许 PQ 混合 KEX；classical-only
+peer/server 直接失败（PQCUnsupported），不静默回退。
