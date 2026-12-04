@@ -1,0 +1,23 @@
+?   	github.com/takomitkm/outboundall/cmd/OutboundAll	[no test files]
+ok  	github.com/takomitkm/outboundall/cmd/v2node	1.156s
+ok  	github.com/takomitkm/outboundall/internal/bridge/v2	8.063s
+ok  	github.com/takomitkm/outboundall/internal/cli	1.231s
+ok  	github.com/takomitkm/outboundall/internal/config	1.043s
+ok  	github.com/takomitkm/outboundall/internal/config/v2	1.114s
+ok  	github.com/takomitkm/outboundall/internal/configv2	1.107s
+ok  	github.com/takomitkm/outboundall/internal/controller	1.159s
+ok  	github.com/takomitkm/outboundall/internal/controller/v2	1.465s
+ok  	github.com/takomitkm/outboundall/internal/crypto	1.098s
+ok  	github.com/takomitkm/outboundall/internal/enroll/v2	1.108s
+?   	github.com/takomitkm/outboundall/internal/errs	[no test files]
+?   	github.com/takomitkm/outboundall/internal/identity	[no test files]
+ok  	github.com/takomitkm/outboundall/internal/identity/v2	1.089s
+ok  	github.com/takomitkm/outboundall/internal/lockfile	1.066s
+ok  	github.com/takomitkm/outboundall/internal/logging	1.144s
+ok  	github.com/takomitkm/outboundall/internal/node/v2	1.405s
+ok  	github.com/takomitkm/outboundall/internal/openssh	1.072s
+?   	github.com/takomitkm/outboundall/internal/platform	[no test files]
+ok  	github.com/takomitkm/outboundall/internal/relay	1.160s
+ok  	github.com/takomitkm/outboundall/internal/sshpolicy/v2	1.069s
+ok  	github.com/takomitkm/outboundall/internal/supervisor	1.095s
+ok  	github.com/takomitkm/outboundall/internal/tailnet/v2	1.211s
