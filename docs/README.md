@@ -3,6 +3,13 @@
 > 分支 `go-refactor`（Go / 跨平台重构版）。本索引按**读者角色**组织，列出当前仓库**实际存在**的文档。
 > 公共前提（所有文档都假设成立）：**三身份 + 回环 + 无管理员**——节点隧道 key / Controller 管理 key / 短期登记凭证三者互不通用；所有端口绑定均为 `127.0.0.1` 字面量（不允许 `localhost`/`0.0.0.0`）；节点全程 rootless 便携 sshd + 用户级自启动，relay 侧零新增服务。
 
+## 我要了解 v2（tailnet/桥接）
+
+- **`docs/V2_HARDENING_REPORT.md`** — v2 加固/完成度最终报告（Stage A–H、P0 修复、测试门禁、A01–A20 分级、`PoC GO / Production NO-GO` 判定）。读它：你要知道 v2 现在到底能做什么、还差什么。
+- **`docs/V2_ENROLLMENT_CLOSURE.md`** — 手工 PreAuthKey 登记闭环（Node 启动、Controller anchor、host-key pin、应用 allowlist）。读它：你要真正部署一台 v2 节点。
+- **`docs/v2-evidence/manifest.md`** — 证据总索引与 SHA-256（hybrid、SSH KEX、revoke、race/fuzz、Windows 快照）。
+- **`docs/V2_IMPLEMENTATION_REPORT.md`** — 2026-12-04 旧实施报告；其 §12 是 2026-12-05 加固勘误（A08 等分级修正），必须与正文一起读。
+
 ## 我要部署节点
 
 - **`docs/NODE_MANUAL.md`**（Go 版，由其他代理编写中）— 节点部署完整手册：`node install/run/status/stop/uninstall/logs` 的逐参数与场景。读它：你要在某台 Windows/Linux 机器上把节点装起来。

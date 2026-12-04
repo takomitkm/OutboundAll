@@ -1,0 +1,427 @@
+# OutboundAll v2 加固与完成度报告（V2_HARDENING_REPORT）
+
+- 日期：2026-12-05
+- 分支：`v2`（本地；`origin/v2` 未推送，仍为基线 `98c27fe`）
+- 基线（加固开始）：`98c27fe`（= origin/v2）
+- 代码最终 HEAD：`2d943d4`
+- 依据：`03-V2-HARDENING-AND-COMPLETION-PLAN.md` Stage A–H
+- **最终判定：`PoC GO / Production NO-GO`**
+
+> 结论先行：核心数据面/授权/配置/Controller argv 的加固已完成并有单元/模型证据，
+> PoC 可继续使用；但 Windows 标准用户无法启动 Win32-OpenSSH `sshd`（绑定端口
+> Permission denied）、产品配置下的 exec/PTY 未用非 root 用户复测、热撤销/状态
+> CLI 未实现、race 门禁未在本机执行——因此不能给 `Production Candidate: GO`。
+
+## 1. 分支、基线、提交
+
+| 项 | 值 |
+|---|---|
+| 工作分支 | `v2` |
+| 基线 HEAD | `98c27fe evidence: archive ssh -G default vs generated PQ-only config` |
+| 最终代码 HEAD | `2d943d4 ci: add v2 hardening gates (race/fuzz/TLC) and gofmt fixes` |
+| `main` | `985d2ce`（与 `origin/main` 一致，未改动） |
+
+提交序列（`main..v2` 的加固段）：
+
+| 提交 | 阶段 | 内容 |
+|---|---|---|
+| `beb7646` | A | Bridge P0：全局 admission cap（pending+active）、per-peer StableID 限流、half-close、revoke TOCTOU、Close/Serve 生命周期、真实 idle timeout、可注入 local dial |
+| `cb9cead` | B | Identity/Registry：StableID/NodeKey 分离、CapVer 152 硬下限、registry 并发安全 + 持久化 revoke |
+| `97a1b3a` | C | 单一 canonical `configv2` schema；`config/v2` 变薄 adapter；v1→v2 迁移 round-trip |
+| `ff551fe` | D | Controller 真实强制 PQ-only KEX + StrictHostKeyChecking + HostKeyAlias pin |
+| `12c4880` | D/E | sshd 范围收紧：无 SFTP subsystem；PermitUserRC/PermitUserEnvironment no |
+| `680594e` | E | Node runtime 状态机：sshd `-t`/`-T` → tsnet → bridge → 回滚；Windows 目录 ACL 继承修复 |
+| `2956782` | F | `OutboundAll v2 controller shell|exec|status` CLI + PQ preflight + known_hosts pin 校验 + 错误分类 |
+| `04b90d1` | F/G | `OutboundAll v2 node run` 接入 Stage E runtime；手工 PreAuthKey 登记闭环文档 |
+| `fc2df4f` | G | TLA+ 模型按 admission/revoke 对齐；证据 manifest 归档；A08/分级勘误 |
+| `2d943d4` | H | CI v2 门禁：Linux race、bounded fuzz、TLC；gofmt 修正 |
+| 本报告提交 | Final | `docs/V2_HARDENING_REPORT.md`（docs-only，无代码变更） |
+
+## 2. v1 保持
+
+- `main` 与 `origin/main` 均为 `985d2ce`，加固期间未产生任何 main 提交。
+- v1 命令（`node|controller|relay|autostart|service|migrate|doctor`）未改行为；
+  `cli.Run` 只新增 `v2` 分支，v1 分支顺序不变。
+- `go test ./...` 包含全部 v1 包，全绿（见 §6）。
+- v2 使用独立 `config_version=2`、独立 `machines-v2.json` / `registry-v2.json` /
+  `known_hosts-v2`；不读取、不迁移、不覆盖 v1 的 `machines.json` 与 relay 状态。
+
+## 3. 实际实现架构
+
+```
+Controller (external ssh.exe/ssh, PQ-only argv)
+        │  tailnet (tsnet, hybrid WireGuard)
+        ▼
+Node: tsnet.Server.Listen(:2222)  ← 不是宿主监听
+        │  Accept → admission lease → WhoIs(StableID) → 应用 allowlist
+        ▼
+Bridge (byte-transparent L4, 无 SSH 解析)
+        │  dial 127.0.0.1:<port>（仅在授权 + 原子 register 之后）
+        ▼
+rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
+```
+
+- 未引入自定义 SSH / gRPC Shell / ListenSSH / ConPTY / 新密码协议。
+- Node 侧不修改系统网络、不安装服务、不写防火墙；tsnet 为用户态网络栈。
+- Controller 保留 OpenSSH 客户端；`BuildSSHArgsOpts` 显式传
+  `KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512`、
+  `StrictHostKeyChecking=yes`、专用 `UserKnownHostsFile`、`HostKeyAlias=<NodeID>`、
+  `UpdateHostKeys=no`、`ClearAllForwardings=yes`、`ControlMaster=no` 等。
+- 新增 `OutboundAll v2 node run` 驱动 Stage E runtime；新增 `v2 controller
+  list|status|shell|exec`；两者均为 v2 追加命名空间。
+
+## 4. Stage 状态与主要改动文件
+
+| Stage | 状态 | 提交 | 主要文件 |
+|---|---|---|---|
+| A Bridge P0 | ✅ 完成 | `beb7646` | `internal/bridge/v2/bridge.go`, `hardening_test.go`, `fuzz_test.go` |
+| B Identity/Registry | ✅ 完成 | `cb9cead` | `internal/identity/v2/identity.go`, `internal/enroll/v2/registry.go`, `internal/configv2/identity.go` |
+| C Canonical config | ✅ 完成 | `97a1b3a` | `internal/configv2/config.go`, `migrate.go`, `internal/config/v2/config.go` |
+| D Controller PQ + pin | ✅ 完成 | `ff551fe`, `12c4880` | `internal/controller/v2/sshcmd.go`, `registry.go`, `internal/sshpolicy/v2/policy.go` |
+| E Node runtime | ✅ 完成 | `680594e` | `internal/node/v2/runtime.go`, `runtime_test.go`, `internal/platform/harden_*.go` |
+| F Controller CLI + node CLI | ✅ 完成（代码/单元） | `2956782`, `04b90d1` | `internal/cli/v2.go`, `internal/controller/v2/run.go`, `run_test.go`, `run_e2e_test.go` |
+| G PQ/Formal/证据/报告 | ✅ 完成 | `fc2df4f` | `formal/OutboundAllV2.tla`, `.cfg`, `README.md`, `docs/v2-evidence/manifest.md`, `docs/V2_ENROLLMENT_CLOSURE.md`, `docs/V2_IMPLEMENTATION_REPORT.md`（勘误） |
+| H CI 门禁 | ✅ 配置完成；CI 未实际运行 | `2d943d4` | `.github/workflows/ci.yml` |
+
+## 5. P0 根因 / 修复 / 测试
+
+### 5.1 Bridge 全局 admission cap 与 pending 计数
+
+- **根因**：旧实现只把已注册 active session 计入上限；WhoIs/授权前的 pending
+  连接不占名额，攻击者可用大量半开连接绕过 `MaxConnections`，且 per-peer
+  用 `RemoteAddr`（含临时端口）作 key 等于没有限制。
+- **修复**：`admission{conn, peer, peerSet, session}` 在 Accept 循环中、创建
+  goroutine 之前 `reserve()`，同一把 `b.mu` 下统计 pending+active；
+  `bindPeer()` 按 StableID 计数并复查 revoked；`release()` 精确释放一次。
+- **测试**：`TestGlobalAdmissionCapIncludingPending`、`TestPerPeerLimitByStableID`。
+
+### 5.2 Revoke 与 register 的 TOCTOU
+
+- **根因**：旧实现 WhoIs 与 session 注册分属不同临界区，revoke 可插入两者
+  之间，导致已撤销 peer 仍拿到 session（并 dial 本地 sshd）。
+- **修复**：`handle()` 中“复查 `b.closed`/`b.revoked[peer]` → 写 `b.active`”
+  在同一 `b.mu` 临界区完成；revoke `MarkRevoked` 先置 revoked 再关闭 session；
+  dial 在原子 admission 之后，且使用可取消的 `sessCtx`。
+- **测试**：`TestRevokeBetweenWhoIsAndRegister`（WhoIs hook 在返回前 gate 住，
+  revoke 后 dial 计数必须为 0）；`TestFailBeforeDialCounter` 的 unknown /
+  unauthorized / 空 StableID 三子例同样断言 dial=0。
+
+### 5.3 TCP half-close 与 idle timeout
+
+- **根因**：旧实现用 `io.Copy` 双向直接关闭整条连接，单向 EOF 会把另一方向
+  也截断；`IdleTimeout` 字段没有真实计时。
+- **修复**：`duplexCopy` 两方向各自 `io.Copy`，EOF 时对支持 `CloseWrite()` 的
+  conn 只关写方向；`activityConn` 以 atomic last-IO 计时，双向都静默超过
+  idle 才关闭。
+- **测试**：`TestHalfClosePropagates`。
+
+### 5.4 Bridge 生命周期
+
+- **根因**：旧实现 Accept 阻塞无法被 Close 打断；Serve/Close 并发可能泄漏
+  worker。
+- **修复**：Bridge 持有 listener；`Close()` 置 `closed`、关 listener、关闭
+  active session、`wg.Wait()`；Serve 在 ctx.Done 时关闭 listener；两者幂等收敛。
+- **测试**：`TestCloseUnblocksAccept`。
+
+### 5.5 Identity / Registry
+
+- **根因**：旧实现把 PublicKey 当 StableID，语义混淆；CapVersion 下限可被
+  JSON 改小；registry 并发读写 map 有 data race；revoke 只改内存不落盘。
+- **修复**：`identityv2.CanonicalNodeID` / `NewIdentityPair`；`Validate()` 拒绝
+  `MinPeerCapVersion < 152`，Load 对缺失字段补 152；registry 用 `sync.RWMutex`；
+  `RevokeAndSave` 先改内存、原子写盘、失败回滚。
+- **测试**：`TestDowngradeRefused`、`TestEnrollmentFlow`、registry 并发/持久化测试。
+
+### 5.6 Canonical config + migration
+
+- **根因**：`internal/config/v2` 与 `internal/configv2` 两套 schema 漂移，字段
+  丢失（例如 `Peers` 在 adapter 转换时被漏掉）；v1 无 control_url 字段。
+- **修复**：`internal/configv2` 为唯一 canonical；`internal/config/v2` 只做
+  `ToCanonical`/`FromCanonical` 薄适配；`MigrateV1ToV2` 增加 controlURL 参数，
+  Plan 返回 `TailnetListen`；迁移端到端测试断言 v1 原件保留、备份存在、
+  v2 无 relay 秘密、sshd 仍 loopback、tailnet 监听独立。
+- **测试**：`internal/configv2/migrate_test.go`（RoundTrip / Plan / Declined）。
+
+### 5.7 Controller PQ-only 与 host-key pin
+
+- **根因**：旧 Controller 依赖用户 `~/.ssh/config`，可能被配置成经典 KEX；
+  host key 首次连接 `accept-new`，无法抵御中间人/错误节点。
+- **修复**：`BuildSSHArgsOpts` 显式 argv 传 PQ KEX、`StrictHostKeyChecking=yes`、
+  专用 known_hosts、`HostKeyAlias=<NodeID>`、`UpdateHostKeys=no`；新增
+  `VerifyKnownHostsPin` 从 known_hosts 行计算 SHA256 与 anchor 对比；
+  `CheckEffectiveClientConfig` 用 `ssh -G` 验证生效 KEX 仅 PQ。
+- **测试**：`TestBuildSSHArgsForcesPQAndPin`、`TestBuildSSHArgsRejects`（7 子例）、
+  `TestVerifyKnownHostsPin`、`TestCheckEffectiveClientConfigRealSSH`（本机
+  Git ssh 10.3p1 实测通过）。
+
+### 5.8 Node runtime
+
+- **根因**：v2 只有 `cmd/v2node` 的 tsnet+bridge 演示，没有 sshd 生命周期、
+  没有 `sshd -t`/`-T` 校验、没有失败回滚。
+- **修复**：`internal/node/v2/runtime.go` 状态机
+  `Stopped→Starting→SSHDStarting→SSHDReady→TailnetStarting→Ready→Failed/Stopping`；
+  每步失败逆序回滚；`Stop()` 幂等；Windows `HardenDir` 使用 `(OI)(CI)` 继承
+  标志解决子进程（ssh-keygen/sshd）无法写目录；`startSSHD` 不再由父进程持有
+  日志 fd。
+- **测试**：5 个生命周期测试（坏 host key fail-closed、PQ-only 配置、
+  tailnet 失败回滚、Stop 幂等、目录锚定）。
+- **新发现（必须记录）**：本机 Win32-OpenSSH `sshd.exe` 以普通桌面用户启动时
+  `Bind to port ...: Permission denied`（见 §7.3）；Stage E 的 Windows 真机
+  只证明了“sshd 失败时正确回滚”，没有证明 Windows 标准用户可实际启动 sshd。
+
+## 6. 测试与门禁原始结果（2026-12-05）
+
+| 命令 | 结果 | 证据/备注 |
+|---|---|---|
+| `gofmt -l .`（改后） | 空输出 = PASS | 修了 `internal/bridge/v2/hardening_test.go`、`internal/configv2/migrate_test.go` 两处历史格式 |
+| `go vet ./...` | PASS（无输出） | 本机 go1.27.4 windows/amd64 |
+| `go test ./... -count=1` | PASS（23 包） | 含全部 v1 包 + v2 包 |
+| `go test -race ./...`（本机） | **BLOCKED**：`-race requires cgo`，本机无 gcc/cgo | CI `v2-hardening` job 在 ubuntu-latest 执行；历史 102 race 日志见 `docs/v2-evidence/tests/v2-race.log` |
+| `go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzValidateLocalAddr$' -fuzztime 15s` | PASS，653,167 execs | 16.166s |
+| `go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzPeerIdentityFailClosed$' -fuzztime 15s` | PASS，1,693,798 execs | 15.239s |
+| TLC 2.16（tla2tools v1.7.1） | PASS：28450 states generated / 3501 distinct / depth 19 / exit 0 | `formal/TLC-OutboundAllV2.log` |
+| 六平台交叉编译（linux/darwin/windows × amd64/arm64，`go build ./cmd/OutboundAll`） | PASS | `.tmp/stageh/`（临时产物，未提交） |
+| CLI 退出码冒烟 | `v2`=0、`v2 bogus`=2、`v2 node run`（缺参）=2、`v2 controller list`（空 registry）=0 | `.tmp/stageh/OutboundAll-smoke.exe` |
+
+## 7. 环境、特权与 Windows 限制
+
+### 7.1 本机（Windows）
+
+- OS：Windows 11 10.0.26300 x64；Go 1.27.4；Java 1.8（TLC 用 tla2tools v1.7.1）。
+- 系统 ssh：`OpenSSH_for_Windows_9.5p2`（**无 PQ KEX**，preflight 会拒绝）。
+- Git ssh：`OpenSSH_10.3p1`（含 `mlkem768x25519-sha256`，preflight 通过）。
+- 历史 A02/A03 证据：`cmd/v2node` 以标准用户运行，TokenElevation=0；14 类
+  宿主状态 before/after 零变更（`docs/v2-evidence/windows/`）。**但这是
+  bridge-only 的 v2node + echo 目标，不是真实 sshd。**
+
+### 7.2 Linux 102（2026-12-04 历史证据）
+
+- Debian 13；OpenSSH 10.0p2；tsnet 100.64.0.12；`ss -tlnp` 仅
+  `127.0.0.1:19022`（tailnet 2222 零宿主监听）；Headscale v0.29.8。
+
+### 7.3 Windows real-sshd BLOCKED（新发现）
+
+在本机以普通用户启动 Win32-OpenSSH 10.4 `sshd.exe`（高随机端口、合法
+`sshd -t` 配置）实测：
+
+```text
+Bind to port 45678 on 127.0.0.1 failed: Permission denied.
+Cannot bind any address.
+```
+
+同样，置于 `%TEMP%` 的日志会报 `Couldn't open logfile ...: Permission denied`
+（exe 与目录的 integrity label 不一致）。结论：
+
+- **Windows 标准用户（无 UAC）运行真实 sshd 的目标当前 BLOCKED**；
+  `OutboundAll v2 node run` 在这类主机上会按设计 fail-closed 回滚，不会假启动。
+- `cmd/v2node` 的 bridge-only 验收不能替代真实 sshd 验收；A08 也不能证明
+  Windows sshd 可用。
+- 若要产品化 Windows Node，需要：服务/特权安装（违背零管理员目标），或
+  改用用户态 SSH server，或接受 Windows 仅作为 Controller/客户端。
+
+## 8. PQ 证据（精确边界）
+
+### 8.1 SSH PQ KEX
+
+- 真实连接：`docs/v2-evidence/ssh/ssh-pq-kex-handshake.log:68`
+  `debug1: kex: algorithm: mlkem768x25519-sha256`。
+- 服务端有效配置：`docs/v2-evidence/ssh/sshd-effective-kex.txt`
+  `kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512`。
+- 客户端生效配置：`docs/v2-evidence/ssh/ssh-G-pq-config.txt` 同上；
+  默认系统 config 会含经典算法（`ssh-G-default.txt`），所以 v2 必须显式 argv。
+- 负向：`docs/v2-evidence/downgrade/NOTE.md`（legacy v1.104.7 peer 在 TCP 层
+  不可达；应用层 CapVer 152 门禁 `TestDowngradeRefused`）。
+- **A08 勘误**：旧 exec/PTY 证据用 `.run-v2/setup-v2sshd-102.sh` 的
+  `PermitRootLogin prohibit-password` + root；产品生成器是 `PermitRootLogin no`，
+  因此 A08 = PASS(legacy manual config) / **PARTIAL for product config**，
+  必须用非 root OS 用户重跑才能标 PASS。
+
+### 8.2 WireGuard hybrid 双端
+
+- Node 侧 `docs/v2-evidence/tailnet/v2node-server.log:173-174`：
+  `Received handshake initiation (hybrid)` / `Sending handshake response (hybrid)`。
+- Peer 侧 `docs/v2-evidence/tailnet/forwarder-client.log:301/304`：
+  `Sending handshake initiation (hybrid)` / `Received handshake response (hybrid)`；
+  同一 16:33:07 会话。
+- 限制：两端 `udp=false`，会话走 DERP region 900（A13 环境约束）；hybrid
+  handshake 仍成立。**该证据是 2026-12-04 的，Stage A–F 后未重跑**；tsnet/
+  WireGuard 依赖未变，但报告只标“logged evidence”，不标“加固后 PASS”。
+
+## 9. 形式化方法清单
+
+- 模型：`formal/OutboundAllV2.tla`，配置 `formal/OutboundAllV2.cfg`。
+- 模型内容：Node 生命周期、Accept pending lease（计入全局 cap）、WhoIs →
+  StableID 绑定（per-peer cap）、应用 allowlist、原子 session 注册、LocalDial
+  真实状态转移、Revoke 线性化点（同时清理 pending-bound + active + dialed）、
+  shutdown/drain。
+- 检查的 10 个不变量：`TypeInvariant`、`NoUnauthenticatedLocalDial`、
+  `NoNewSessionAfterRevocation`、`RevocationClosesTrackedSessions`、
+  `NoPendingBindAfterRevocation`、`NoCredentialConfusion`、
+  `ShutdownIsTerminal`、`NoListenerBypass`、`GlobalCapRespected`、
+  `PerPeerCapRespected`。
+- 工具/结果：TLC 2.16（tla2tools v1.7.1，本机 Java 8），28450 states /
+  3501 distinct / depth 19 / exit 0；日志 `formal/TLC-OutboundAllV2.log`。
+- 边界/限制：2 peers / MaxConnections=3 / PerPeerLimit=2；显式状态模型检查，
+  **不是 Go 实现的精化证明**；WhoIs 是非确定性 oracle，不建模线协议。
+
+## 10. BLOCKED / UNVERIFIED / NOT IMPLEMENTED（不得标 PASS）
+
+### BLOCKED
+
+1. **Windows 真实 sshd（标准用户、无 UAC）**：`sshd.exe` 绑定端口
+   `Permission denied`（本机 Win32-OpenSSH 10.4 与随机高端口实测）。因此
+   Windows Node 的完整 sshd+tsnet+bridge 真机 E2E、A08 Windows 对等项、
+   `OutboundAll v2 node run` 在 Windows 的成功路径全部 BLOCKED。
+2. **本机 `go test -race`**：`-race requires cgo`，本机无 gcc；CI Linux job
+   已配置但**尚未实际运行**（未 push）。
+3. **产品配置下的 exec/PTY 复测**：102 旧配置是 `PermitRootLogin prohibit-password`
+   + root；产品配置为 `PermitRootLogin no`，需非 root 用户环境重跑。
+
+### UNVERIFIED
+
+1. Stage A–F 加固后的 WireGuard hybrid 双端证据（只有 2026-12-04 历史日志）。
+2. `OutboundAll v2 controller` CLI 对真实产品 sshd 的 exec/shell E2E
+   （本机 sshd 无法绑定；Linux CI 的 E2E 测试在缺 sshd 时会 skip，不产生 PASS）。
+3. Windows 加固后宿主状态 before/after 快照（只有 bridge-only v2node 历史快照）。
+4. A15 revoke 延迟 p50/p95/max 批量统计（只有单例端到端 + 单测）。
+
+### NOT IMPLEMENTED
+
+1. `v2 node status` / `v2 node revoke` 热撤销 CLI（当前只能编辑 registry JSON
+   或调用 Go API，并重启/由嵌入程序触发 `bridge.RevokePeer`）。
+2. Headscale API 自动化登记（当前只有手工 PreAuthKey 流程，见
+   `docs/V2_ENROLLMENT_CLOSURE.md`）。
+3. v2 `sftp`（v2 CLI 只实现 `list|status|shell|exec`；产品范围是 Shell/PTY/exec）。
+4. 多锚点 failover（v2 anchor 目前取第一个有效 anchor；v1 的 failover 逻辑未移植）。
+
+## 11. 验收矩阵 A01–A20（加固后分级）
+
+| ID | 分级 | 说明 |
+|---|---|---|
+| A01 | PASS | `v2` 分支隔离；`main`/`origin/main` = `985d2ce` 未改；无 reset/clean/覆盖 |
+| A02 | PARTIAL | Windows 标准用户 bridge-only v2node（TokenElevation=0）PASS；完整 Node + 真实 sshd BLOCKED |
+| A03 | PARTIAL | bridge-only v2node 的 14 类宿主状态零变更 PASS；完整 Node 未跑 |
+| A04 | PASS（历史） | 102：仅 `127.0.0.1:19022` 监听，tailnet 2222 零宿主监听 |
+| A05 | PASS（历史） | tsnet state 重启复用同一身份 |
+| A06 | PASS（历史） | 授权 peer 经 tailnet 2222 完成 SSH；未授权 peer 在 kex 前断开 |
+| A07 | PASS（历史） | registry 清空 → 连接在 kex 阶段关闭，sshd 无 Accept |
+| A08 | PARTIAL | 旧证据 `PermitRootLogin prohibit-password` + root；产品配置 `PermitRootLogin no` 需非 root 重跑 |
+| A09 | PASS（历史） | `kex: algorithm: mlkem768x25519-sha256`；sshd -T 仅 PQ |
+| A10 | PASS（历史日志） | 双端 `handshake initiation/response (hybrid)`；DERP-only 环境 |
+| A11 | PASS（历史） | Headscale v0.29.8 |
+| A12 | PASS（unit + 观察） | CapVer 152 门禁单测；legacy peer TCP 层不可达 |
+| A13 | PASS（环境约束） | DERP-only 承载；hybrid 握手证据存在 |
+| A14 | PASS（历史） | iptables 阻断后恢复重连 |
+| A15 | PARTIAL | 单例端到端 revoke + 单测；p50/p95 未测 |
+| A16 | PASS（历史） | kill v2node 后客户端连接关闭 |
+| A17 | PASS(model) | 新模型 10 不变量 TLC PASS（28450/3501/depth19） |
+| A18 | PASS(historical) + 本机 fuzz PASS；race BLOCKED | 2026-12-04 race/fuzz 日志 + 本机 fuzz 653k/1.69M execs；本机 race 无 cgo |
+| A19 | PASS | 全仓 `hskey-auth-*` 真实 key 0 命中；typed secret 不可序列化 |
+| A20 | PASS | v1 全量 go test 通过；main 未改 |
+
+## 12. 最终判定
+
+### `PoC GO / Production NO-GO`
+
+**PoC GO 的理由：**
+
+1. Stage A–F 的代码与单元测试闭环：bridge pending cap / StableID per-peer /
+   half-close / revoke TOCTOU / lifecycle；identity/registry 并发与持久化；
+   canonical config + migration；Controller 严格 PQ argv + known_hosts pin；
+   Node runtime 状态机与回滚。
+2. TLA+ 模型已按实现重写并通过 TLC（10 不变量）；证据归档可复核
+   （`docs/v2-evidence/manifest.md`）。
+3. 2026-12-04 的 102 真机证据仍成立（PQ KEX、双端 hybrid、exec/PTY、revoke），
+   支撑“PoC 数据面可工作”。
+4. v1 未受影响，`main` 未改，全部 v1 测试通过。
+
+**Production NO-GO 的理由（必须解决后才可改判）：**
+
+1. **Windows 标准用户无法运行真实 sshd**（实测 bind Permission denied）——
+   这直接违背 v2 的核心目标“Windows 标准用户、无 UAC/TUN/服务”。需要产品
+   决策：服务/特权安装（放弃零管理员）、换用户态 SSH server，或 Windows
+   只做 Controller。
+2. **产品配置下的 exec/PTY 与 v2 Controller CLI 真机 E2E 未验证**（A08
+   PARTIAL、Linux E2E 未跑）；只靠单元测试不能称 Production GO。
+3. **热撤销/状态/enrollment 自动化缺失**：`v2 node revoke|status` 未实现，
+   registry 修改需手工 JSON + 重启；Headscale API 未接入。
+4. **race 门禁未在本机执行**，CI 虽已配置但未实际运行；当前只能给出
+   “CI 配置完成”，不能给出“CI 通过”。
+5. TLA+ 只是有界模型检查，不是 Go 精化证明；安全保证边界见
+   `docs/SECURITY_ASSURANCE.md`。
+
+### 改判 Production Candidate: GO 的最低条件
+
+- [ ] 在 Windows 上以目标部署方式（服务/特权或获批的用户态替代）跑通
+      `v2 node run` + 真实 sshd + Controller exec/shell，并提供日志；
+- [ ] 用非 root OS 用户在产品生成的 `sshd_config`（`PermitRootLogin no`）下
+      重跑 A08 exec/PTY；
+- [ ] 在 Linux 真机/CI 实际跑 `go test -race ./...`、bounded fuzz、TLC 全绿；
+- [ ] 完成 `v2 node status|revoke` 与 enrollment 自动化（至少热撤销）；
+- [ ] 重新采集 Stage A–F 后的双端 hybrid 证据（或证明依赖未变并接受历史证据）。
+
+## 13. §15 命令与诊断输出
+
+```text
+$ go version
+go version go1.27.4 windows/amd64
+
+$ go list -m tailscale.com
+tailscale.com v1.106.3
+
+$ go version -m .tmp/stageh/OutboundAll-smoke.exe
+...: go1.27.4
+        path    github.com/takomitkm/outboundall/cmd/OutboundAll
+        mod     github.com/takomitkm/outboundall    v0.9.1-0.20261204191249-2d943d4d20b6+dirty
+
+$ C:\Windows\System32\OpenSSH\ssh.exe -V
+OpenSSH_for_Windows_9.5p2, LibreSSL 3.8.2          # 无 PQ KEX，preflight 拒绝
+
+$ C:\Users\takomi\AppData\Local\Programs\Git\usr\bin\ssh.exe -V
+OpenSSH_10.3p1, OpenSSL 3.5.7 9 Jun 2026           # PQ KEX 可用
+
+$ ssh -Q kex | grep -E 'mlkem|sntrup'
+sntrup761x25519-sha512
+sntrup761x25519-sha512@openssh.com
+mlkem768x25519-sha256
+
+$ sshd -T -f <generated-sshd-config> | grep -i '^kexalgorithms'
+kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
+
+$ ssh -G <pq-argv-alias> | grep -i '^kexalgorithms'
+kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
+```
+
+Windows 具体路径与版本：
+
+| 项 | 值 |
+|---|---|
+| `ssh.exe`（系统） | `C:\Windows\System32\OpenSSH\ssh.exe`（9.5p2，无 PQ） |
+| `ssh.exe`（Git） | `C:\Users\takomi\AppData\Local\Programs\Git\usr\bin\ssh.exe`（10.3p1，PQ） |
+| `sshd.exe`（测试 fixture） | `S:\apps\llm\agentwork\.tmp\win32-ssh-check\OpenSSH-Win64\sshd.exe`（10.4 包，SHA-256 `00d61610…ff0a`） |
+| OpenSSH 包 pin | Win32-OpenSSH 10.4.0.0p1-Preview，zip SHA-256 `b67ff8be…a7957`（`internal/openssh/openssh.go`） |
+| 用户特权 | 本机标准用户；历史 A02 证据 TokenElevation=0 |
+
+## 14. 证据索引
+
+| 类别 | 位置 |
+|---|---|
+| 证据总清单 + SHA-256 | `docs/v2-evidence/manifest.md` |
+| 环境/版本 | `docs/v2-evidence/environment/versions.md` |
+| WireGuard hybrid 双端 | `docs/v2-evidence/tailnet/` |
+| SSH PQ KEX / `ssh -G` / `sshd -T` | `docs/v2-evidence/ssh/` |
+| revoke/shutdown | `docs/v2-evidence/bridge/` |
+| downgrade 负测 | `docs/v2-evidence/downgrade/` |
+| Windows 快照 | `docs/v2-evidence/windows/` |
+| race/fuzz | `docs/v2-evidence/tests/` |
+| TLA+ / TLC | `formal/` |
+| 手工登记闭环 | `docs/V2_ENROLLMENT_CLOSURE.md` |
+| 旧报告勘误 | `docs/V2_IMPLEMENTATION_REPORT.md` §12 |
+
+## 15. 未改动 / 未伪造声明
+
+- 本报告未把任何未执行的测试标为 PASS；所有 BLOCKED/UNVERIFIED/NOT
+  IMPLEMENTED 项在 §10 明确列出。
+- 本报告未把 TLC 模型检查称为“形式化验证”或“精化证明”。
+- 本报告未把历史 2026-12-04 证据说成 Stage A–F 后的证据；每条都标注了日期。
+- `main`、`origin/main`、v1 行为均未改；v2 仅为追加命名空间。
