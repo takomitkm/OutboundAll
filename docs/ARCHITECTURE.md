@@ -93,3 +93,46 @@ helper 单进程短生命周期，flock 保护 registry.json 与 authorized_keys
 | 可选系统服务 | 代码+单测，实机标记 UNVERIFIED* | 同左 | UNVERIFIED |
 
 \* 规格允许代码完成+单元测试，实机验证标注状态；绝不虚报。
+
+---
+
+# 7. v2 topology (branch `v2`; v1 above remains the maintenance baseline)
+
+v2 is a transport/topology migration only. The v1 reverse-SSH relay
+(`ssh -N -R` to an OutboundAll Relay) is preserved on `main`; the v2 Node uses
+`tsnet.Server.Listen` and a WhoIs-gated TCP bridge into the existing rootless
+OpenSSH `sshd`. See `docs/01-V2-ARCHITECTURE.md` for the full design and
+`docs/V2_REPO_AUDIT.md` for the actual code baseline.
+
+```text
+Controller (official Tailscale client + system OpenSSH ssh.exe)
+  -> tailnet TCP :<tailnet-port>
+  -> Node: tsnet.Server.Listen("tcp", ":<port>")    [tailnet-only, no host listener]
+  -> bridge: Accept -> cap -> WhoIs -> allowlist -> register session
+  -> Dial 127.0.0.1:<sshd-port>                     [loopback only]
+  -> existing rootless sshd -> current OS user Shell / PTY / exec
+```
+
+Three independent gates (none substitutes for another):
+1. Headscale/Tailscale TCP ACL.
+2. OutboundAll bridge: WhoIs peer identity + application allowlist (fail-closed).
+3. OpenSSH public-key authentication (manager key), loopback-only daemon.
+
+**Not** used: `ListenSSH` (Windows build-tag excluded in v1.106.3 — see
+`reports/tsnet-listenssh/FINAL-DECISION.md`), custom SSH protocol, custom
+ConPTY in the transport layer, or custom cryptography.
+
+v2 packages implemented on this branch:
+- `internal/config/v2` — isolated `config_version=2` schema with strict
+  loopback/tailnet/PQ validation.
+- `internal/identity/v2` — typed identities; enrollment secret never leaks.
+- `internal/tailnet/v2` — one `tsnet.Server` per Node, isolated state ACL.
+- `internal/bridge/v2` — WhoIs-gated bridge with session registry and revoke.
+- `internal/sshpolicy/v2` — PQ-only KEX policy and effective-config checks.
+- `internal/controller/v2` — direct tailnet anchors with strict host-key pin.
+- `internal/enroll/v2` — short-lived PreAuthKey flow + application registry.
+- `formal/` — TLA+ lifecycle/authorization model.
+
+PQ guarantees are limited to data-plane confidentiality (Tailscale v1.106+
+hybrid handshake + OpenSSH PQ KEX); signatures and the Headscale control plane
+remain classical. See `docs/SECURITY_ASSURANCE.md`.
