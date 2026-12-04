@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -141,10 +142,13 @@ func (r *Registry) SelectAnchor(name string) (Anchor, error) {
 	return Anchor{}, ErrNoAnchor
 }
 
-// SSHTarget returns the host:port passed to ssh.exe, and validates the port.
+// SSHTarget returns host:port passed to ssh, IPv6-safe and validated.
 func (a Anchor) SSHTarget() (string, error) {
+	if err := ValidateTarget(a.TailnetTarget); err != nil {
+		return "", err
+	}
 	if a.TailnetPort < 1 || a.TailnetPort > 65535 {
 		return "", fmt.Errorf("controllerv2: bad port %d", a.TailnetPort)
 	}
-	return a.TailnetTarget + ":" + strconv.Itoa(a.TailnetPort), nil
+	return net.JoinHostPort(a.TailnetTarget, strconv.Itoa(a.TailnetPort)), nil
 }
