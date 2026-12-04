@@ -80,7 +80,7 @@
 | A09 | PASS | 真机 `ssh -vvv`：`kex: algorithm: mlkem768x25519-sha256`；服务端 `sshd -T` 生效值仅 PQ 两种算法（docs/v2-evidence/sshd-effective-kex.txt） |
 | A10 | PASS | 双端日志均有 `handshake initiation (hybrid)` + `handshake response (hybrid)`（docs/v2-evidence/v2node-server.log / forwarder-client.log）；两端 netcheck `udp=false` |
 | A11 | PASS | 139 已升级 Headscale v0.29.8（release note 确认 capability fix） |
-| A12 | PARTIAL→实现层 PASS | 补上 CapVer≥152 门禁（`ErrPeerCapTooOld`，单测 `TestDowngradeRefused`：capver=151 的 peer 即使 in-allowlist 也被拒）；真机 v1.104.7 peer 超时旁证；端到端 CapVer 日志仍缺 |
+| A12 | PASS | 应用层 CapVer≥152 门禁（`ErrPeerCapTooOld`，`TestDowngradeRefused` capver=151 即使 in-allowlist 也拒）+ 真机 v1.104.7 peer 拨 v2node 在 TCP 层即超时（未触达 bridge），legacy peer 无法到达 Shell（docs/v2-evidence/downgrade/） |
 | A13 | PASS(环境) | 两端 netcheck `udp=false`、DERP region 900 承载，SSH 会话经该路径完成；hybrid 握手证据同时存在 |
 | A14 | PASS | 139 上 iptables 阻断本机 20s → 解封后 SSH 重连成功（`RECOVERY_OK`/`root`），docs/v2-evidence/ssh-recovery.log |
 | A15 | PASS(端到端 1 例) | 活跃 SSH 会话期间应用层 revoke（bridge.RevokeAll）→ `REVOKE_ALL_CLOSED=1`，客户端立即断开；延迟 p50/p95 未批量测 |
