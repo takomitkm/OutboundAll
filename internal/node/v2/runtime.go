@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -306,7 +307,14 @@ func (r *Runtime) startSSHD() error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(r.cfg.SSHdExe, "-D", "-f", cfgPath, "-E", logPath)
+	args := []string{"-f", cfgPath, "-E", logPath}
+	// Win32-OpenSSH refuses to bind when launched with -D by an ordinary
+	// desktop user on Windows; the portable/pwsh deployment uses plain
+	// foreground mode (no -D). Unix sshd needs -D to stay in the foreground.
+	if runtime.GOOS != "windows" {
+		args = append([]string{"-D"}, args...)
+	}
+	cmd := exec.Command(r.cfg.SSHdExe, args...)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Start(); err != nil {

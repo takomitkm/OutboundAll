@@ -82,7 +82,11 @@ func TestControllerExecEndToEnd(t *testing.T) {
 		t.Fatalf("sshd -t: %v: %s", err, out)
 	}
 	logPath := filepath.Join(dir, "logs", "sshd.log")
-	cmd := exec.Command(sshdPath, "-D", "-f", cfgPath, "-E", logPath)
+	sshdArgs := []string{"-f", cfgPath, "-E", logPath}
+	if runtime.GOOS != "windows" {
+		sshdArgs = append([]string{"-D"}, sshdArgs...)
+	}
+	cmd := exec.Command(sshdPath, sshdArgs...)
 	var sshdOut bytes.Buffer
 	cmd.Stdout = &sshdOut
 	cmd.Stderr = &sshdOut
@@ -152,7 +156,15 @@ func TestControllerExecEndToEnd(t *testing.T) {
 func e2eSSHD(t *testing.T) (sshdPath, keygen string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		sshdPath = `S:\apps\llm\agentwork\.tmp\win32-ssh-check\OpenSSH-Win64\sshd.exe`
+		src := `S:\apps\llm\agentwork\.tmp\win32-ssh-check\OpenSSH-Win64`
+		if _, err := os.Stat(filepath.Join(src, "sshd.exe")); err != nil {
+			t.Skipf("portable sshd package not available at %s", src)
+		}
+		dst := filepath.Join(t.TempDir(), "OpenSSH-Win64")
+		if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
+			t.Fatalf("copy portable OpenSSH package: %v", err)
+		}
+		sshdPath = filepath.Join(dst, "sshd.exe")
 		keygen = `C:\Windows\System32\OpenSSH\ssh-keygen.exe`
 	} else {
 		sshdPath = "/usr/sbin/sshd"

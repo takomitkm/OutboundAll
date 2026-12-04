@@ -14,15 +14,24 @@ import (
 	v2tailnet "github.com/takomitkm/outboundall/internal/tailnet/v2"
 )
 
-// sshdBin locates a real OpenSSH server usable for lifecycle tests.
-// On Windows it prefers the pinned Win32-OpenSSH 10.4 package; elsewhere the
+// sshdBin locates a real OpenSSH server usable for lifecycle tests. On
+// Windows it copies the complete pinned Win32-OpenSSH package into a
+// C:-drive temp dir first: sshd.exe needs its sibling sshd-session.exe and
+// must run from a normal directory to bind as a standard user. Elsewhere the
 // system sshd is used.
 func sshdBin(t *testing.T) (string, string) {
 	t.Helper()
 	var sshdPath, keygenPath string
 	if runtime.GOOS == "windows" {
-		base := `S:\apps\llm\agentwork\.tmp\win32-ssh-check\OpenSSH-Win64`
-		sshdPath = filepath.Join(base, "sshd.exe")
+		src := `S:\apps\llm\agentwork\.tmp\win32-ssh-check\OpenSSH-Win64`
+		if _, err := os.Stat(filepath.Join(src, "sshd.exe")); err != nil {
+			t.Skipf("portable sshd package not available at %s", src)
+		}
+		dst := filepath.Join(t.TempDir(), "OpenSSH-Win64")
+		if err := os.CopyFS(dst, os.DirFS(src)); err != nil {
+			t.Fatalf("copy portable OpenSSH package: %v", err)
+		}
+		sshdPath = filepath.Join(dst, "sshd.exe")
 		keygenPath = `C:\Windows\System32\OpenSSH\ssh-keygen.exe`
 	} else {
 		sshdPath = "/usr/sbin/sshd"
