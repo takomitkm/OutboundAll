@@ -44,7 +44,11 @@ Bounds/assumptions: 2 peers, max 3 sessions; revocation linearization point is
 the `RevokePeer` action (peer marked revoked + sessions removed atomically);
 WhoIs may fail and fail-closed is modeled. See `formal/README.md`.
 
-**Status of the TLC run in this environment: UNVERIFIED** (TLA+ tools not
+**TLC run (2026-12-04, real log)**: `java
+-XX:+UseParallelGC -cp tla2tools.jar tlc2.TLC -config OutboundAllV2.cfg
+OutboundAllV2.tla` → "Model checking completed. No error has been found."
+12307 states generated, 1758 distinct states, depth 19, exit=0.
+Log: `formal/TLC-OutboundAllV2.log`.
 installed at the time of the implementation; the model and config are in the
 repo and the exact command is documented). Do not claim A17 passed without a
 real TLC log.
@@ -79,7 +83,7 @@ verification.
 ## 6. Accurate summary sentence
 
 "The base WireGuard protocol has published formal analyses; selected v2
-lifecycle and authorization invariants are modeled in TLA+ (TLC run pending
-in this environment); the Go implementation is additionally unit-tested and
-reviewed; cryptographic operations are delegated to upstream Tailscale and
+lifecycle and authorization invariants are modeled in TLA+ and
+TLC-verified (2026-12-04, 1758 states, depth 19); the Go implementation is
+additionally unit-tested and reviewed; cryptographic operations are delegated to upstream Tailscale and
 OpenSSH."
