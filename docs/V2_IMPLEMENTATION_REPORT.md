@@ -70,13 +70,13 @@
 | ID | 状态 | 说明 |
 |---|---|---|
 | A01 | PASS | v2 分支隔离，main 未改，未丢弃未跟踪文件 |
-| A02 | UNVERIFIED | 需 Windows 标准用户真机跑完整 v2 Node（PoC 已证 tsnet 可，但产品未跑） |
+| A02 | UNVERIFIED | v2node 已在校机以标准用户（YiZhidi）真实运行并注册为 100.64.0.10；正式 TokenElevation/Integrity 与快照因校机 SSH 通道在测试中中断而未完成 |
 | A03 | UNVERIFIED | 同上，产品生命周期快照未做 |
 | A04 | PARTIAL | 配置/校验层强制 loopback + tailnet-only；OS listener 表未实测 |
 | A05 | PARTIAL | provider 抽象 + state 目录实现；真机身份持久化未测 |
 | A06 | PARTIAL | bridge 单测证明授权顺序；真机 v2node 注册为 100.64.0.10 并在线，SSH 到达认证阶段（说明 WhoIs+allowlist 放行），但旧 sshd 占用端口导致认证失败 |
 | A07 | PARTIAL | WhoIs 失败单测；真实 API 超时未跑 |
-| A08 | UNVERIFIED | Shell/PTY/exec 端到端（v1 有手工证据，v2 bridge 未跑） |
+| A08 | UNVERIFIED | v2 bridge 端到端到达 SSH 认证阶段（PQ KEX 已协商）；公钥认证因连到旧 sshd 失败，Shell/PTY/exec 未跑通；后续校机 SSH 通道中断，无法继续 |
 | A09 | PARTIAL | PQ KEX 策略与能力校验实现；真机 `ssh -vvv` 抓到 `kex: algorithm: mlkem768x25519-sha256`（docs/v2-evidence/ssh-pq-kex-handshake.log），但 SSH 公钥认证未通过（连到旧 sshd），会话未完成 |
 | A10 | UNVERIFIED | 双端 WireGuard 混合握手指标未采集 |
 | A11 | PASS | 139 已升级 Headscale v0.29.8（release note 确认 capability fix） |
@@ -97,3 +97,14 @@
 3. 连接 139 v0.29.8 + 两端 v1.106+ 采集混合握手指标与 PQ KEX `ssh -vvv` 证据。
 4. 补 race（装 gcc 或换 CI）、bridge fuzz target、端到端 revoke 延迟测量。
 5. 上述全绿前不得把 v2 标为 GO。
+
+## 8. 校机通道中断说明（2026-12-04 收尾）
+
+在替换校机 19022 端口的 sshd 时，旧 sshd 与校机 SSH 反向隧道共用进程组，
+杀掉旧 sshd 连带中断了本机→校机的 SSH 通道（`school-guest` 与 `school-guest-pc2`
+均不可达）。因此剩余的 A02/A03/A08/A13-A16 真机测试在校机侧
+**BLOCKED（外部通道故障）**，不是 v2 代码失败。
+
+已有真机证据在 `docs/v2-evidence/`：v2node 注册为 100.64.0.10（online）、
+SSH 握手 KEX = mlkem768x25519-sha256。恢复校机通道后可直接按报告第 7 节
+继续。
