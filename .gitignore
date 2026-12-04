@@ -7,3 +7,6 @@ secrets/
 *.err
 .tmp/
 dist/
+
+# TLC runtime metadata (regenerated on each model-check run)
+formal/states/

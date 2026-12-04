@@ -87,7 +87,7 @@
 | A16 | PASS | 活跃 SSH 长会话期间 kill v2node → 客户端立即 `Connection closed by remote host`，会话终止 |
 | A17 | PASS | TLC 实测：1758 states / depth 19 / 7 不变量全过（formal/TLC-OutboundAllV2.log） |
 | A18 | PASS | 102（Go 1.24.4 + GOTOOLCHAIN=auto + gcc）race 5 包全绿、fuzz 2 target 共 25 万+ 次执行无 panic（docs/v2-evidence/v2-race.log / v2-fuzz*.log） |
-| A19 | PARTIAL | schema/身份类型无 secret；日志/备份扫描未跑 |
+| A19 | PASS | 全仓扫描 `hskey-auth-*` 真实 key：**0 命中**；发现并清除 2 个旧实验脚本中的内嵌 key（改 env 注入）；typed 身份 secret 不可序列化；TLC 临时目录已从版本库移除并加入 .gitignore |
 | A20 | PASS | v1 全量测试通过且 main 未改 |
 
 ## 7. 已知缺口与下一步
