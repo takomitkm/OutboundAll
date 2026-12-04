@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [go-refactor, main, feat/tryacquire-lock, feat/controller-sftp, feat/credential-ttl-audit]
+    branches: [go-refactor, main, v2, feat/tryacquire-lock, feat/controller-sftp, feat/credential-ttl-audit]
   pull_request:
   workflow_dispatch:
 
@@ -53,6 +53,35 @@ jobs:
         # Named run so the CI log shows the TTL window and the
         # audit-after-commit semantics explicitly.
         run: go test ./internal/cli ./internal/relay -run 'Test(CredentialIssueTTL|AuditAppendAndRead|EnrollRecordsAuditEvent|EnrollAuditFailureKeepsCommittedSuccess)' -count=1 -v
+
+  v2-hardening:
+    name: v2 hardening gates (race + fuzz + TLC)
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: normalize git line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+      - name: go test -race
+        run: go test -race ./... -count=1
+      - name: fuzz smoke (bounded)
+        run: |
+          go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzValidateLocalAddr$' -fuzztime 20s
+          go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzPeerIdentityFailClosed$' -fuzztime 20s
+      - name: v2 controller/node/CLI tests (named)
+        run: |
+          go test ./internal/controller/v2 -run 'Test(BuildSSHArgs|VerifyKnownHostsPin|ClassifySSH|RunError|CheckVersionFloor|PreflightClientFull|CheckEffective|Session|ControllerExecEndToEnd)' -count=1 -v
+          go test ./internal/node/v2 -run 'Test(Start|SSHD|Rollback|Stop|SetupDirs)' -count=1 -v
+          go test ./internal/cli -run 'TestV2' -count=1 -v
+      - name: TLC model check (pinned tool download)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          cd formal
+          java -XX:+UseParallelGC -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -config OutboundAllV2.cfg OutboundAllV2.tla
 
   build-matrix:
     name: build matrix + checksums

@@ -1,4 +1,4 @@
-﻿# never commit keys, payloads or per-node state
+# never commit keys, payloads or per-node state
 nodes/
 secrets/
 *.b64
@@ -7,6 +7,10 @@ secrets/
 *.err
 .tmp/
 dist/
+
+# Evidence logs are intentional evidence, not runtime noise.
+!docs/v2-evidence/**/*.log
+!formal/TLC-OutboundAllV2.log
 
 # TLC runtime metadata (regenerated on each model-check run)
 formal/states/

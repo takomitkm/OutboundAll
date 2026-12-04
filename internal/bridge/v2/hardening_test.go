@@ -163,7 +163,10 @@ func TestFailBeforeDialCounter(t *testing.T) {
 }
 
 type whoIsHookFunc func(ctx context.Context, addr string) (identityv2.TailnetPeerIdentity, error)
-func (f whoIsHookFunc) Resolve(ctx context.Context, addr string) (identityv2.TailnetPeerIdentity, error) { return f(ctx, addr) }
+
+func (f whoIsHookFunc) Resolve(ctx context.Context, addr string) (identityv2.TailnetPeerIdentity, error) {
+	return f(ctx, addr)
+}
 
 type errWhoIs struct{ err error }
 
@@ -255,12 +258,14 @@ func TestRevokeBetweenWhoIsAndRegister(t *testing.T) {
 	wl := &blockingWhoIs{release: make(chan struct{}), peer: identityv2.TailnetPeerIdentity{StableID: "race", CapVersion: 152}}
 	d := &countingDial{}
 	b, err := NewWithDialer(testCfg(8, 4, 5000), allowAuth{}, wl, "127.0.0.1:1", d.dial)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	entered := make(chan struct{}, 1)
 	gate := make(chan struct{})
 	b.whois = whoIsHookFunc(func(ctx context.Context, addr string) (identityv2.TailnetPeerIdentity, error) {
-		entered <- struct{}{}   // WhoIs resolved peer identity
-		<-gate                  // pause BEFORE returning to the bridge
+		entered <- struct{}{} // WhoIs resolved peer identity
+		<-gate                // pause BEFORE returning to the bridge
 		return identityv2.TailnetPeerIdentity{StableID: "race", CapVersion: 152}, nil
 	})
 	defer b.Close()

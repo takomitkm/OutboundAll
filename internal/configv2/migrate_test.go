@@ -33,7 +33,7 @@ func v1Config(t *testing.T, path string) string {
 				"base_seconds": 5, "max_seconds": 60,
 				"fails_to_hourly": 10, "hourly_seconds": 3600,
 			},
-			"keepalive": map[string]any{"interval_seconds": 15, "count_max": 3},
+			"keepalive":               map[string]any{"interval_seconds": 15, "count_max": 3},
 			"connect_timeout_seconds": 10,
 		},
 	}
