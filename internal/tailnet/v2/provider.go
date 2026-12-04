@@ -38,6 +38,7 @@ type Provider struct {
 	stateDir string
 	started  bool
 	closed   bool
+	logf     func(string, ...any)
 }
 
 // New creates a provider. It does not start the tailnet node.
@@ -62,6 +63,17 @@ func New(cfg *cfgv2.NodeConfig) (*Provider, error) {
 	return &Provider{cfg: cfg, stateDir: dir}, nil
 }
 
+// NewWithLogf is like New but routes tsnet logs to logf instead of discarding
+// them. Used by acceptance tests to capture hybrid-handshake evidence.
+func NewWithLogf(cfg *cfgv2.NodeConfig, logf func(string, ...any)) (*Provider, error) {
+	p, err := New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	p.logf = logf
+	return p, nil
+}
+
 // Start initializes and brings up the tsnet node. It is idempotent.
 // The enrollment secret (if any) is supplied by the caller via s.AuthKey from
 // a short-lived environment/pipe; the provider never logs or stores it.
@@ -78,8 +90,8 @@ func (p *Provider) Start(ctx context.Context, authKey string) error {
 		Hostname:   p.cfg.Tailnet.Hostname,
 		ControlURL: p.cfg.Tailnet.ControlURL,
 		Dir:        p.stateDir,
-		AuthKey:    authKey,                 // short-lived; never retained by the provider
-		Logf:       func(string, ...any) {}, // no secret logging by default
+		AuthKey:    authKey, // short-lived; never retained by the provider
+		Logf:       p.logfOrNoop(),
 	}
 	if err := s.Start(); err != nil {
 		return fmt.Errorf("tailnet: start: %w", err)
@@ -96,6 +108,13 @@ func (p *Provider) Start(ctx context.Context, authKey string) error {
 	p.server = s
 	p.started = true
 	return nil
+}
+
+func (p *Provider) logfOrNoop() func(string, ...any) {
+	if p.logf != nil {
+		return p.logf
+	}
+	return func(string, ...any) {}
 }
 
 // Listen creates a tailnet-only listener. It must not be a host OS listener.

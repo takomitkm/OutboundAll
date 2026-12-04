@@ -43,6 +43,7 @@ func main() {
 		configPath   = flag.String("config", "", "v2 config.json path")
 		registryPath = flag.String("registry", "", "v2 application registry path")
 		authKey      = flag.String("authkey", os.Getenv("TS_AUTHKEY"), "short-lived enrollment key (env preferred)")
+		verbose      = flag.Bool("v", false, "verbose tsnet logging (acceptance evidence)")
 	)
 	flag.Parse()
 	if *configPath == "" || *registryPath == "" {
@@ -60,7 +61,12 @@ func main() {
 	log.Printf("v2 node starting: hostname=%s tailnet=%s sshd=%s peers=%d",
 		cfg.Tailnet.Hostname, cfg.Tailnet.ListenAddress, cfg.SSHD.Listen, len(reg.Peers))
 
-	provider, err := v2tailnet.New(cfg)
+	var provider *v2tailnet.Provider
+	if *verbose {
+		provider, err = v2tailnet.NewWithLogf(cfg, log.Printf)
+	} else {
+		provider, err = v2tailnet.New(cfg)
+	}
 	if err != nil {
 		log.Fatalf("provider: %v", err)
 	}
