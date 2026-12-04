@@ -151,7 +151,10 @@ func (p *Provider) Status(ctx context.Context) (Status, error) {
 	}
 	if st.Self != nil {
 		out.Hostname = st.Self.HostName
-		out.StableID = st.Self.PublicKey.String() // node public key identifies this node
+		// Self status exposes the node public key but no stable ID. Keep the
+		// semantics explicit: NodeKey is the key; StableID stays empty here
+		// rather than pretending the key is a stable ID.
+		out.NodeKey = st.Self.PublicKey.String()
 	}
 	return out, nil
 }
@@ -189,15 +192,22 @@ func (p *Provider) Close() error {
 type Status struct {
 	BackendState string
 	Hostname     string
-	StableID     string
+	StableID     string // canonical Tailscale stable/node ID (NOT the node key)
+	NodeKey      string // node public key, kept separate from StableID
 	IPs          []string
 }
 
 // VerifyIdentity checks that the resolved node identity matches the expected
 // application node identity recorded during enrollment.
 func VerifyIdentity(actual Status, expected identityv2.OutboundAllNodeIdentity) error {
-	if actual.StableID == "" || actual.StableID != expected.ID {
-		return fmt.Errorf("%w: actual=%q expected=%q", ErrIdentityMismatch, actual.StableID, expected.ID)
+	// Prefer stable ID when both sides have it; otherwise compare node key so
+	// the two identity domains are never confused.
+	actualID := actual.StableID
+	if actualID == "" {
+		actualID = actual.NodeKey
+	}
+	if actualID == "" || actualID != expected.ID {
+		return fmt.Errorf("%w: actual=%q expected=%q", ErrIdentityMismatch, actualID, expected.ID)
 	}
 	return nil
 }
@@ -219,14 +229,12 @@ func identityFromWhoIs(resp *apitype.WhoIsResponse) (identityv2.TailnetPeerIdent
 		return identityv2.TailnetPeerIdentity{}, errors.New("tailnet: whois returned no node")
 	}
 	node := resp.Node
-	var stable string
-	if node.StableID != "" {
-		stable = string(node.StableID)
-	} else if node.ID != 0 {
-		stable = fmt.Sprintf("%d", node.ID)
+	stable, err := identityv2.CanonicalNodeID(string(node.StableID), uint64(node.ID))
+	if err != nil {
+		return identityv2.TailnetPeerIdentity{}, fmt.Errorf("tailnet: whois: %w", err)
 	}
-	if stable == "" {
-		return identityv2.TailnetPeerIdentity{}, errors.New("tailnet: whois returned no stable node id")
+	if node.Key.String() == "" {
+		return identityv2.TailnetPeerIdentity{}, errors.New("tailnet: whois returned no node key")
 	}
 	login := ""
 	if resp.UserProfile != nil {

@@ -48,7 +48,7 @@ func TestEmptySecretRejected(t *testing.T) {
 
 func TestSaveLoadRoundTrip(t *testing.T) {
 	r := NewRegistry()
-	_ = r.AddNode(EnrollmentRecord{NodeID: "n1", PeerStableID: "42", MinTailscale: "1.106.0"}, identityv2.NewEnrollmentSecret("k"))
+	_ = r.AddNode(EnrollmentRecord{NodeID: "n1", PeerStableID: "42", PeerNodeKey: "nodekey:abc", MinTailscale: "1.106.0"}, identityv2.NewEnrollmentSecret("k"))
 	path := filepath.Join(t.TempDir(), "registry.json")
 	if err := Save(path, r); err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 // This is the implementation-side evidence for acceptance A12.
 func TestDowngradeRefused(t *testing.T) {
 	r := NewRegistry()
-	if err := r.AddNode(EnrollmentRecord{NodeID: "n1", PeerStableID: "42", MinTailscale: "1.106.0"}, identityv2.NewEnrollmentSecret("k")); err != nil {
+	if err := r.AddNode(EnrollmentRecord{NodeID: "n1", PeerStableID: "42", PeerNodeKey: "nodekey:abc", MinTailscale: "1.106.0"}, identityv2.NewEnrollmentSecret("k")); err != nil {
 		t.Fatal(err)
 	}
 	oldPeer := identityv2.TailnetPeerIdentity{StableID: "42", NodeKey: "nodekey:abc", CapVersion: 151} // pre-v1.106

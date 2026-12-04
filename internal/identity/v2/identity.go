@@ -101,3 +101,35 @@ func shortKey(k string) string {
 	}
 	return k[:12] + "..."
 }
+
+// CanonicalNodeID normalizes a Tailscale stable ID / numeric node ID.
+// StableID is preferred; numeric NodeID is the documented fallback used by
+// Headscale's TailNode().StableID (strconv.FormatUint(nodeID)).
+func CanonicalNodeID(stableID string, numericID uint64) (string, error) {
+	if stableID != "" {
+		return stableID, nil
+	}
+	if numericID != 0 {
+		return fmt.Sprintf("%d", numericID), nil
+	}
+	return "", errors.New("identity: missing stable id and node id")
+}
+
+// IdentityPair binds the stable node identity and the node public key as
+// separate fields. They must never be substituted for one another.
+type IdentityPair struct {
+	StableID string
+	NodeKey  string
+}
+
+// NewIdentityPair validates and canonicalizes a peer identity pair.
+func NewIdentityPair(stableID string, numericID uint64, nodeKey string) (IdentityPair, error) {
+	sid, err := CanonicalNodeID(stableID, numericID)
+	if err != nil {
+		return IdentityPair{}, err
+	}
+	if nodeKey == "" {
+		return IdentityPair{}, errors.New("identity: missing node key")
+	}
+	return IdentityPair{StableID: sid, NodeKey: nodeKey}, nil
+}

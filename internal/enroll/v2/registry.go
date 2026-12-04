@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	identityv2 "github.com/takomitkm/outboundall/internal/identity/v2"
 	"github.com/takomitkm/outboundall/internal/platform"
@@ -47,6 +48,8 @@ type Registry struct {
 	MinPeerCapVersion int                         `json:"min_peer_capability_version"`
 	Nodes             map[string]EnrollmentRecord `json:"nodes"`
 	Peers             map[string]EnrollmentRecord `json:"peers"`
+
+	mu sync.RWMutex `json:"-"`
 }
 
 func NewRegistry() *Registry {
@@ -116,14 +119,29 @@ func (r *Registry) Validate() error {
 	if r.ConfigVersion != RegistryVersion {
 		return fmt.Errorf("enrollv2: config_version must be %d", RegistryVersion)
 	}
+	// Production hard floor: the PQ hybrid capability gate cannot be lowered
+	// by editing registry JSON. Missing/low values are refused (not silently
+	// accepted); Load supplies the safe default for absent fields.
+	if r.MinPeerCapVersion < identityv2.PQHybridHandshakeCap {
+		return fmt.Errorf("%w: got %d want >= %d", ErrPeerCapTooOld, r.MinPeerCapVersion, identityv2.PQHybridHandshakeCap)
+	}
 	for id, rec := range r.Nodes {
 		if strings.TrimSpace(rec.NodeID) == "" || strings.TrimSpace(rec.MinTailscale) == "" {
 			return fmt.Errorf("%w: node %q", ErrBadEnrollment, id)
+		}
+		if !ValidStatus(rec.Status) {
+			return fmt.Errorf("%w: node %q status %q", ErrBadEnrollment, id, rec.Status)
 		}
 	}
 	for id, rec := range r.Peers {
 		if strings.TrimSpace(rec.PeerStableID) == "" {
 			return fmt.Errorf("%w: peer %q", ErrBadEnrollment, id)
+		}
+		if !ValidStatus(rec.Status) {
+			return fmt.Errorf("%w: peer %q status %q", ErrBadEnrollment, id, rec.Status)
+		}
+		if rec.PeerNodeKey == "" {
+			return fmt.Errorf("%w: peer %q missing node key pin", ErrBadEnrollment, id)
 		}
 	}
 	return nil
@@ -137,6 +155,8 @@ func (r *Registry) AddNode(rec EnrollmentRecord, secret identityv2.HeadscaleEnro
 	if strings.TrimSpace(rec.NodeID) == "" || strings.TrimSpace(rec.MinTailscale) == "" {
 		return ErrBadEnrollment
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	rec.Status = "active"
 	r.Nodes[rec.NodeID] = rec
 	if rec.PeerStableID != "" {
@@ -148,6 +168,8 @@ func (r *Registry) AddNode(rec EnrollmentRecord, secret identityv2.HeadscaleEnro
 // AuthorizePeer implements bridge.Authorizer: only active, recorded peers
 // whose capability version meets the PQ hybrid-handshake floor.
 func (r *Registry) AuthorizePeer(peer identityv2.TailnetPeerIdentity) (bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	rec, ok := r.Peers[peer.StableID]
 	if !ok {
 		return false, nil
@@ -170,6 +192,12 @@ func (r *Registry) AuthorizePeer(peer identityv2.TailnetPeerIdentity) (bool, err
 // Revoke marks a peer revoked in the application registry. It does not close
 // active bridge sessions; the session layer (Phase G) does that separately.
 func (r *Registry) Revoke(peerStableID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.revokeLocked(peerStableID)
+}
+
+func (r *Registry) revokeLocked(peerStableID string) error {
 	rec, ok := r.Peers[peerStableID]
 	if !ok {
 		return ErrNotFound
@@ -184,3 +212,38 @@ func (r *Registry) Revoke(peerStableID string) error {
 	}
 	return nil
 }
+
+// RevokeAndSave marks the peer revoked and atomically persists the result.
+// On write failure the in-memory state is rolled back and the error returned.
+func (r *Registry) RevokeAndSave(path string, peerStableID string) error {
+	r.mu.Lock()
+	prev, ok := r.Peers[peerStableID]
+	if !ok || prev.Status == "revoked" {
+		r.mu.Unlock()
+		if !ok {
+			return ErrNotFound
+		}
+		return nil // idempotent
+	}
+	// snapshot for rollback
+	nodes := make(map[string]EnrollmentRecord, len(r.Nodes))
+	for k, v := range r.Nodes {
+		nodes[k] = v
+	}
+	if err := r.revokeLocked(peerStableID); err != nil {
+		r.mu.Unlock()
+		return err
+	}
+	r.mu.Unlock()
+	if err := Save(path, r); err != nil {
+		r.mu.Lock()
+		r.Peers[peerStableID] = prev
+		r.Nodes = nodes
+		r.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// ValidStatus reports whether s is an accepted registry status.
+func ValidStatus(s string) bool { return s == "active" || s == "revoked" }
