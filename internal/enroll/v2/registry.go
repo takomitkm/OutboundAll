@@ -21,28 +21,28 @@ import (
 const RegistryVersion = 2
 
 var (
-	ErrNotFound     = errors.New("enrollv2: not found")
+	ErrNotFound      = errors.New("enrollv2: not found")
 	ErrBadEnrollment = errors.New("enrollv2: invalid enrollment record")
-	ErrRevoked      = errors.New("enrollv2: peer revoked")
+	ErrRevoked       = errors.New("enrollv2: peer revoked")
 )
 
 // EnrollmentRecord is the app-level record for one enrolled Node or peer.
 type EnrollmentRecord struct {
-	NodeID          string   `json:"node_id"`
-	PeerStableID    string   `json:"peer_stable_id"`
-	PeerNodeKey     string   `json:"peer_node_key,omitempty"`
-	HostKeyFingerprint string `json:"host_key_fingerprint,omitempty"`
-	ManagerKeyID    string   `json:"manager_key_id,omitempty"`
-	Tags            []string `json:"tags,omitempty"`
-	MinTailscale    string   `json:"min_tailscale_version"`
-	Status          string   `json:"status"` // active|revoked
+	NodeID             string   `json:"node_id"`
+	PeerStableID       string   `json:"peer_stable_id"`
+	PeerNodeKey        string   `json:"peer_node_key,omitempty"`
+	HostKeyFingerprint string   `json:"host_key_fingerprint,omitempty"`
+	ManagerKeyID       string   `json:"manager_key_id,omitempty"`
+	Tags               []string `json:"tags,omitempty"`
+	MinTailscale       string   `json:"min_tailscale_version"`
+	Status             string   `json:"status"` // active|revoked
 }
 
 // Registry is the v2 application registry (separate from Headscale).
 type Registry struct {
-	ConfigVersion int                          `json:"config_version"`
-	Nodes         map[string]EnrollmentRecord  `json:"nodes"`
-	Peers         map[string]EnrollmentRecord  `json:"peers"`
+	ConfigVersion int                         `json:"config_version"`
+	Nodes         map[string]EnrollmentRecord `json:"nodes"`
+	Peers         map[string]EnrollmentRecord `json:"peers"`
 }
 
 func NewRegistry() *Registry {
