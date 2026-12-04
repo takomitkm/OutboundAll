@@ -113,8 +113,14 @@ func BuildSSHArgsOpts(a Anchor, knownHostsPath, hostKeyAlias string, remoteCmd [
 	if err := ValidateUser(a.OSUser); err != nil {
 		return nil, err
 	}
-	target, err := a.SSHTarget()
+	// ssh takes the port via -p; the destination must be the bare host.
+	// Passing host:port here makes ssh treat the whole string as a hostname
+	// (scp/sftp syntax does not apply to ssh).
+	host, err := a.SSHHost()
 	if err != nil {
+		return nil, err
+	}
+	if _, err := a.SSHTarget(); err != nil { // validates the port range too
 		return nil, err
 	}
 	var args []string
@@ -145,7 +151,7 @@ func BuildSSHArgsOpts(a Anchor, knownHostsPath, hostKeyAlias string, remoteCmd [
 	if opts.ConnectTimeout > 0 {
 		args = append(args, "-o", "ConnectTimeout="+strconv.Itoa(int(opts.ConnectTimeout/time.Second)))
 	}
-	args = append(args, target)
+	args = append(args, host)
 	args = append(args, remoteCmd...)
 	return args, nil
 }

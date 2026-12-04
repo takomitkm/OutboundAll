@@ -82,6 +82,14 @@ func TestBuildSSHArgsOpts(t *testing.T) {
 			t.Errorf("missing %q in %v", want, args)
 		}
 	}
+	// ssh takes the port via -p; the destination must be the bare host (not
+	// scp-style host:port, which ssh treats as a DNS name).
+	if args[len(args)-2] != "node.tspoc.local" {
+		t.Fatalf("destination=%q want bare host node.tspoc.local", args[len(args)-2])
+	}
+	if strings.Contains(joined, "node.tspoc.local:2222") {
+		t.Fatalf("argv leaked host:port destination: %v", args)
+	}
 	// Base argv must not silently gain PTY/timeout behaviour.
 	base, err := BuildSSHArgs(a, "/tmp/known_hosts_v2", "node-1", nil)
 	if err != nil {
@@ -168,7 +176,7 @@ func TestSessionShellForcesPTY(t *testing.T) {
 	if len(got) == 0 || got[0] != "-t" {
 		t.Fatalf("shell argv lacks leading -t: %v", got)
 	}
-	if got[len(got)-1] != "node.tspoc.local:2222" {
+	if got[len(got)-1] != "node.tspoc.local" {
 		t.Fatalf("shell target=%q", got[len(got)-1])
 	}
 }

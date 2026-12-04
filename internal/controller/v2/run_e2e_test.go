@@ -130,6 +130,23 @@ func TestControllerExecEndToEnd(t *testing.T) {
 	if !strings.Contains(stdout.String(), "V2_CLI_E2E_OK") {
 		t.Fatalf("missing marker; stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
+
+	// Interactive Shell path: force a PTY and feed a command on stdin. This
+	// exercises the same strict argv with -t; a real terminal would attach
+	// os.Stdin/os.Stdout, here a pipe stands in for CI.
+	var shellOut, shellErr bytes.Buffer
+	sh := &Session{
+		SSHPath: sshPath, KnownHostsPath: knownHosts,
+		Stdin:  strings.NewReader("echo V2_CLI_SHELL_E2E_OK\nexit\n"),
+		Stdout: &shellOut, Stderr: &shellErr,
+	}
+	if err := sh.Shell(context.Background(), a); err != nil {
+		log, _ := os.ReadFile(logPath)
+		t.Fatalf("shell failed: %v\nstderr: %s\nsshd log: %s", err, shellErr.String(), log)
+	}
+	if !strings.Contains(shellOut.String(), "V2_CLI_SHELL_E2E_OK") {
+		t.Fatalf("missing shell marker; stdout=%q stderr=%q", shellOut.String(), shellErr.String())
+	}
 }
 
 func e2eSSHD(t *testing.T) (sshdPath, keygen string) {

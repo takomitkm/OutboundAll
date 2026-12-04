@@ -154,7 +154,7 @@ func (r *Registry) Names() []string {
 	return names
 }
 
-// SSHTarget returns host:port passed to ssh, IPv6-safe and validated.
+// SSHTarget returns host:port for display/diagnostics, IPv6-safe.
 func (a Anchor) SSHTarget() (string, error) {
 	if err := ValidateTarget(a.TailnetTarget); err != nil {
 		return "", err
@@ -163,4 +163,13 @@ func (a Anchor) SSHTarget() (string, error) {
 		return "", fmt.Errorf("controllerv2: bad port %d", a.TailnetPort)
 	}
 	return net.JoinHostPort(a.TailnetTarget, strconv.Itoa(a.TailnetPort)), nil
+}
+
+// SSHHost returns the bare destination host for an `ssh` invocation. `ssh`
+// does not accept scp-style host:port; the port is carried by -p.
+func (a Anchor) SSHHost() (string, error) {
+	if err := ValidateTarget(a.TailnetTarget); err != nil {
+		return "", err
+	}
+	return a.TailnetTarget, nil
 }
