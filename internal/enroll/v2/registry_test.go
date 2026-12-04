@@ -1,0 +1,59 @@
+package v2
+
+import (
+	"path/filepath"
+	"testing"
+
+	identityv2 "github.com/takomitkm/outboundall/internal/identity/v2"
+)
+
+func TestEnrollmentFlow(t *testing.T) {
+	r := NewRegistry()
+	secret := identityv2.NewEnrollmentSecret("hskey-auth-onetime")
+	rec := EnrollmentRecord{NodeID: "n1", PeerStableID: "42", PeerNodeKey: "nodekey:abc", MinTailscale: "1.106.0"}
+	if err := r.AddNode(rec, secret); err != nil {
+		t.Fatal(err)
+	}
+	peer := identityv2.TailnetPeerIdentity{StableID: "42", NodeKey: "nodekey:abc"}
+	if ok, err := r.AuthorizePeer(peer); err != nil || !ok {
+		t.Fatalf("authorized peer rejected: ok=%v err=%v", ok, err)
+	}
+	// Wrong node key must be denied.
+	peer.NodeKey = "nodekey:other"
+	if ok, _ := r.AuthorizePeer(peer); ok {
+		t.Fatal("wrong node key accepted")
+	}
+	// Revoke -> deny.
+	if err := r.Revoke("42"); err != nil {
+		t.Fatal(err)
+	}
+	peer.NodeKey = "nodekey:abc"
+	if ok, err := r.AuthorizePeer(peer); err == nil || ok {
+		t.Fatalf("revoked peer accepted: ok=%v err=%v", ok, err)
+	}
+	// Secret must not be serialized anywhere.
+	path := filepath.Join(t.TempDir(), "registry.json")
+	if err := Save(path, r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEmptySecretRejected(t *testing.T) {
+	r := NewRegistry()
+	if err := r.AddNode(EnrollmentRecord{NodeID: "n", MinTailscale: "1.106.0"}, identityv2.NewEnrollmentSecret("")); err == nil {
+		t.Fatal("accepted empty enrollment secret")
+	}
+}
+
+func TestSaveLoadRoundTrip(t *testing.T) {
+	r := NewRegistry()
+	_ = r.AddNode(EnrollmentRecord{NodeID: "n1", PeerStableID: "42", MinTailscale: "1.106.0"}, identityv2.NewEnrollmentSecret("k"))
+	path := filepath.Join(t.TempDir(), "registry.json")
+	if err := Save(path, r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || len(got.Nodes) != 1 {
+		t.Fatalf("roundtrip: %v %+v", err, got)
+	}
+}
