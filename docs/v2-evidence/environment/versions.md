@@ -47,7 +47,9 @@ Paths are local to the test host; nothing here contains a private key or token.
 - The 10.4 package's `ssh-keygen.exe` is blocked by local policy on this host;
   tests use the system `C:\Windows\System32\OpenSSH\ssh-keygen.exe` to generate
   test keys while using the 10.4 `sshd.exe` as the server.
-- Win32-OpenSSH `sshd.exe` cannot bind a listening socket when launched by an
-  ordinary desktop user on this host (`Bind to port ...: Permission denied`);
-  this is an environment limitation recorded as BLOCKED for Windows real-sshd
-  E2E, not a code PASS.
+- **Windows portable sshd works under a standard user** (2026-12-05): the
+  complete OpenSSH-Win64 package (including `sshd-session.exe`) launched
+  **without `-D`** binds `127.0.0.1` and accepts SSH exec/PTY. Earlier
+  `Bind to port ...: Permission denied` was caused by the v2 test/launcher
+  passing `-D` plus a partial package in a Low-integrity `.tmp` directory —
+  not by Win32-OpenSSH itself. Evidence: `tests/v2-controller-e2e-windows-20261205.log`.

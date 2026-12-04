@@ -189,7 +189,7 @@ A08 的原始 exec/PTY 证据使用 `.run-v2/setup-v2sshd-102.sh` 手工配置�
 
 | ID | 原状态 | 加固后分级 | 说明 |
 |---|---|---|---|
-| A02/A03 | PASS | PASS (scope: bridge-only) | Windows 上只跑了 `cmd/v2node` + echo 目标；真实 `sshd.exe` 以普通用户绑定端口被 Windows 拒绝（BLOCKED），不是产品缺陷 |
+| A02/A03 | PASS | PASS (scope: bridge-only + Windows real-sshd E2E) | 旧记录称 Windows 真实 `sshd.exe` 无法以普通用户绑定端口（BLOCKED）；2026-12-05 勘误：portable Win32-OpenSSH 10.4 **不带 `-D`** 且完整包在普通目录下可正常绑定并完成 exec/PTY（`v2-controller-e2e-windows-20261205.log`）。完整 `v2 node run` 链路的 Windows 成功路径仍未跑 |
 | A08 | PASS | PARTIAL | 证据配置是 `PermitRootLogin prohibit-password` + root；产品生成器是 `PermitRootLogin no` |
 | A09/A10 | PASS | PASS (logged 2026-12-04) | 双端 hybrid 与 mlkem 握手日志见 `docs/v2-evidence/manifest.md`；未在 Stage A–F 后重跑（tsnet/WireGuard 栈未改） |
 | A15 | PASS(端到端 1 例) | PASS(unit)+PASS(1 例) | revoke 延迟 p50/p95 仍无批量数据；不得称 "<1s 已验证" |

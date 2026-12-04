@@ -137,9 +137,10 @@ dc14d6f5710c2c6d0dd48bf25531d10e722bf86710c205648d1f97077027e7bf  windows/v2node
    (`PermitRootLogin prohibit-password`); product-config rerun with a non-root
    user is not done → **PARTIAL** for product config.
 3. Windows A02/A03 evidence is for the bridge-only `cmd/v2node` against an
-   echo target; a real Windows `sshd.exe` E2E is **BLOCKED** because
-   Win32-OpenSSH `sshd.exe` cannot bind as an ordinary desktop user on this
-   host (`Bind to port ... Permission denied`).
+   echo target. Real Windows sshd E2E was initially misjudged BLOCKED; it now
+   passes with the complete portable package launched without `-D`
+   (`tests/v2-controller-e2e-windows-20261205.log`). A full `v2 node run`
+   sshd→tsnet→bridge link on Windows is still unverified.
 4. The new `OutboundAll v2 controller` CLI has a real exec + PTY E2E PASS on
    both WSL Ubuntu and **Windows** (real Win32-OpenSSH portable 10.4, standard
    user) — E-TEST-04 / E-WIN-02. There is still no end-to-end run against a
