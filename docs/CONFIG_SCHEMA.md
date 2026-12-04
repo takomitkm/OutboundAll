@@ -127,3 +127,66 @@
 | node Startup lnk + HKCU Run | 卸载旧入口 → 注册 `OutboundAlld node run` 新入口 |
 | node tunnel-*.err | 不迁移（日志非身份） |
 | controller dial.py MACHINES | `machines.json`（ssh_alias anchors 原样引用） |
+
+---
+
+## 7. v2 配置（`config_version=2`，与 v1 互不解释）
+
+v2 是独立 schema，实现在 `internal/config/v2`，不复用/不重解释 v1 字段。
+v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码路径隔离。
+
+### 7.1 Node 配置（`config.json`，v2 扁平 JSON）
+
+```json
+{
+  "config_version": 2,
+  "mode": "persistent",
+  "tailnet": {
+    "control_url": "https://headscale.example.invalid",
+    "state_dir": "C:\Users\<user>\AppData\Local\OutboundAll\v2\tsnet-state",
+    "listen_address": ":2222",
+    "hostname": "outboundall-node",
+    "tags": ["tag:outboundall-node"]
+  },
+  "sshd": {
+    "listen": "127.0.0.1:19022",
+    "openssh_dir": "openssh",
+    "host_key": "keys/host_ed25519",
+    "authorized_keys": "keys/authorized_keys",
+    "log": "logs/sshd.log",
+    "pid_file": "state/sshd.pid"
+  },
+  "bridge": {
+    "max_connections": 16,
+    "whois_timeout_ms": 3000,
+    "close_on_policy_change": true,
+    "require_authorized_peer": true,
+    "per_peer_limit": 4,
+    "idle_timeout_ms": 300000
+  },
+  "security": {
+    "require_tailnet_client_version": "1.106.0",
+    "require_pq_wireguard_handshake": true,
+    "require_pq_ssh_kex": true,
+    "allowed_ssh_kex": ["mlkem768x25519-sha256", "sntrup761x25519-sha512"]
+  },
+  "peers": [{ "stable_id": "42", "node_key": "nodekey:...", "hostname": "admin", "enabled": true }]
+}
+```
+
+### 7.2 强校验规则
+
+- `config_version` 必须等于 2；拒绝 v1/未来版本。
+- `sshd.listen` 必须是字面量 `127.0.0.1:<port>`；wildcard/LAN/public 一律拒绝。
+- `tailnet.listen_address` 只能是 `:<port>`；禁止宿主地址（它是 tsnet tailnet 监听器）。
+- `security.require_pq_wireguard_handshake` 与 `require_pq_ssh_kex` 在
+  `mode=persistent` 下默认强制为 true；关闭需显式 `allow_insecure:true`。
+- `allowed_ssh_kex` 只允许 PQ 混合算法（mlkem768x25519-sha256、
+  sntrup761x25519-sha512）；classical-only 算法拒绝。
+- schema 中**不含** PreAuthKey / 私钥字段；短寿命凭据只经内存传递。
+- 原子写 + `platform.HardenFile`（0600 / NTFS ACL）。
+
+### 7.3 迁移
+
+`config_version=1` → `v2` 是**新建**配置（原子写 + 备份），不重解释 v1 字段，
+不复制 v1 relay 密钥。v1 的 machines.json/credential 文件保持原样。
