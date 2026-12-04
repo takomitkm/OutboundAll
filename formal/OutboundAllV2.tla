@@ -2,25 +2,24 @@
 \* TLA+ model of the OutboundAll v2 Node bridge lifecycle and authorization.
 \* This is an application-state model, not a crypto protocol proof.
 \* Checked invariants: see OutboundAllV2.cfg and docs/SECURITY_ASSURANCE.md.
-EXTENDS Naturals, FiniteSets, Sequences
+EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-    PeerIds,          \* set of peer stable identities
-    MaxSessions,      \* bridge concurrency cap (model bound)
+    PeerIds,         \* set of peer stable identities
+    MaxSessions      \* bridge concurrency cap (model bound)
 
 VARIABLES
-    nodeState,        \* NodeStopped | Starting | TailnetReady | ListenerReady | Draining | Stopping | Failed
-    listenerOpen,     \* BOOL
-    registry,         \*:set of authorized peers (app allowlist)
-    revoked,          \* set of revoked peers (revocation linearization point)
-    sessions,         \* set of active session ids [id |-> peer]
-    nextId,           \* next session id (bounded counter)
-    whoisResult       \* peer |-> OK | FAIL (model of WhoIs failure)
+    nodeState,       \* NodeStopped | Starting | TailnetReady | ListenerReady | Draining | Stopping | Failed
+    listenerOpen,    \* BOOL
+    registry,        \* set of authorized peers (app allowlist)
+    revoked,         \* set of revoked peers (revocation linearization point)
+    sessions,        \* set of session records [id |-> Nat, peer |-> PeerId]
+    nextId,          \* next session id (bounded counter)
+    whoisResult      \* peer -> OK | FAIL (model of WhoIs outcome)
 
 vars == <<nodeState, listenerOpen, registry, revoked, sessions, nextId, whoisResult>>
 
 NodeStates == {"NodeStopped", "Starting", "TailnetReady", "ListenerReady", "Draining", "Stopping", "Failed"}
-NoPeer == "NO_PEER"
 
 Init ==
     /\ nodeState = "NodeStopped"
@@ -36,8 +35,11 @@ TypeInvariant ==
     /\ listenerOpen \in BOOLEAN
     /\ registry \subseteq PeerIds
     /\ revoked \subseteq PeerIds
-    /\ \A s \in DOMAIN sessions : sessions[s] \in PeerIds
     /\ nextId \in 1..MaxSessions+1
+    /\ \A s \in sessions :
+         /\ s.id \in 1..MaxSessions
+         /\ s.peer \in PeerIds
+    /\ \A p \in PeerIds : whoisResult[p] \in {"OK", "FAIL"}
 
 \* ---- lifecycle transitions ----
 NodeStart ==
@@ -52,7 +54,7 @@ TailnetUp ==
 
 ListenerUp ==
     /\ nodeState = "TailnetReady"
-    /\ \/ listenerOpen = FALSE
+    /\ listenerOpen = FALSE
     /\ listenerOpen' = TRUE
     /\ nodeState' = "ListenerReady"
     /\ UNCHANGED <<registry, revoked, sessions, nextId, whoisResult>>
@@ -63,19 +65,19 @@ EnrollPeer(p) ==
     /\ registry' = registry \cup {p}
     /\ UNCHANGED <<nodeState, listenerOpen, revoked, sessions, nextId, whoisResult>>
 
+\* Revocation linearization point: peer marked revoked AND all its sessions
+\* removed atomically in the same step.
 RevokePeer(p) ==
     /\ p \in PeerIds
     /\ p \notin revoked
-    \* revocation linearization point: peer is marked revoked AND all sessions closed
     /\ revoked' = revoked \cup {p}
     /\ registry' = registry \ {p}
-       \* remove every session for p (TLC-compatible comprehension below)
-    /\ sessions' = [s \in {i \in DOMAIN sessions : sessions[i] /= p} |-> sessions[s]]
+    /\ sessions' = {s \in sessions : s.peer /= p}
     /\ UNCHANGED <<nodeState, listenerOpen, nextId, whoisResult>>
 
-\* An accepted connection: ONLY if listener ready, cap not exceeded, peer
-\* authorized, not revoked, and WhoIs succeeded. Session is registered at the
-\* same linearization point as the (implicit) local SSHD dial.
+\* An accepted connection is only possible when authorized: listener ready,
+\* cap not exceeded, peer in registry, not revoked, WhoIs OK. The session is
+\* registered in the same step as admission.
 AcceptSession(p) ==
     /\ nodeState = "ListenerReady"
     /\ listenerOpen = TRUE
@@ -84,26 +86,25 @@ AcceptSession(p) ==
     /\ p \notin revoked
     /\ whoisResult[p] = "OK"
     /\ nextId <= MaxSessions
-    /\ sessions' = [s \in DOMAIN sessions \cup {nextId} |-> IF s = nextId THEN p ELSE sessions[s]]
+    /\ sessions' = sessions \cup {[id |-> nextId, peer |-> p]}
     /\ nextId' = nextId + 1
     /\ UNCHANGED <<nodeState, listenerOpen, registry, revoked, whoisResult>>
 
-\* Modeled local SSHD dial: only allowed for a registered session.
+\* Modeled local SSHD dial: admissible only for a registered session whose
+\* peer is still authorized. This is the NoUnauthenticatedLocalDial boundary.
 LocalDial(sid) ==
-    /\ sid \in DOMAIN sessions
-    /\ sessions[sid] \in registry
-    /\ sessions[sid] \notin revoked
+    /\ \E s \in sessions : s.id = sid /\ s.peer \in registry /\ s.peer \notin revoked
     /\ UNCHANGED vars
 
 CloseSession(sid) ==
-    /\ sid \in DOMAIN sessions
-    /\ sessions' = [s \in (DOMAIN sessions \ {sid}) |-> sessions[s]]
+    /\ \E s \in sessions : s.id = sid
+    /\ sessions' = {s \in sessions : s.id /= sid}
     /\ UNCHANGED <<nodeState, listenerOpen, registry, revoked, nextId, whoisResult>>
 
 WhoIsFail(p) ==
     /\ p \in PeerIds
     /\ whoisResult' = [whoisResult EXCEPT ![p] = "FAIL"]
-    /\ sessions' = [s \in {i \in DOMAIN sessions : sessions[i] /= p} |-> sessions[s]]
+    /\ sessions' = {s \in sessions : s.peer /= p}
     /\ UNCHANGED <<nodeState, listenerOpen, registry, revoked, nextId>>
 
 NodeStop ==
@@ -115,7 +116,7 @@ Drain ==
     /\ nodeState = "Stopping"
     /\ sessions = {}
     /\ nodeState' = "Draining"
-    /\ UNCHANGED <<listenerOpen, registry, revoked, nextId, whoisResult>>
+    /\ UNCHANGED <<listenerOpen, registry, revoked, sessions, nextId, whoisResult>>
 
 ListenerClose ==
     /\ nodeState = "Draining"
@@ -136,8 +137,8 @@ Next ==
     \/ \E p \in PeerIds : EnrollPeer(p)
     \/ \E p \in PeerIds : RevokePeer(p)
     \/ \E p \in PeerIds : AcceptSession(p)
-    \/ \E sid \in DOMAIN sessions : LocalDial(sid)
-    \/ \E sid \in DOMAIN sessions : CloseSession(sid)
+    \/ \E sid \in 1..MaxSessions : LocalDial(sid)
+    \/ \E sid \in 1..MaxSessions : CloseSession(sid)
     \/ \E p \in PeerIds : WhoIsFail(p)
     \/ NodeStop
     \/ Drain
@@ -147,33 +148,29 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 \* ---- invariants ----
-\* No local SSHD dial (LocalDial action) is possible for a session whose peer
-\* was not accepted into the registry; AcceptSession requires authorization.
+\* Every tracked session's peer was authorized at admission time; a local
+\* dial is only modeled for sessions satisfying the same preconditions.
 NoUnauthenticatedLocalDial ==
-    \A sid \in DOMAIN sessions : sessions[sid] \in registry
+    \A s \in sessions : s.peer \in registry
 
-\* After revocation linearization point, no new session for that peer can be
-\* admitted and none remains active.
+\* No tracked session exists for a revoked peer.
 NoNewSessionAfterRevocation ==
-    \A sid \in DOMAIN sessions : sessions[sid] \notin revoked
+    \A s \in sessions : s.peer \notin revoked
 
-\* Revocation closes tracked sessions atomically in this model.
+\* Restating the tracked-session closure property for emphasis.
 RevocationClosesTrackedSessions ==
-    \A p \in revoked : \A sid \in DOMAIN sessions : sessions[sid] /= p
+    \A p \in revoked : \A s \in sessions : s.peer /= p
 
-\* Tailscale identity, SSH host key, enrollment secret, and app identity are
-\* distinct domains in the implementation; the model enforces that a peer id
-\* never turns into an enrollment grant by keeping registry separate from
-\* revoked and never using sessions as authority.
+\* Identity domains stay disjoint: registry never overlaps revoked.
 NoCredentialConfusion ==
     registry \cap revoked = {}
 
-\* Once shutdown begins, no new session can be accepted (AcceptSession
-\* requires nodeState = ListenerReady).
+\* Once shutdown begins, no session can be admitted (AcceptSession requires
+\* nodeState = "ListenerReady"); sessions can only be drained.
 ShutdownIsTerminal ==
-    \A sid \in DOMAIN sessions : nodeState \in {"TailnetReady", "ListenerReady", "Draining", "Stopping", "Failed"}
+    \A s \in sessions : nodeState \in {"TailnetReady", "ListenerReady", "Draining", "Stopping", "Failed"}
 
-\* No session exists unless the listener was opened by the lifecycle.
+\* Sessions cannot exist without the lifecycle having opened the listener.
 NoListenerBypass ==
     sessions /= {} => listenerOpen = TRUE \/ nodeState \in {"Stopping", "Draining", "NodeStopped"}
 
