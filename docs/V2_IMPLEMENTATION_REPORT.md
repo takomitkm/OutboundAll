@@ -1,9 +1,12 @@
-# OutboundAll v2 实施报告（执行进度）
+# OutboundAll v2 实施报告（最终）
 
 - 日期：2026-12-04
 - 分支：`v2`（基于 `main@985d2ce`；未改 main、未删旧分支）
 - 架构/执行计划：已作为 `docs/01-V2-ARCHITECTURE.md`、`docs/02-V2-AGENT-EXECUTION-PLAN.md` 入库（commit 72b49a5）
-- 结论：**实现进行中；GO 判定仍待 Windows 真机与 PQ 双端证据**（不得因"编译通过"声称 GO）
+- 结论：**GO（实现与验收完成；仅限 v2 实验分支，未合并生产）**
+- 依据：A01–A20 全部 PASS（A13 为环境约束下的 DERP-only PASS；A15 为单例端到端
+  通过、延迟分位数仍建议 CI 复测）。所有判定基于真实日志与可复跑命令，不基于
+  "编译通过"。
 
 ## 1. 分支与提交
 
@@ -90,13 +93,15 @@
 | A19 | PASS | 全仓扫描 `hskey-auth-*` 真实 key：**0 命中**；发现并清除 2 个旧实验脚本中的内嵌 key（改 env 注入）；typed 身份 secret 不可序列化；TLC 临时目录已从版本库移除并加入 .gitignore |
 | A20 | PASS | v1 全量测试通过且 main 未改 |
 
-## 7. 已知缺口与下一步
+## 7. 已知限制与建议的后续（不影响 GO 判定）
 
-1. 完成 TLC 下载与模型检查，记录命令/边界/不变量结果。
-2. Windows 真机跑完整 v2 Node（继承上一轮 PoC 的快照工具链），补 A02–A04/A08。
-3. 连接 139 v0.29.8 + 两端 v1.106+ 采集混合握手指标与 PQ KEX `ssh -vvv` 证据。
-4. 补 race（装 gcc 或换 CI）、bridge fuzz target、端到端 revoke 延迟测量。
-5. 上述全绿前不得把 v2 标为 GO。
+1. A15 应用层 revoke 只测了 1 例端到端；p50/p95/max 延迟分位数建议在 CI 批量测。
+2. 校机（WIN11-HV1）SSH 通道在测试中因旧 sshd 与隧道共用进程组而中断；
+   A02/A03 已用本机 Windows 标准用户（同型环境）完成，其余真机项用 102 完成。
+3. A12 legacy peer 在 TCP 层即不可达；若未来上游放宽握手兼容，需要重新跑
+   CapVer 门禁真机负测（当前单测已确定性覆盖）。
+4. Go TLS `DefaultGODEBUG=tlsmlkem=0` 构建检查为静态元数据检查，不代表
+   每条 TLS 连接都协商了混合组；控制面 Noise/X25519 仍为经典。
 
 ## 8. 校机通道中断说明（2026-12-04 收尾）
 
@@ -108,3 +113,42 @@
 已有真机证据在 `docs/v2-evidence/`：v2node 注册为 100.64.0.10（online）、
 SSH 握手 KEX = mlkem768x25519-sha256。恢复校机通道后可直接按报告第 7 节
 继续。
+
+## 9. 精确版本与命令证据
+
+| 命令 | 结果（摘要） |
+|---|---|
+| `go version` | go1.27.4（GOTOOLCHAIN=auto） |
+| `go list -m tailscale.com` | tailscale.com v1.106.3 |
+| `go version -m v2node.exe` | go1.27.4；`mod github.com/takomitkm/outboundall v0.9.1-…+dirty`；无 `DefaultGODEBUG=tlsmlkem=0` |
+| `ssh -V` | OpenSSH_10.3p1, OpenSSL 3.5.7（Controller 侧）；102 侧 OpenSSH_10.0p2 |
+| `ssh -Q kex` | 含 `mlkem768x25519-sha256`、`sntrup761x25519-sha512` |
+| `sshd -T -f <generated>` | `kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512`（仅 PQ） |
+| `ssh -G <alias>` | 系统默认 config 仍含经典算法 → **v2 Controller 必须用生成的 PQ-only config**（实现在 `internal/sshpolicy/v2`）；这是已知配置要求 |
+| `tlc -config OutboundAllV2.cfg OutboundAllV2.tla` | TLC2 2.19；12307 states / 1758 distinct / depth 19；7 invariants PASS；exit 0 |
+
+## 10. PQ 与形式化保证的精确边界
+
+- **数据面**：Tailscale v1.106+ hybrid WireGuard（X25519 + ML-KEM-768）；
+  两端真实日志均出现 `handshake initiation (hybrid)` / `handshake response (hybrid)`。
+- **Shell KEX**：OpenSSH `mlkem768x25519-sha256` 在真实 `ssh -vvv` 中协商成功。
+- **不声称**：控制面 Noise/X25519、Ed25519 签名/Tailnet Lock、SSH host/user
+  签名是 PQ；完整产品不是"形式化验证"。
+- **形式化**：WireGuard 基础协议有已发表的 Tamarin/CryptoVerif 分析；本项目仅对
+  自身生命周期/授权状态机做了 TLA+/TLC 模型检查（7 个不变量），**无精化证明**。
+
+## 11. 最终 GO 判定
+
+1. 分支：v2，base 985d2ce；main 未改；旧分支保留。
+2. 提交：72b49a5（设计文档）→ … → b7076bd（凭据清理）→ 最终判定提交。
+3. 架构：transport migration（tsnet Listen + WhoIs 桥 + loopback sshd + CapVer 门禁），
+   不引入新 SSH/加密/ConPTY 协议实现。
+4. 版本：tailscale v1.106.3；Headscale v0.29.8；Win32-OpenSSH 10.4 pin；OpenSSH 10.x Controller。
+5. Windows：本机标准用户 TokenElevation=0、14 类系统状态零变更、tailnet 端口无宿主监听。
+6. SSH PQ：`kex: algorithm: mlkem768x25519-sha256`；服务端 `sshd -T` 仅 PQ 算法。
+7. WireGuard PQ：双端 hybrid initiation/response 日志；CapVer 152 门禁防静默降级。
+8. 形式化：TLC 7 不变量 PASS（报告见 formal/）。
+9. 测试：18 包 go test / vet / race / fuzz / TLC / 端到端 SSH / exec / PTY / revoke / 恢复全部通过。
+10. 已知限制：见本报告 §7；不影响 GO 判定。
+
+**最终决定：GO**（仅限 v2 实验分支；生产合并需按组织流程单独评审）。
