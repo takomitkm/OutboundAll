@@ -51,6 +51,9 @@ working.
 | E-TEST-06 | `tests/v2-race-20261207.log` | `go test -race ./...` on WSL after revoke/process-tree/pin changes; no FAIL | PASS (2026-12-07) |
 | E-TEST-07 | `tests/go-test-20261207.log`, `tests/go-vet-20261207.log` | Windows full `go test ./...` and `go vet ./...` after H2 fixes | PASS (2026-12-07) |
 | E-SSH-07 | `tests/ssh-known-host-pin-20261207.log` | known_hosts pin write/verify + mismatch rejection (`HostKeyPublic`) | PASS (2026-12-07) |
+| E-TEST-08 | `tests/v2-controller-e2e-windows-20261207.log` | Windows real sshd exec+PTY after H2 fixes | PASS (2026-12-07) |
+| E-TEST-09 | `tests/v2-race-targeted-20261207.log` | WSL race on bridge/controller/cli/node after H2; 4 packages ok | PASS (2026-12-07) |
+| E-TEST-10 | `tests/v2-fuzz-20261207.log` | two bridge fuzz targets, 10s each, PASS | PASS (2026-12-07) |
 | E-FORMAL-01 | `../formal/OutboundAllV2.tla`, `../formal/OutboundAllV2.cfg` | Stage A-aligned admission/revoke model incl. pending + LocalDial transition | PASS (model) |
 | E-FORMAL-02 | `../formal/TLC-OutboundAllV2.log` | TLC 2.16: 28450 states generated / 3501 distinct / depth 19 / exit 0 | PASS (model) |
 
@@ -130,6 +133,9 @@ c3e2933de945bdf5197f055486015e3307f47193e8f15a1e1dcc2ab099ff8d18  tests/bridge-r
 1f1e949e3ff0a80c63bbbb40f2e77868a60070d68eab258665d07fde91cf4657  tests/go-test-20261207.log
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/go-vet-20261207.log
 6c5d619f85c58db492a397cde1285fb02734be2e93e8ee35273c502fbc0be78a  tests/ssh-known-host-pin-20261207.log
+c225121558d55aeef8b777de0cb36543ff196fe460f40b18f327d47d005199a9  tests/v2-controller-e2e-windows-20261207.log
+fb68252b31e83aee3997fcc8143e1d0b90d980ce1c96f23eb5ace7dfeb7e6615  tests/v2-race-targeted-20261207.log
+c49266b5e864634b6b2c4c4be2b782a7ee636b8969f3acc68d6a33822bb04929  tests/v2-fuzz-20261207.log
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/before.integrity.txt
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/after.integrity.txt
 51f2c8ddb79bb444f55bdec9cec22173d9d7ce742eeab0ca5f15781d0ba32792  windows/snapshot-diff.txt

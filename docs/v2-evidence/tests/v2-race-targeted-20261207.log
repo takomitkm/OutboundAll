@@ -1,0 +1,4 @@
+ok  	github.com/takomitkm/outboundall/internal/bridge/v2	3.715s
+ok  	github.com/takomitkm/outboundall/internal/controller/v2	7.399s
+ok  	github.com/takomitkm/outboundall/internal/cli	1.743s
+ok  	github.com/takomitkm/outboundall/internal/node/v2	1.386s

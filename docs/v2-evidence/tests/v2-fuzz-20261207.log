@@ -1,0 +1,16 @@
+fuzz: elapsed: 0s, gathering baseline coverage: 0/120 completed
+fuzz: elapsed: 1s, gathering baseline coverage: 120/120 completed, now fuzzing with 16 workers
+fuzz: elapsed: 3s, execs: 104692 (34869/sec), new interesting: 1 (total: 121)
+fuzz: elapsed: 6s, execs: 279777 (58349/sec), new interesting: 2 (total: 122)
+fuzz: elapsed: 9s, execs: 473873 (64701/sec), new interesting: 6 (total: 126)
+fuzz: elapsed: 11s, execs: 531946 (29290/sec), new interesting: 6 (total: 126)
+PASS
+ok  	github.com/takomitkm/outboundall/internal/bridge/v2	11.272s
+fuzz: elapsed: 0s, gathering baseline coverage: 0/5 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 5/5 completed, now fuzzing with 16 workers
+fuzz: elapsed: 3s, execs: 193621 (64396/sec), new interesting: 0 (total: 5)
+fuzz: elapsed: 6s, execs: 429352 (77302/sec), new interesting: 0 (total: 5)
+fuzz: elapsed: 9s, execs: 652829 (75538/sec), new interesting: 0 (total: 5)
+fuzz: elapsed: 10s, execs: 719046 (53551/sec), new interesting: 0 (total: 5)
+PASS
+ok  	github.com/takomitkm/outboundall/internal/bridge/v2	10.414s
