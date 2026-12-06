@@ -159,7 +159,6 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
   "bridge": {
     "max_connections": 16,
     "whois_timeout_ms": 3000,
-    "close_on_policy_change": true,
     "require_authorized_peer": true,
     "per_peer_limit": 4,
     "idle_timeout_ms": 300000
@@ -173,6 +172,10 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
   "peers": [{ "stable_id": "42", "node_key": "nodekey:...", "hostname": "admin", "enabled": true }]
 }
 ```
+
+> 策略变更（allowlist/撤销/上限）在**重启 Node** 后生效；本版本没有热加载
+> watcher，因此 `close_on_policy_change` 字段已删除（它此前从未实现，保留会
+> 误导为热生效）。
 
 ### 7.2.1 应用注册表（`registry.json`，v2）
 

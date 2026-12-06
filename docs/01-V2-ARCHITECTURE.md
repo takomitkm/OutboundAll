@@ -380,7 +380,6 @@ node:
   bridge:
     max_connections: 16
     whois_timeout: "3s"
-    close_on_policy_change: true
     require_authorized_peer: true
   security:
     require_tailnet_client_version: "1.106.0"

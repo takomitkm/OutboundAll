@@ -74,10 +74,12 @@ type SSHD struct {
 }
 
 // BridgePolicy gates every accepted tailnet connection before the local sshd dial.
+//
+// Policy changes (allowlist/revoke/limits) are applied by restarting the Node;
+// there is no hot-reload watcher in this build.
 type BridgePolicy struct {
 	MaxConnections        int  `json:"max_connections"`
 	WhoIsTimeoutSeconds   int  `json:"whois_timeout_seconds"`
-	CloseOnPolicyChange   bool `json:"close_on_policy_change"`
 	RequireAuthorizedPeer bool `json:"require_authorized_peer"`
 	MaxIdleSeconds        int  `json:"max_idle_seconds"`
 	PerPeerLimit          int  `json:"per_peer_limit"`
@@ -146,7 +148,6 @@ func Defaults(dataDir string) *Config {
 			Bridge: BridgePolicy{
 				MaxConnections:        16,
 				WhoIsTimeoutSeconds:   3,
-				CloseOnPolicyChange:   true,
 				RequireAuthorizedPeer: true,
 				MaxIdleSeconds:        300,
 				PerPeerLimit:          4,

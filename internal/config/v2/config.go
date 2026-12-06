@@ -32,7 +32,6 @@ type SSHD struct {
 type Bridge struct {
 	MaxConnections        int  `json:"max_connections"`
 	WhoIsTimeoutMs        int  `json:"whois_timeout_ms"`
-	CloseOnPolicyChange   bool `json:"close_on_policy_change"`
 	RequireAuthorizedPeer bool `json:"require_authorized_peer"`
 	PerPeerLimit          int  `json:"per_peer_limit"`
 	IdleTimeoutMs         int  `json:"idle_timeout_ms"`
@@ -87,7 +86,6 @@ func (c *NodeConfig) ToCanonical() *canonical.Config {
 			Bridge: canonical.BridgePolicy{
 				MaxConnections:        c.Bridge.MaxConnections,
 				WhoIsTimeoutSeconds:   c.Bridge.WhoIsTimeoutMs / 1000,
-				CloseOnPolicyChange:   c.Bridge.CloseOnPolicyChange,
 				RequireAuthorizedPeer: c.Bridge.RequireAuthorizedPeer,
 				MaxIdleSeconds:        c.Bridge.IdleTimeoutMs / 1000,
 				PerPeerLimit:          c.Bridge.PerPeerLimit,
@@ -121,7 +119,6 @@ func FromCanonical(c *canonical.Config) *NodeConfig {
 		Bridge: Bridge{
 			MaxConnections:        c.Node.Bridge.MaxConnections,
 			WhoIsTimeoutMs:        c.Node.Bridge.WhoIsTimeoutSeconds * 1000,
-			CloseOnPolicyChange:   c.Node.Bridge.CloseOnPolicyChange,
 			RequireAuthorizedPeer: c.Node.Bridge.RequireAuthorizedPeer,
 			PerPeerLimit:          c.Node.Bridge.PerPeerLimit,
 			IdleTimeoutMs:         c.Node.Bridge.MaxIdleSeconds * 1000,

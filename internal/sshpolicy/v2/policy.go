@@ -115,7 +115,7 @@ func GenerateSSHDConfig(p SSHDConfigParams) string {
 		lines = append(lines, "AllowUsers "+p.AllowUsers)
 	}
 	if p.UsePAM {
-		lines = append(lines, "UsePAM no")
+		lines = append(lines, "UsePAM yes")
 	}
 	// Product scope is Shell / PTY / exec only: no SFTP subsystem.
 	return strings.Join(lines, "\n") + "\n"
