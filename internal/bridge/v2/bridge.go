@@ -56,7 +56,6 @@ func newSession(id identityv2.SessionID, peer identityv2.TailnetPeerIdentity, c 
 
 func (s *Session) close() {
 	s.once.Do(func() {
-		close(s.done)
 		if s.cancel != nil {
 			s.cancel()
 		}
@@ -285,8 +284,12 @@ func (b *Bridge) handle(ctx context.Context, adm *admission) {
 	b.active[id] = sess
 	adm.session = sess
 	b.mu.Unlock()
+	// Defers run LIFO: unregister first, then close sockets, then signal done.
+	// MarkRevoked waits on done, so when it returns ActiveCount() has already
+	// dropped this session.
+	defer close(sess.done)
+	defer sess.close()
 	defer b.unregister(id)
-	defer sess.close() // every exit path closes done, even dial failure
 
 	// Dial AFTER atomic admission.
 	local, err := b.dial(sessCtx, "tcp", b.localAddr)
@@ -405,6 +408,9 @@ func (b *Bridge) MarkRevoked(peerID string) int {
 		}
 	}
 	b.mu.Unlock()
+	for _, s := range sessions {
+		s.close() // close both sockets; handlers then unwind
+	}
 	for _, s := range sessions {
 		select {
 		case <-s.done:

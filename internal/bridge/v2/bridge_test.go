@@ -196,11 +196,18 @@ func TestRevokeClosesSession(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("revoke count=%d", n)
 	}
+	if b.ActiveCount() != 0 {
+		t.Fatalf("ActiveCount after revoke=%d want 0 (completion semantics)", b.ActiveCount())
+	}
 	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	// Drain buffered echo first; revoke must eventually close the socket.
+	// Drain buffered echo first; revoke must close the socket (EOF/reset), not
+	// merely let our read deadline fire.
 	for {
 		_, err = conn.Read(make([]byte, 64))
 		if err != nil {
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				t.Fatal("revoke did not close the connection (read deadline fired)")
+			}
 			break
 		}
 	}
