@@ -231,3 +231,54 @@ func TestCheckEffectiveClientConfigRealSSH(t *testing.T) {
 		t.Fatalf("ssh -G rejected strict argv: %v", err)
 	}
 }
+
+func TestEnsureKnownHostsPinAndPublicKeyLine(t *testing.T) {
+	blob := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	line := "ssh-ed25519 " + blob + " node@example"
+	kt, b64, fp, err := ParsePublicKeyLine(line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kt != "ssh-ed25519" || b64 != blob {
+		t.Fatalf("parse: kt=%q b64=%q", kt, b64)
+	}
+	path := filepath.Join(t.TempDir(), "known_hosts-v2")
+	if err := EnsureKnownHostsPin(path, "node-x", kt, b64, fp); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	if err := VerifyKnownHostsPin(path, "node-x", fp); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	// Idempotent.
+	if err := EnsureKnownHostsPin(path, "node-x", kt, b64, fp); err != nil {
+		t.Fatalf("ensure twice: %v", err)
+	}
+	// Wrong fingerprint must be refused and must not write a second entry.
+	if err := EnsureKnownHostsPin(path, "node-y", kt, b64, "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); !errors.Is(err, ErrHostKeyPinMismatch) {
+		t.Fatalf("wrong fp err=%v", err)
+	}
+}
+
+func TestRegistryRejectsHostKeyPublicMismatch(t *testing.T) {
+	blob := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	_, _, fp, _ := ParsePublicKeyLine("ssh-ed25519 " + blob)
+	r := &Registry{ConfigVersion: RegistryVersion, Machines: map[string]Machine{
+		"n1": {Anchors: []Anchor{{
+			NodeID: "id1", TailnetTarget: "node.tspoc.local", TailnetPort: 2222,
+			OSUser: "outboundall", HostKeyFP: "SHA256:wrong", HostKeyPublic: "ssh-ed25519 " + blob,
+			ExpectedPeerID: "42", AllowedKEX: []string{"mlkem768x25519-sha256"},
+		}}},
+	}}
+	if err := r.Validate(); err == nil {
+		t.Fatalf("accepted mismatched host key public (fp=%s)", fp)
+	}
+	// Matching public key is accepted.
+	r.Machines["n1"] = Machine{Anchors: []Anchor{{
+		NodeID: "id1", TailnetTarget: "node.tspoc.local", TailnetPort: 2222,
+		OSUser: "outboundall", HostKeyFP: fp, HostKeyPublic: "ssh-ed25519 " + blob,
+		AllowedKEX: []string{"mlkem768x25519-sha256"},
+	}}}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("matching key rejected: %v", err)
+	}
+}

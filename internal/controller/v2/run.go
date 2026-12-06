@@ -16,10 +16,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/takomitkm/outboundall/internal/platform"
 )
 
 // ErrorCategory is a stable classification of controller-side failures. It
@@ -429,6 +432,68 @@ func FingerprintFromKeyBlob(b64 string) (string, error) {
 	}
 	sum := sha256.Sum256(blob)
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
+}
+
+// ParsePublicKeyLine parses an OpenSSH public key line ("ssh-ed25519 AAAA...")
+// and returns its type, base64 blob and SHA256 fingerprint. Trailing comments
+// are ignored.
+func ParsePublicKeyLine(line string) (keyType, pubB64, fingerprint string, err error) {
+	fields := strings.Fields(strings.TrimSpace(line))
+	if len(fields) < 2 {
+		return "", "", "", errors.New("public key line needs at least a type and key")
+	}
+	keyType, pubB64 = fields[0], fields[1]
+	if strings.ContainsAny(keyType, " \t\r\n") || strings.ContainsAny(pubB64, " \t\r\n") {
+		return "", "", "", errors.New("public key line contains whitespace")
+	}
+	fingerprint, err = FingerprintFromKeyBlob(pubB64)
+	if err != nil {
+		return "", "", "", fmt.Errorf("bad public key blob: %w", err)
+	}
+	return keyType, pubB64, fingerprint, nil
+}
+
+// EnsureKnownHostsPin writes (or verifies) a dedicated known_hosts entry for
+// alias, binding the host public key to wantFP. It is the enrollment-time
+// counterpart to VerifyKnownHostsPin: fingerprint alone is not enough to build
+// an OpenSSH known_hosts line, so the public key must be supplied here.
+func EnsureKnownHostsPin(path, alias, keyType, pubB64, wantFP string) error {
+	if strings.TrimSpace(alias) == "" || strings.TrimSpace(keyType) == "" || strings.TrimSpace(pubB64) == "" {
+		return ErrNoHostKeyPin
+	}
+	fp, err := FingerprintFromKeyBlob(pubB64)
+	if err != nil {
+		return fmt.Errorf("controllerv2: bad public key blob: %w", err)
+	}
+	if !sameFingerprint(fp, wantFP) {
+		return fmt.Errorf("%w: public key %s != anchor %s", ErrHostKeyPinMismatch, fp, wantFP)
+	}
+	// If an entry already exists, it must match; never rewrite a different pin.
+	if err := VerifyKnownHostsPin(path, alias, wantFP); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNoHostKeyEntry) && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if strings.ContainsAny(alias, " \t\r\n") || strings.ContainsAny(keyType, " \t\r\n") {
+		return errors.New("controllerv2: alias/key type contains whitespace")
+	}
+	line := alias + " " + keyType + " " + pubB64 + "\n"
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(line); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return platform.HardenFile(path)
 }
 
 func sameFingerprint(a, b string) bool {

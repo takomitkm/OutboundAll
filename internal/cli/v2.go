@@ -46,6 +46,7 @@ func v2Usage() error {
 
   OutboundAll v2 node run [--config FILE] [--registry FILE] [--sshd PATH] [--allow-users USER]
   OutboundAll v2 controller list   [--registry FILE]
+  OutboundAll v2 controller pin    <machine> [--pubkey-file FILE] [--pubkey LINE] [--known-hosts FILE]
   OutboundAll v2 controller status [--probe] [--ssh PATH] [machine...]
   OutboundAll v2 controller shell  [--ssh PATH] [--timeout 10s] <machine>
   OutboundAll v2 controller exec   [--ssh PATH] [--timeout 10s] <machine> [--] <command...>
@@ -53,6 +54,8 @@ func v2Usage() error {
 v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).
 Host keys are pinned in <controller data dir>/known_hosts-v2 with a dedicated
 HostKeyAlias; StrictHostKeyChecking=yes and PQ-only KEX are always in argv.
+` + "`controller pin`" + ` writes/verifies the known_hosts entry from the Node host
+public key and its anchor fingerprint (restart the Node after policy changes).
 `)
 	return nil
 }
@@ -186,6 +189,8 @@ func runV2Controller(args []string) error {
 	switch args[0] {
 	case "list":
 		return runV2ControllerList(args[1:])
+	case "pin":
+		return runV2ControllerPin(args[1:])
 	case "status":
 		return runV2ControllerStatus(args[1:])
 	case "shell":
@@ -233,6 +238,67 @@ func runV2ControllerList(args []string) error {
 		target, _ := a.SSHTarget()
 		fmt.Printf("%-24s %-34s %-14s %s\n", n, target, a.OSUser, a.HostKeyFP)
 	}
+	return nil
+}
+
+// runV2ControllerPin writes or verifies the dedicated known_hosts entry from
+// the Node's host public key. Enrollment must supply the public key out of
+// band; the anchor fingerprint alone cannot construct a known_hosts line.
+func runV2ControllerPin(args []string) error {
+	fs := flag.NewFlagSet("v2 controller pin", flag.ContinueOnError)
+	var o v2Options
+	addV2Flags(fs, &o)
+	pubFile := fs.String("pubkey-file", "", "file containing the Node host public key line (host_ed25519.pub)")
+	pubLine := fs.String("pubkey", "", "host public key line: \"ssh-ed25519 AAAA...\"")
+	keyType := fs.String("key-type", "", "override key type (default: read from the public key line)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	rest := fs.Args()
+	if len(rest) != 1 {
+		return fmt.Errorf("%w: v2 controller pin <machine> [--pubkey-file FILE | --pubkey LINE]", errs.ErrUsage)
+	}
+	if err := o.resolve(); err != nil {
+		return err
+	}
+	reg, err := loadV2Registry(&o)
+	if err != nil {
+		return err
+	}
+	a, err := reg.SelectAnchor(rest[0])
+	if err != nil {
+		return fmt.Errorf("v2 controller: machine %q: %w", rest[0], err)
+	}
+	raw := strings.TrimSpace(*pubLine)
+	if *pubFile != "" {
+		data, err := os.ReadFile(*pubFile)
+		if err != nil {
+			return fmt.Errorf("v2 controller: read %s: %w", *pubFile, err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "#") {
+				raw = t
+				break
+			}
+		}
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(a.HostKeyPublic)
+	}
+	if raw == "" {
+		return fmt.Errorf("%w: supply --pubkey-file or --pubkey (or set host_key_public in the anchor)", errs.ErrUsage)
+	}
+	kt, b64, _, err := controllerv2.ParsePublicKeyLine(raw)
+	if err != nil {
+		return err
+	}
+	if *keyType != "" {
+		kt = *keyType
+	}
+	if err := controllerv2.EnsureKnownHostsPin(o.knownHosts, a.HostKeyAlias(), kt, b64, a.HostKeyFP); err != nil {
+		return err
+	}
+	fmt.Printf("PIN = OK alias=%s key_type=%s known_hosts=%s\n", a.HostKeyAlias(), kt, o.knownHosts)
 	return nil
 }
 

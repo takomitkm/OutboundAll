@@ -27,14 +27,19 @@ var (
 
 // Anchor is a direct tailnet endpoint of a Node.
 type Anchor struct {
-	Alias          string   `json:"alias,omitempty"`
-	NodeID         string   `json:"node_id"`
-	TailnetTarget  string   `json:"tailnet_target"` // MagicDNS name or tailnet IP
-	TailnetPort    int      `json:"tailnet_port"`   // tsnet listener port
-	OSUser         string   `json:"os_user"`
-	IdentityFile   string   `json:"identity_file,omitempty"` // Controller-side SSH private key (optional; default ssh identities)
-	HostKeyFP      string   `json:"host_key_fingerprint"`    // pinned out of band at enrollment
-	ExpectedPeerID string   `json:"expected_peer_stable_id"`
+	Alias        string `json:"alias,omitempty"`
+	NodeID       string `json:"node_id"`
+	TailnetTarget string `json:"tailnet_target"` // MagicDNS name or tailnet IP
+	TailnetPort  int    `json:"tailnet_port"`   // tsnet listener port
+	OSUser       string `json:"os_user"`
+	IdentityFile string `json:"identity_file,omitempty"` // Controller-side SSH private key (optional; default ssh identities)
+	// HostKeyPublic is the Node's SSH host public key line ("ssh-ed25519 AAAA...").
+	// It lets the Controller write/verify the dedicated known_hosts pin without
+	// trusting a served key at connect time. Optional, but when present it must
+	// match HostKeyFP exactly.
+	HostKeyPublic  string   `json:"host_key_public,omitempty"`
+	HostKeyFP      string   `json:"host_key_fingerprint"` // pinned out of band at enrollment
+	ExpectedPeerID string   `json:"expected_peer_stable_id"` // advisory only: not verified by this CLI (see docs)
 	MinTailscale   string   `json:"min_tailscale_version"`
 	MinOpenSSH     string   `json:"min_openssh_version"`
 	AllowedKEX     []string `json:"allowed_kex"`
@@ -117,8 +122,14 @@ func (r *Registry) Validate() error {
 			if strings.TrimSpace(a.HostKeyFP) == "" {
 				return fmt.Errorf("%w: machine %q", ErrHostKeyRequired, name)
 			}
-			if strings.TrimSpace(a.ExpectedPeerID) == "" {
-				return fmt.Errorf("controllerv2: machine %q missing expected peer identity", name)
+			if strings.TrimSpace(a.HostKeyPublic) != "" {
+				_, _, fp, err := ParsePublicKeyLine(a.HostKeyPublic)
+				if err != nil {
+					return fmt.Errorf("controllerv2: machine %q host_key_public: %w", name, err)
+				}
+				if !sameFingerprint(fp, a.HostKeyFP) {
+					return fmt.Errorf("controllerv2: machine %q host_key_public fingerprint %s != host_key_fingerprint %s", name, fp, a.HostKeyFP)
+				}
 			}
 			for _, k := range a.AllowedKEX {
 				if !sshpolicy.IsPQKEX(k) {

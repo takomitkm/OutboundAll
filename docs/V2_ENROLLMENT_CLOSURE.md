@@ -93,7 +93,6 @@ shape:
     "bridge": {
       "max_connections": 16,
       "whois_timeout_seconds": 3,
-      "close_on_policy_change": true,
       "require_authorized_peer": true,
       "max_idle_seconds": 300,
       "per_peer_limit": 4
@@ -186,17 +185,18 @@ registry). Example:
    ```
 
 2. Pin the Node's SSH host key in the dedicated Controller file
-   `known_hosts-v2` using the Node ID as the alias:
+   `known_hosts-v2` using the Node ID as the alias. The anchor must carry the
+   host **public key** (not just its fingerprint) so the pin can be built:
 
    ```bash
-   NODE_ID=node-a
-   read -r KEYTYPE KEYB64 _ < <(cut -d' ' -f1-2 "$DATA/keys/host_ed25519.pub")
-   printf '%s %s %s\n' "$NODE_ID" "$KEYTYPE" "$KEYB64" >> "$CTRL/known_hosts-v2"
+   OutboundAll v2 controller pin node-a \
+     --pubkey-file "<node data>/keys/host_ed25519.pub"
    ```
 
-   The `status` command recomputes the SHA-256 fingerprint from this line and
-   compares it with `host_key_fingerprint`; a missing or mismatched entry fails
-   closed (there is no `accept-new` path).
+   `pin` recomputes the SHA-256 fingerprint, compares it with the anchor's
+   `host_key_fingerprint`, and writes/verifies the `known_hosts-v2` line
+   (`node_id keytype base64`). A mismatch fails closed. The `status` command
+   re-verifies the line; there is no `accept-new` path.
 
 3. Create `machines-v2.json`:
 
@@ -213,6 +213,7 @@ registry). Example:
              "tailnet_port": 2222,
              "os_user": "<node OS user>",
              "identity_file": "<controller data dir>/keys/controller_v2",
+             "host_key_public": "ssh-ed25519 AAAA...",
              "host_key_fingerprint": "SHA256:<node host key fingerprint>",
              "expected_peer_stable_id": "<tailnet stable node id>",
              "min_tailscale_version": "1.106.0",
@@ -224,6 +225,11 @@ registry). Example:
      }
    }
    ```
+
+   `expected_peer_stable_id` is **advisory** in this CLI: the Controller verifies
+   the SSH host key pin; the Node-side bridge verifies the tailnet peer StableID
+   via WhoIs before authorizing. The Controller does not query a tailnet API, so
+   presence of this field is not peer-identity verification.
 
 ## 7. Verify the closure
 

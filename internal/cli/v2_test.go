@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -57,4 +58,29 @@ func TestV2ControllerStatusEmptyRegistry(t *testing.T) {
 
 func platformDataDir() string {
 	return filepath.Join(os.Getenv("OUTBOUNDALL_DATA_DIR"))
+}
+
+func TestV2ControllerPinCLI(t *testing.T) {
+	t.Setenv("OUTBOUNDALL_DATA_DIR", t.TempDir())
+	blob := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	_, _, fp, err := controllerv2.ParsePublicKeyLine("ssh-ed25519 " + blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := &controllerv2.Registry{ConfigVersion: controllerv2.RegistryVersion, Machines: map[string]controllerv2.Machine{
+		"node-1": {Anchors: []controllerv2.Anchor{{
+			NodeID: "node-1", TailnetTarget: "node.tspoc.local", TailnetPort: 2222,
+			OSUser: "outboundall", HostKeyFP: fp, HostKeyPublic: "ssh-ed25519 " + blob,
+			AllowedKEX: []string{"mlkem768x25519-sha256"},
+		}}},
+	}}
+	if err := controllerv2.Save(filepath.Join(os.Getenv("OUTBOUNDALL_DATA_DIR"), "machines-v2.json"), reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := runV2ControllerPin([]string{"node-1"}); err != nil {
+		t.Fatalf("pin: %v", err)
+	}
+	if err := controllerv2.VerifyKnownHostsPin(filepath.Join(os.Getenv("OUTBOUNDALL_DATA_DIR"), "known_hosts-v2"), "node-1", fp); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
 }
