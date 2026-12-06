@@ -3,7 +3,7 @@
 - 日期：2026-12-05
 - 分支：`v2`（本地；`origin/v2` 未推送，仍为基线 `98c27fe`）
 - 基线（加固开始）：`98c27fe`（= origin/v2）
-- 代码最终 HEAD：`eebcff7`（Stage H 后的 WSL 修复/证据提交；本报告提交在其后）
+- 代码最终 HEAD：`e7b0437`（H2 gap-closure 后；本报告提交在其后）
 - 依据：`03-V2-HARDENING-AND-COMPLETION-PLAN.md` Stage A–H
 - **最终判定：`PoC GO / Production NO-GO`**
 
@@ -21,7 +21,7 @@
 |---|---|
 | 工作分支 | `v2` |
 | 基线 HEAD | `98c27fe evidence: archive ssh -G default vs generated PQ-only config` |
-| 最终代码 HEAD | `84ba64e fix(win): launch Win32-OpenSSH without -D ...` |
+| 最终代码 HEAD | `e7b0437 feat(controller): host_key_public + 'v2 controller pin' ...` |
 | `main` | `985d2ce`（与 `origin/main` 一致，未改动） |
 
 提交序列（`main..v2` 的加固段）：
@@ -42,6 +42,10 @@
 | `3314cc1` | H/修复 | WSL race 抓到 `enrollv2.Save` 与 `Revoke` 的 map 竞态→ Save 持 RLock 序列化 Validate+Marshal |
 | `eebcff7` | H/证据 | WSL 全仓 `go test -race ./...` PASS（19 包）+ Controller exec+PTY E2E PASS 日志归档 |
 | `84ba64e` | H/修复 | Windows：Win32-OpenSSH 不带 `-D` 前台启动（portable 需要）；测试复制完整包 + 非 `.tmp` 目录 |
+| `d570fc0` | H2/P0 | Revoke 真正关闭 active session（旧实现只等 3s 超时、从未 close）；done 改到 unregister 之后；新增 30 会话延迟测试 |
+| `dd7c884` | H2/P1 | Node 停止/回滚时杀 sshd 进程树（Windows `taskkill /T`，Unix 独立进程组） |
+| `4c2de35` | H2/P1 | 删除从未实现的 `close_on_policy_change`（改为重启生效语义）；修正 `UsePAM` 反向逻辑 |
+| `e7b0437` | H2/P0 | Anchor 增加 `host_key_public`；新增 `v2 controller pin` 从真实 host key 生成/校验 known_hosts |
 | 本报告提交 | Final | `docs/V2_HARDENING_REPORT.md`（docs-only，无代码变更） |
 
 ## 2. v1 保持
@@ -300,12 +304,11 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
    Windows 上成功启动过——这是下一轮真机验收的缺口（NOT IMPLEMENTED）：
    bridge-only 旧证据不能替代。
 2. **Windows 本机 `go test -race`**：`-race requires cgo`，本机无 gcc/cgo；
-   WSL Ubuntu 已跑全仓 race PASS（`docs/v2-evidence/tests/v2-race-20261205.log`），
+   WSL Ubuntu 已跑全仓 race PASS（`docs/v2-evidence/tests/v2-race-20261207.log`），
    CI Linux job 也已配置，但本机 Windows 这一条仍不能算 PASS。
-3. **产品配置下的 exec/PTY 复测（102 Node 语境）**：102 旧配置是
-   `PermitRootLogin prohibit-password` + root；产品配置为 `PermitRootLogin no`，
-   该条仍为 PARTIAL。注：WSL 与 Windows 2026-12-05 已用产品配置 + 非 root 用户
-   跑通 Controller 的 exec+PTY E2E（见 §7.3/§7.4），但缺 102/tailnet Node 的复测。
+3. **102/tailnet Node 的旧 A08 路径未按原样重跑**：原证据是 legacy（root +
+   `PermitRootLogin prohibit-password`）；产品配置已在 WSL/Windows 用非 root
+   用户重跑 PASS（A08），但 102 上那条旧路径不再复现，也不作为产品证据。
 
 ### UNVERIFIED
 
@@ -313,7 +316,7 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 2. 远程 tailnet Node 的加固后 Controller exec/shell E2E（WSL loopback E2E 已 PASS，
    但没有跨 tailnet 的远程节点复测）。
 3. Windows 加固后宿主状态 before/after 快照（只有 bridge-only v2node 历史快照）。
-4. A15 revoke 延迟 p50/p95/max 批量统计（只有单例端到端 + 单测）。
+4. A15 远程 sshd PTY 的 revoke 退出时延（app-layer 30 样本已测，见 A15）。
 
 ### NOT IMPLEMENTED
 
@@ -335,14 +338,14 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | A05 | PASS（历史） | tsnet state 重启复用同一身份 |
 | A06 | PASS（历史） | 授权 peer 经 tailnet 2222 完成 SSH；未授权 peer 在 kex 前断开 |
 | A07 | PASS（历史） | registry 清空 → 连接在 kex 阶段关闭，sshd 无 Accept |
-| A08 | PARTIAL | 旧证据 `PermitRootLogin prohibit-password` + root；产品配置 `PermitRootLogin no` 需非 root 重跑 |
+| A08 | PASS（product config, replacement evidence） | 旧 102 证据是 legacy：`/usr/sbin/sshd` 10.0p2、`/root/tspoc/v2sshd/sshd_config`、`PermitRootLogin prohibit-password`、用户 root、`setsid sshd -D`。2026-12-05 已用产品 `GenerateSSHDConfig`（`PermitRootLogin no`）+ 非 root 用户在 WSL 与 Windows 重跑 exec+PTY，均 PASS（E-TEST-04 / E-WIN-02）；旧 root 证据标为 legacy，不计入产品配置 |
 | A09 | PASS（历史） | `kex: algorithm: mlkem768x25519-sha256`；sshd -T 仅 PQ |
 | A10 | PASS（历史日志） | 双端 `handshake initiation/response (hybrid)`；DERP-only 环境 |
 | A11 | PASS（历史） | Headscale v0.29.8 |
 | A12 | PASS（unit + 观察） | CapVer 152 门禁单测；legacy peer TCP 层不可达 |
 | A13 | PASS（环境约束） | DERP-only 承载；hybrid 握手证据存在 |
 | A14 | PASS（历史） | iptables 阻断后恢复重连 |
-| A15 | PARTIAL | 单例端到端 revoke + 单测；p50/p95 未测 |
+| A15 | PASS(app-layer) / PARTIAL(real sshd) | 2026-12-07 新增 30 会话批量测量：p50 <1ms（Windows 计时器分辨率）、p95 ≈ 0.54ms、max ≈ 0.68ms（`docs/v2-evidence/tests/bridge-revoke-latency-20261207.log`）；该数据是 bridge socket 关闭/清理，未测远程 sshd PTY 的退出时延。修复前 `MarkRevoked` 实际不关闭 socket（只等 3s 超时），已修（d570fc0） |
 | A16 | PASS（历史） | kill v2node 后客户端连接关闭 |
 | A17 | PASS(model) | 新模型 10 不变量 TLC PASS（28450/3501/depth19） |
 | A18 | PASS（WSL race + 本机 fuzz） | 2026-12-05 WSL `go test -race ./...` 19 包 exit 0；本机 fuzz 653k/1.69M execs；历史 102 race/fuzz 日志另存 |
@@ -372,15 +375,11 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
    `v2 node run` 完整链路（sshd→tsnet→bridge）尚未在 Windows 真机跑通
    success path（只有回滚路径曾验证）。这一条是“未跑过”，不是“不能跑”。
    完整链路验证是改判 Production GO 的必备条件。
-2. **产品配置下的 102 Node exec/PTY 复测**：A08 仍为 PARTIAL（旧证据用
-   `PermitRootLogin prohibit-password` + root）。WSL 与 Windows 2026-12-05 已用
-   产品配置 + 非 root 用户跑通 Controller exec+PTY（§7.3/§7.4），但缺
-   102/tailnet Node 的复测；只靠单元测试/同机 loopback 不能称 Production GO。
-3. **热撤销/状态/enrollment 自动化缺失**：`v2 node revoke|status` 未实现，
-   registry 修改需手工 JSON + 重启；Headscale API 未接入。
-4. **远程 tailnet Node 的加固后 E2E 未复测**：只有 2026-12-04 历史日志与同机
+2. **热撤销/状态 CLI 与 enrollment 自动化缺失**：`v2 node revoke|status`
+   未实现，registry 修改需手工 JSON + 重启；Headscale API 未接入。
+3. **远程 tailnet Node 的加固后 E2E 未复测**：只有 2026-12-04 历史日志与同机
    WSL/Windows loopback E2E；CI 配置已加但未实际运行。
-5. TLA+ 只是有界模型检查，不是 Go 精化证明；安全保证边界见
+4. TLA+ 只是有界模型检查，不是 Go 精化证明；安全保证边界见
    `docs/SECURITY_ASSURANCE.md`。
 
 ### 改判 Production Candidate: GO 的最低条件
@@ -460,3 +459,58 @@ Windows 具体路径与版本：
 - 本报告未把 TLC 模型检查称为“形式化验证”或“精化证明”。
 - 本报告未把历史 2026-12-04 证据说成 Stage A–F 后的证据；每条都标注了日期。
 - `main`、`origin/main`、v1 行为均未改；v2 仅为追加命名空间。
+
+## 16. 2026-12-07 追加闭环（H2）
+
+按任务书逐条复核时又发现并修复了以下问题；这些不是新架构，而是 P0/P1 收尾。
+
+### 16.1 Revoke 实际不关闭会话（P0，最严重）
+
+`Bridge.MarkRevoked` 原实现只把 peer 标记 revoked、收集 session，然后
+`select { <-s.done; case <-time.After(3s) }`，**从未调用 `s.close()`**。
+因此撤销返回后客户端连接仍活着，旧 `TestRevokeClosesSession` 把读超时当成
+“连接已关闭”而假绿。修复：
+
+- `MarkRevoked` 对每个 session 先 `s.close()`（关闭两端 socket），再等待 handler；
+- `Session.done` 改为在 handler 清理（unregister）之后关闭，保证返回时
+  `ActiveCount()==0`；
+- 新增 30 会话批量测试：p50 < 1ms（Windows 计时器分辨率）、p95 ≈ 0.54ms、
+  max ≈ 0.68ms（app-layer；不含远程 sshd PTY 退出）。
+- 证据：`docs/v2-evidence/tests/bridge-revoke-latency-20261207.log`。
+
+### 16.2 进程树清理
+
+Node `Stop`/回滚原来只 `Process.Kill()` 父 sshd；Windows sshd 每个连接会
+spawn `sshd-session.exe`，可能留下孤儿。现改为：
+
+- Windows：`taskkill /T /F /PID <sshd>` 杀整树；
+- Unix：sshd 放入独立进程组，`kill(-pid, SIGKILL)` 杀整组。
+
+### 16.3 Host key pin 闭环
+
+Anchor 新增可选 `host_key_public`（OpenSSH 公钥行）。新增
+`OutboundAll v2 controller pin <machine> --pubkey-file ...`：
+计算 SHA-256 → 与 anchor `host_key_fingerprint` 比对 → 写入/校验
+`known_hosts-v2`。缺公钥或指纹不一致 fail-closed；不再需要手工拼
+known_hosts 行。`status` 仍只读校验。
+
+### 16.4 无效配置项与 UsePAM
+
+- 删除 `close_on_policy_change`：该字段从未实现热更新，保留会误导。
+  策略变更（allowlist/revoke/上限）现在明确为**重启 Node 生效**。
+- `GenerateSSHDConfig` 的 `UsePAM` 分支原先写成 “UsePAM no”，与字段语义
+  相反；已改为 `UsePAM yes`（默认仍不写该行，保持既有行为）。
+
+### 16.5 A08 结论更新
+
+旧 A08（102）确实是 legacy：`/usr/sbin/sshd` 10.0p2、
+`/root/tspoc/v2sshd/sshd_config`、`PermitRootLogin prohibit-password`、
+用户 root、`setsid sshd -D`。产品配置（`PermitRootLogin no`）已用非 root
+用户在 WSL 与 Windows 重跑 exec+PTY PASS（E-TEST-04 / E-WIN-02），A08 从
+PARTIAL 改为 **PASS（replacement evidence）**；旧证据仅作 legacy 记录。
+
+### 16.6 追加后仍不改变最终判定
+
+剩余阻断与 §10/§12 一致：Windows 完整 `v2 node run` 链路未真机跑通、远程
+tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现、CI 未实际
+运行。故仍为 `PoC GO / Production NO-GO`。

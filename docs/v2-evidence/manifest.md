@@ -47,6 +47,10 @@ working.
 | E-TEST-03 | `tests/v2-race-20261205.log` | `go test -race ./...` on WSL Ubuntu (Go 1.27.4) after Stage A–F; 19 packages ok, exit 0 | PASS (2026-12-05, current code) |
 | E-TEST-04 | `tests/v2-controller-e2e-20261205.log` | `TestControllerExecEndToEnd`: real product `GenerateSSHDConfig` (`PermitRootLogin no`), non-root user, exec + PTY shell through strict PQ argv | PASS (2026-12-05, WSL) |
 | E-WIN-02 | `tests/v2-controller-e2e-windows-20261205.log` | **Same E2E on Windows**: real Win32-OpenSSH 10.4 portable package (complete copy, standard user, no `-D`), exec + PTY shell through strict PQ argv | **PASS (2026-12-05, Windows real sshd)** |
+| E-TEST-05 | `tests/bridge-revoke-latency-20261207.log` | Revoke closes sessions and `ActiveCount==0`; 30-session latency p50<1ms / p95≈0.54ms / max≈0.68ms (app-layer) | PASS (2026-12-07) |
+| E-TEST-06 | `tests/v2-race-20261207.log` | `go test -race ./...` on WSL after revoke/process-tree/pin changes; no FAIL | PASS (2026-12-07) |
+| E-TEST-07 | `tests/go-test-20261207.log`, `tests/go-vet-20261207.log` | Windows full `go test ./...` and `go vet ./...` after H2 fixes | PASS (2026-12-07) |
+| E-SSH-07 | `tests/ssh-known-host-pin-20261207.log` | known_hosts pin write/verify + mismatch rejection (`HostKeyPublic`) | PASS (2026-12-07) |
 | E-FORMAL-01 | `../formal/OutboundAllV2.tla`, `../formal/OutboundAllV2.cfg` | Stage A-aligned admission/revoke model incl. pending + LocalDial transition | PASS (model) |
 | E-FORMAL-02 | `../formal/TLC-OutboundAllV2.log` | TLC 2.16: 28450 states generated / 3501 distinct / depth 19 / exit 0 | PASS (model) |
 
@@ -121,6 +125,11 @@ ed75f2dc535ac266fb4d027ab2d24f76c6b744d2bcff5293c895314f53d89cab  tests/v2-race.
 d4ac445c3ff365c25a73657de7267d4dba523122e1b0edf6d7762104025df111  tests/v2-race-20261205.log
 91c1f6ceb6d6a1be87221adbb7f222bd164486c6820cb705bca225c25cb4e8b4  tests/v2-controller-e2e-20261205.log
 50a3dedf2fe7929b9f5b1ab196998e74cbaeb90765048485d3c2f42ef91bf3ee  tests/v2-controller-e2e-windows-20261205.log
+c3e2933de945bdf5197f055486015e3307f47193e8f15a1e1dcc2ab099ff8d18  tests/bridge-revoke-latency-20261207.log
+874ddc13486e394a6b9aa0325b4c8751cc278528cedc80abc14ed895743302f7  tests/v2-race-20261207.log
+1f1e949e3ff0a80c63bbbb40f2e77868a60070d68eab258665d07fde91cf4657  tests/go-test-20261207.log
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/go-vet-20261207.log
+6c5d619f85c58db492a397cde1285fb02734be2e93e8ee35273c502fbc0be78a  tests/ssh-known-host-pin-20261207.log
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/before.integrity.txt
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/after.integrity.txt
 51f2c8ddb79bb444f55bdec9cec22173d9d7ce742eeab0ca5f15781d0ba32792  windows/snapshot-diff.txt

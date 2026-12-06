@@ -1,0 +1,8 @@
+=== RUN   TestVerifyKnownHostsPin
+--- PASS: TestVerifyKnownHostsPin (0.01s)
+=== RUN   TestEnsureKnownHostsPinAndPublicKeyLine
+--- PASS: TestEnsureKnownHostsPinAndPublicKeyLine (0.04s)
+=== RUN   TestRegistryRejectsHostKeyPublicMismatch
+--- PASS: TestRegistryRejectsHostKeyPublicMismatch (0.00s)
+PASS
+ok  	github.com/takomitkm/outboundall/internal/controller/v2	0.195s

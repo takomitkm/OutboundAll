@@ -1,0 +1,7 @@
+=== RUN   TestRevokeClosesSession
+--- PASS: TestRevokeClosesSession (0.11s)
+=== RUN   TestRevokeLatencyBatch
+    hardening_test.go:376: REVOKE_LATENCY n=30 p50=0s p95=574.7µs max=618.5µs
+--- PASS: TestRevokeLatencyBatch (0.07s)
+PASS
+ok  	github.com/takomitkm/outboundall/internal/bridge/v2	0.290s
