@@ -315,6 +315,7 @@ func (r *Runtime) startSSHD() error {
 		args = append([]string{"-D"}, args...)
 	}
 	cmd := exec.Command(r.cfg.SSHdExe, args...)
+	platform.ConfigureChildProcess(cmd)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Start(); err != nil {
@@ -401,7 +402,7 @@ func (r *Runtime) rollbackSSHD() {
 	r.sshd = nil
 	r.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+		_ = platform.KillProcessTree(cmd)
 		_, _ = cmd.Process.Wait()
 	}
 }
@@ -471,7 +472,7 @@ func (r *Runtime) Stop() error {
 		}
 	}
 	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+		_ = platform.KillProcessTree(cmd)
 		if _, err := cmd.Process.Wait(); err != nil {
 			problems = append(problems, err)
 		}
@@ -527,7 +528,6 @@ func canonicalTo(c *canonical.Config) *cfgv2.NodeConfig {
 		SSHD: cfgv2.SSHD{Listen: c.Node.SSHD.Listen},
 		Bridge: cfgv2.Bridge{
 			MaxConnections: c.Node.Bridge.MaxConnections, WhoIsTimeoutMs: c.Node.Bridge.WhoIsTimeoutSeconds * 1000,
-			CloseOnPolicyChange:   c.Node.Bridge.CloseOnPolicyChange,
 			RequireAuthorizedPeer: c.Node.Bridge.RequireAuthorizedPeer,
 			PerPeerLimit:          c.Node.Bridge.PerPeerLimit, IdleTimeoutMs: c.Node.Bridge.MaxIdleSeconds * 1000,
 		},
