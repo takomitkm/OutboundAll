@@ -66,6 +66,12 @@ jobs:
         with:
           go-version: '1.27'
           cache: true
+      - name: pinned PQ dependencies
+        shell: bash
+        run: |
+          test "$(go list -m -f '{{.Version}}' tailscale.com)" = "v1.106.3"
+          grep -q 'b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957' internal/openssh/openssh.go
+          grep -q 'MinTailnetClientVersion = "1.106.0"' internal/configv2/config.go
       - name: go test -race
         run: go test -race ./... -count=1
       - name: fuzz smoke (bounded)
