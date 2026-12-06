@@ -3,7 +3,7 @@
 - 日期：2026-12-05
 - 分支：`v2`（本地；`origin/v2` 未推送，仍为基线 `98c27fe`）
 - 基线（加固开始）：`98c27fe`（= origin/v2）
-- 代码最终 HEAD：`e7b0437`（H2 gap-closure 后；本报告提交在其后）
+- 代码最终 HEAD：`e7b0437`（H2 gap-closure 后）；报告/证据提交见 `git log`（H2 docs 提交）
 - 依据：`03-V2-HARDENING-AND-COMPLETION-PLAN.md` Stage A–H
 - **最终判定：`PoC GO / Production NO-GO`**
 
@@ -46,7 +46,7 @@
 | `dd7c884` | H2/P1 | Node 停止/回滚时杀 sshd 进程树（Windows `taskkill /T`，Unix 独立进程组） |
 | `4c2de35` | H2/P1 | 删除从未实现的 `close_on_policy_change`（改为重启生效语义）；修正 `UsePAM` 反向逻辑 |
 | `e7b0437` | H2/P0 | Anchor 增加 `host_key_public`；新增 `v2 controller pin` 从真实 host key 生成/校验 known_hosts |
-| 本报告提交 | Final | `docs/V2_HARDENING_REPORT.md`（docs-only，无代码变更） |
+| H2 docs 提交 | Final | `docs/V2_HARDENING_REPORT.md` 与证据归档（docs-only） |
 
 ## 2. v1 保持
 
