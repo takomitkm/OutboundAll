@@ -3,7 +3,7 @@
 - 日期：2026-12-05
 - 分支：`v2`（本地；`origin/v2` 未推送，仍为基线 `98c27fe`）
 - 基线（加固开始）：`98c27fe`（= origin/v2）
-- 代码最终 HEAD：`e7b0437`（H2 gap-closure 后）；报告/证据提交见 `git log`（H2 docs 提交）
+- 代码最终 HEAD：`38f9fea`（H2 gap-closure 后）；报告/证据提交见 `git log`（H2 docs 提交）
 - 依据：`03-V2-HARDENING-AND-COMPLETION-PLAN.md` Stage A–H
 - **最终判定：`PoC GO / Production NO-GO`**
 
@@ -21,7 +21,7 @@
 |---|---|
 | 工作分支 | `v2` |
 | 基线 HEAD | `98c27fe evidence: archive ssh -G default vs generated PQ-only config` |
-| 最终代码 HEAD | `e7b0437 feat(controller): host_key_public + 'v2 controller pin' ...` |
+| 最终代码 HEAD | `38f9fea fix(node): single Wait owner for sshd ...` |
 | `main` | `985d2ce`（与 `origin/main` 一致，未改动） |
 
 提交序列（`main..v2` 的加固段）：
@@ -46,6 +46,8 @@
 | `dd7c884` | H2/P1 | Node 停止/回滚时杀 sshd 进程树（Windows `taskkill /T`，Unix 独立进程组） |
 | `4c2de35` | H2/P1 | 删除从未实现的 `close_on_policy_change`（改为重启生效语义）；修正 `UsePAM` 反向逻辑 |
 | `e7b0437` | H2/P0 | Anchor 增加 `host_key_public`；新增 `v2 controller pin` 从真实 host key 生成/校验 known_hosts |
+| `b6125a4` | H2/test | rollback 测试断言确实通过 sshd 配置并进入 tailnet 步骤（避免因 sshd 配置失败而假绿） |
+| `38f9fea` | H2/P1 | sshd 单一 Wait 所有权（`sshdDone` channel）；Stop 不再把主动 kill 的退出码当失败；新增真实 start→ready→Stop→端口关闭测试 |
 | H2 docs 提交 | Final | `docs/V2_HARDENING_REPORT.md` 与证据归档（docs-only） |
 
 ## 2. v1 保持
@@ -523,11 +525,12 @@ PARTIAL 改为 **PASS（replacement evidence）**；旧证据仅作 legacy 记�
 tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现。故仍为
 `PoC GO / Production NO-GO`。
 
-### 16.7 GitHub Actions 实际全绿（2026-12-08）
+### 16.7 GitHub Actions 实际全绿（2026-12-08/09）
 
-推送 `v2` 到 `origin` 后，Actions run **48103368438**（head `5b5089f`）：
-5/5 job success —— ubuntu/windows `vet + test`、Linux smoke、v2 hardening
-（pinned PQ deps + `go test -race ./...` + 两个 fuzz target + TLC 28450/3501/
-depth19）、6 平台 build + SHA256SUMS。原始日志与 job 表见
-`docs/v2-evidence/ci/README.md` / `ci-48103368438.log`。CI 门禁不再是 NO-GO
-理由。
+推送 `v2` 到 `origin` 后，Actions run **48103368438**（head `5b5089f`）、
+**48107337682**（head `0ee9cea`）、**48109707181**（head `b6125a4`）、
+**48112692002**（head `38f9fea`）均 **5/5 job success** —— ubuntu/windows
+`vet + test`、Linux smoke、v2 hardening（pinned PQ deps + `go test -race ./...`
++ 两个 fuzz target + TLC 28450/3501/depth19）、6 平台 build + SHA256SUMS。
+首轮原始日志与 job 表见 `docs/v2-evidence/ci/README.md` /
+`ci-48103368438.log`。CI 门禁不再是 NO-GO 理由。

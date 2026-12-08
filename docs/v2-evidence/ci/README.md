@@ -4,6 +4,11 @@ Run: **48103368438** — https://github.com/takomitkm/OutboundAll/actions/runs/4
 Branch: `v2` — head `5b5089ff1e004cdf0be28fd607877f422ea6296e`
 Conclusion: **success** (2026-12-08T16:14–16:24Z, all 5 jobs)
 
+Subsequent follow-up runs on the same branch also passed 5/5:
+`48107337682` (head 0ee9cea), `48109707181` (head b6125a4),
+`48112692002` (head 38f9fea). They cover the docs/evidence commits, the
+rollback-test strengthening, and the final sshd Wait/Stop fix.
+
 | Job | Conclusion | What it gates |
 |---|---|---|
 | vet + test (ubuntu-latest) | success | gofmt, go vet, full go test, named regressions |
