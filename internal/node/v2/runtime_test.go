@@ -155,15 +155,25 @@ func TestRollbackOnTailnetFailure(t *testing.T) {
 	if err := os.WriteFile(c.Node.SSHD.AuthorizedKeys, []byte{}, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	configTested := false
+	tailnetCalled := false
 	r := &Runtime{cfg: Config{
-		Config:  c,
-		SSHdExe: sshd,
+		Config:              c,
+		SSHdExe:             sshd,
+		AfterSSHDConfigTest: func() { configTested = true },
 		ProviderFactory: func(*canonical.Config, func(string, ...any)) (*v2tailnet.Provider, error) {
+			tailnetCalled = true
 			return nil, errors.New("injected tailnet failure")
 		},
 	}}
 	if err := r.Start(context.Background()); err == nil {
 		t.Fatal("start succeeded despite injected tailnet failure")
+	}
+	if !configTested {
+		t.Fatal("sshd config test did not pass; rollback test did not reach the tailnet step")
+	}
+	if !tailnetCalled {
+		t.Fatal("provider factory not called; rollback test did not exercise the tailnet step")
 	}
 	if got := r.State(); got != StateFailed {
 		t.Fatalf("state=%s want failed", got)
