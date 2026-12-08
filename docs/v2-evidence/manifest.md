@@ -54,6 +54,7 @@ working.
 | E-TEST-08 | `tests/v2-controller-e2e-windows-20261207.log` | Windows real sshd exec+PTY after H2 fixes | PASS (2026-12-07) |
 | E-TEST-09 | `tests/v2-race-targeted-20261207.log` | WSL race on bridge/controller/cli/node after H2; 4 packages ok | PASS (2026-12-07) |
 | E-TEST-10 | `tests/v2-fuzz-20261207.log` | two bridge fuzz targets, 10s each, PASS | PASS (2026-12-07) |
+| E-CI-01 | `ci/README.md`, `ci/ci-48103368438.log` | GitHub Actions run 48103368438 (head 5b5089f): 5/5 jobs success — ubuntu/windows vet+test, smoke, v2 race+fuzz+TLC, 6-target build | PASS (2026-12-08, hosted runner) |
 | E-FORMAL-01 | `../formal/OutboundAllV2.tla`, `../formal/OutboundAllV2.cfg` | Stage A-aligned admission/revoke model incl. pending + LocalDial transition | PASS (model) |
 | E-FORMAL-02 | `../formal/TLC-OutboundAllV2.log` | TLC 2.16: 28450 states generated / 3501 distinct / depth 19 / exit 0 | PASS (model) |
 
@@ -136,6 +137,8 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tests/go-vet-2
 c225121558d55aeef8b777de0cb36543ff196fe460f40b18f327d47d005199a9  tests/v2-controller-e2e-windows-20261207.log
 fb68252b31e83aee3997fcc8143e1d0b90d980ce1c96f23eb5ace7dfeb7e6615  tests/v2-race-targeted-20261207.log
 c49266b5e864634b6b2c4c4be2b782a7ee636b8969f3acc68d6a33822bb04929  tests/v2-fuzz-20261207.log
+26551d3707a04a9597a4811d85c1502c704648e6e22413c74872f8d7c84fb4da  ci/ci-48103368438.log
+335ef69cced0889765f910acb84dc5e8853bca7d09c350da527982e5e5cea5fb  ci/README.md
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/before.integrity.txt
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/after.integrity.txt
 51f2c8ddb79bb444f55bdec9cec22173d9d7ce742eeab0ca5f15781d0ba32792  windows/snapshot-diff.txt

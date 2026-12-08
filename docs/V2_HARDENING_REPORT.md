@@ -11,9 +11,9 @@
 > PoC 可继续使用；且已在 **WSL Ubuntu 与 Windows（真实 Win32-OpenSSH portable
 > 10.4，标准用户）** 上跑通当前代码的全仓 race 与产品配置 exec+PTY E2E。Windows
 > 标准用户无法启动 sshd 的顾虑已证伪——问题在于 portable sshd 必须**不带 `-D`**
-> 前台启动（第 7.3 节），修复后 Windows 真机 E2E PASS。剩余 NO-GO 理由：热撤销/
-> 状态 CLI 未实现、远程 tailnet Node 的加固后 E2E 未复测、CI 门禁未实际在
-> GitHub Actions 运行——因此暂不给 `Production Candidate: GO`。
+> 前台启动（第 7.3 节），修复后 Windows 真机 E2E PASS。CI 已在 GitHub Actions
+> 实际全绿（run 48103368438）。剩余 NO-GO 理由：Windows 完整 `v2 node run`
+> 链路未真机跑通、远程 tailnet Node 未复测、热撤销/状态 CLI 未实现。
 
 ## 1. 分支、基线、提交
 
@@ -92,7 +92,7 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | E Node runtime | ✅ 完成 | `680594e` | `internal/node/v2/runtime.go`, `runtime_test.go`, `internal/platform/harden_*.go` |
 | F Controller CLI + node CLI | ✅ 完成（WSL 真机 exec+PTY PASS） | `2956782`, `04b90d1` | `internal/cli/v2.go`, `internal/controller/v2/run.go`, `run_test.go`, `run_e2e_test.go` |
 | G PQ/Formal/证据/报告 | ✅ 完成 | `fc2df4f` | `formal/OutboundAllV2.tla`, `.cfg`, `README.md`, `docs/v2-evidence/manifest.md`, `docs/V2_ENROLLMENT_CLOSURE.md`, `docs/V2_IMPLEMENTATION_REPORT.md`（勘误） |
-| H CI 门禁 | ✅ 配置完成；CI 未实际运行 | `2d943d4` | `.github/workflows/ci.yml` |
+| H CI 门禁 | ✅ CI 实际全绿（run 48103368438） | `2d943d4`/`819c142` | `.github/workflows/ci.yml` |
 
 ## 5. P0 根因 / 修复 / 测试
 
@@ -188,7 +188,8 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | `gofmt -l .`（改后） | 空输出 = PASS | 修了 `internal/bridge/v2/hardening_test.go`、`internal/configv2/migrate_test.go` 两处历史格式 |
 | `go vet ./...` | PASS（无输出） | 本机 go1.27.4 windows/amd64 |
 | `go test ./... -count=1` | PASS（23 包） | 含全部 v1 包 + v2 包 |
-| `go test -race ./...`（WSL Ubuntu，Go 1.27.4） | **PASS**（19 个有测试包，exit 0） | `docs/v2-evidence/tests/v2-race-20261205.log`；本机 Windows 因无 cgo 不能跑，CI 也有同一门禁 |
+| `go test -race ./...`（WSL Ubuntu，Go 1.27.4） | **PASS**（19 个有测试包，exit 0） | `docs/v2-evidence/tests/v2-race-20261205.log`；本机 Windows 因无 cgo 不能跑 |
+| GitHub Actions `ci`（run 48103368438，head 5b5089f） | **PASS**：5/5 job success | ubuntu+windows vet/test、smoke、v2 race/fuzz/TLC、6 平台 build+checksums；原始日志 `docs/v2-evidence/ci/ci-48103368438.log` |
 | `go test ./internal/controller/v2 -run TestControllerExecEndToEnd -v`（WSL） | **PASS**（0.64s） | 真实产品 `GenerateSSHDConfig`（`PermitRootLogin no`）+ 非 root 用户 + exec + PTY shell；`docs/v2-evidence/tests/v2-controller-e2e-20261205.log` |
 | `go test ./internal/controller/v2 -run TestControllerExecEndToEnd -v`（**Windows**） | **PASS**（7.7s） | **真实 Win32-OpenSSH 10.4 portable + 标准用户 + 无 `-D`**，exec + PTY shell；`docs/v2-evidence/tests/v2-controller-e2e-windows-20261205.log` |
 | `go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzValidateLocalAddr$' -fuzztime 15s` | PASS，653,167 execs | 16.166s |
@@ -348,7 +349,7 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | A15 | PASS(app-layer) / PARTIAL(real sshd) | 2026-12-07 新增 30 会话批量测量：p50 <1ms（Windows 计时器分辨率）、p95 ≈ 0.54ms、max ≈ 0.68ms（`docs/v2-evidence/tests/bridge-revoke-latency-20261207.log`）；该数据是 bridge socket 关闭/清理，未测远程 sshd PTY 的退出时延。修复前 `MarkRevoked` 实际不关闭 socket（只等 3s 超时），已修（d570fc0） |
 | A16 | PASS（历史） | kill v2node 后客户端连接关闭 |
 | A17 | PASS(model) | 新模型 10 不变量 TLC PASS（28450/3501/depth19） |
-| A18 | PASS（WSL race + 本机 fuzz） | 2026-12-05 WSL `go test -race ./...` 19 包 exit 0；本机 fuzz 653k/1.69M execs；历史 102 race/fuzz 日志另存 |
+| A18 | PASS（WSL race + CI race + fuzz） | 2026-12-05 WSL `go test -race ./...` 19 包 exit 0；GitHub Actions run 48103368438 的 Linux `go test -race ./...` 与两个 fuzz target 全绿；本机 fuzz 653k/1.69M execs |
 | A19 | PASS | 全仓 `hskey-auth-*` 真实 key 0 命中；typed secret 不可序列化 |
 | A20 | PASS | v1 全量 go test 通过；main 未改 |
 
@@ -378,7 +379,7 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 2. **热撤销/状态 CLI 与 enrollment 自动化缺失**：`v2 node revoke|status`
    未实现，registry 修改需手工 JSON + 重启；Headscale API 未接入。
 3. **远程 tailnet Node 的加固后 E2E 未复测**：只有 2026-12-04 历史日志与同机
-   WSL/Windows loopback E2E；CI 配置已加但未实际运行。
+   WSL/Windows loopback E2E。
 4. TLA+ 只是有界模型检查，不是 Go 精化证明；安全保证边界见
    `docs/SECURITY_ASSURANCE.md`。
 
@@ -389,8 +390,8 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
       并提供日志；
 - [ ] 用非 root OS 用户在产品生成的 `sshd_config`（`PermitRootLogin no`）下
       重跑 102/tailnet Node 的 A08 exec/PTY；
-- [ ] 在 Linux CI 实际跑 `go test -race ./...`、bounded fuzz、TLC 全绿
-      （WSL 本机已 PASS，CI 运行记录仍缺）；
+- [x] 在 Linux CI 实际跑 `go test -race ./...`、bounded fuzz、TLC 全绿
+      （GitHub Actions run 48103368438 全绿）；
 - [ ] 完成 `v2 node status|revoke` 与 enrollment 自动化（至少热撤销）；
 - [ ] 重新采集 Stage A–F 后的双端 hybrid 证据（或证明依赖未变并接受历史证据）。
 
@@ -512,5 +513,14 @@ PARTIAL 改为 **PASS（replacement evidence）**；旧证据仅作 legacy 记�
 ### 16.6 追加后仍不改变最终判定
 
 剩余阻断与 §10/§12 一致：Windows 完整 `v2 node run` 链路未真机跑通、远程
-tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现、CI 未实际
-运行。故仍为 `PoC GO / Production NO-GO`。
+tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现。故仍为
+`PoC GO / Production NO-GO`。
+
+### 16.7 GitHub Actions 实际全绿（2026-12-08）
+
+推送 `v2` 到 `origin` 后，Actions run **48103368438**（head `5b5089f`）：
+5/5 job success —— ubuntu/windows `vet + test`、Linux smoke、v2 hardening
+（pinned PQ deps + `go test -race ./...` + 两个 fuzz target + TLC 28450/3501/
+depth19）、6 平台 build + SHA256SUMS。原始日志与 job 表见
+`docs/v2-evidence/ci/README.md` / `ci-48103368438.log`。CI 门禁不再是 NO-GO
+理由。
