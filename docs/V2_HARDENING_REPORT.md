@@ -3,7 +3,7 @@
 - 日期：2026-12-05
 - 分支：`v2`（本地；`origin/v2` 未推送，仍为基线 `98c27fe`）
 - 基线（加固开始）：`98c27fe`（= origin/v2）
-- 代码最终 HEAD：`38f9fea`（H2 gap-closure 后）；报告/证据提交见 `git log`（H2 docs 提交）
+- 代码最终 HEAD：`a78937f`（H2 + 本地 E2E 支持）；报告/证据提交见 `git log`
 - 依据：`03-V2-HARDENING-AND-COMPLETION-PLAN.md` Stage A–H
 - **最终判定：`PoC GO / Production NO-GO`**
 
@@ -24,7 +24,7 @@
 |---|---|
 | 工作分支 | `v2` |
 | 基线 HEAD | `98c27fe evidence: archive ssh -G default vs generated PQ-only config` |
-| 最终代码 HEAD | `38f9fea fix(node): single Wait owner for sshd ...` |
+| 最终代码 HEAD | `a78937f fix(node): keep sshd capture inside data dir; add --verbose ...` |
 | `main` | `985d2ce`（与 `origin/main` 一致，未改动） |
 
 提交序列（`main..v2` 的加固段）：
@@ -51,6 +51,8 @@
 | `e7b0437` | H2/P0 | Anchor 增加 `host_key_public`；新增 `v2 controller pin` 从真实 host key 生成/校验 known_hosts |
 | `b6125a4` | H2/test | rollback 测试断言确实通过 sshd 配置并进入 tailnet 步骤（避免因 sshd 配置失败而假绿） |
 | `38f9fea` | H2/P1 | sshd 单一 Wait 所有权（`sshdDone` channel）；Stop 不再把主动 kill 的退出码当失败；新增真实 start→ready→Stop→端口关闭测试 |
+| `a78937f` | H2/P1 | sshd 输出 capture 文件放 dataDir/logs（Windows `os.TempDir()` 拒绝）；`v2 node run --verbose` 透传 tsnet 日志；pin 用法修正 |
+| `521cd75` | E2E/证据 | 本地隔离 Headscale/DERP 全链路 E2E（Windows 标准用户）与原始日志 |
 | H2 docs 提交 | Final | `docs/V2_HARDENING_REPORT.md` 与证据归档（docs-only） |
 
 ## 2. v1 保持
