@@ -189,8 +189,8 @@ registry). Example:
    host **public key** (not just its fingerprint) so the pin can be built:
 
    ```bash
-   OutboundAll v2 controller pin node-a \
-     --pubkey-file "<node data>/keys/host_ed25519.pub"
+   OutboundAll v2 controller pin \
+     --pubkey-file "<node data>/keys/host_ed25519.pub" node-a
    ```
 
    `pin` recomputes the SHA-256 fingerprint, compares it with the anchor's

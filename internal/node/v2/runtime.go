@@ -76,6 +76,7 @@ type Config struct {
 	AllowUsers          string
 	TailnetListen       func(network, addr string) (net.Listener, error) // injectable for tests
 	ProviderFactory     func(cfg *canonical.Config, logf func(string, ...any)) (*v2tailnet.Provider, error)
+	Logf                func(format string, args ...any)
 	AfterSSHDConfigTest func()
 }
 
@@ -303,8 +304,14 @@ func (r *Runtime) startSSHD() error {
 		return err
 	}
 	// sshd writes its own log via -E; the parent must not hold the file
-	// open (it would block cleanup and leak a descriptor).
-	out, err := os.CreateTemp(os.TempDir(), "sshd-out-*.log")
+	// open (it would block cleanup and leak a descriptor). Keep the capture
+	// file inside the data dir: os.TempDir() can be a higher-integrity
+	// location than the process token (Windows: Access is denied).
+	outDir := filepath.Join(r.cfg.Config.DataDir, "logs")
+	if err := os.MkdirAll(outDir, 0o700); err != nil {
+		return err
+	}
+	out, err := os.CreateTemp(outDir, "sshd-out-*.log")
 	if err != nil {
 		return err
 	}
@@ -376,7 +383,11 @@ func (r *Runtime) startTailnet(ctx context.Context) error {
 			return v2tailnet.NewWithLogf(canonicalTo(cfg), logf)
 		}
 	}
-	prov, err := factory(r.cfg.Config, func(string, ...any) {})
+	logf := r.cfg.Logf
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	prov, err := factory(r.cfg.Config, logf)
 	if err != nil {
 		return err
 	}

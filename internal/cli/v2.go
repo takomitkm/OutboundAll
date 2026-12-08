@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -46,7 +47,7 @@ func v2Usage() error {
 
   OutboundAll v2 node run [--config FILE] [--registry FILE] [--sshd PATH] [--allow-users USER]
   OutboundAll v2 controller list   [--registry FILE]
-  OutboundAll v2 controller pin    <machine> [--pubkey-file FILE] [--pubkey LINE] [--known-hosts FILE]
+  OutboundAll v2 controller pin    [--pubkey-file FILE] [--pubkey LINE] [--known-hosts FILE] <machine>
   OutboundAll v2 controller status [--probe] [--ssh PATH] [machine...]
   OutboundAll v2 controller shell  [--ssh PATH] [--timeout 10s] <machine>
   OutboundAll v2 controller exec   [--ssh PATH] [--timeout 10s] <machine> [--] <command...>
@@ -113,6 +114,7 @@ func runV2Node(args []string) error {
 	registryPath := fs.String("registry", "", "v2 application registry JSON")
 	sshdPath := fs.String("sshd", envOr("OUTBOUNDALL_SSHD", ""), "sshd binary (default: search PATH / pinned locations)")
 	allowUsers := fs.String("allow-users", os.Getenv("USERNAME"), "sshd AllowUsers value (default: current user)")
+	verbose := fs.Bool("verbose", false, "log tsnet/transport diagnostics (includes hybrid handshake lines)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -131,11 +133,16 @@ func runV2Node(args []string) error {
 	if err != nil {
 		return err
 	}
+	logf := func(string, ...any) {}
+	if *verbose {
+		logf = func(format string, args ...any) { log.Printf(format, args...) }
+	}
 	rt := noderuntime.New(noderuntime.Config{
 		Config:     cfg,
 		Registry:   reg,
 		SSHdExe:    sshd,
 		AllowUsers: *allowUsers,
+		Logf:       logf,
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -256,7 +263,7 @@ func runV2ControllerPin(args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) != 1 {
-		return fmt.Errorf("%w: v2 controller pin <machine> [--pubkey-file FILE | --pubkey LINE]", errs.ErrUsage)
+		return fmt.Errorf("%w: v2 controller pin [--pubkey-file FILE | --pubkey LINE] <machine>", errs.ErrUsage)
 	}
 	if err := o.resolve(); err != nil {
 		return err
