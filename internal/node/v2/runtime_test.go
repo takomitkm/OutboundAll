@@ -3,12 +3,14 @@ package runtime
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	canonical "github.com/takomitkm/outboundall/internal/configv2"
 	v2tailnet "github.com/takomitkm/outboundall/internal/tailnet/v2"
@@ -228,5 +230,55 @@ func TestSetupDirsAnchoredToDataDir(t *testing.T) {
 	}
 	if !strings.HasPrefix(c.Node.Tailnet.StateDir, c.DataDir) {
 		t.Fatal("tailnet state dir escapes the data dir")
+	}
+}
+
+func freeLoopbackAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	return addr
+}
+
+// TestStartStopReapsSSHD drives the real sshd child through start -> ready ->
+// Stop and asserts Stop succeeds (an intentional kill must not be reported as
+// a failure) and the port is closed afterwards.
+func TestStartStopReapsSSHD(t *testing.T) {
+	sshd, keygen := sshdBin(t)
+	c, dataDir := testConfig(t)
+	c.Node.SSHD.Listen = freeLoopbackAddr(t)
+	genHostKey(t, keygen, filepath.Join(dataDir, "keys", "host_ed25519"))
+	c.Node.SSHD.HostKey = filepath.Join(dataDir, "keys", "host_ed25519")
+	c.Node.SSHD.AuthorizedKeys = filepath.Join(dataDir, "keys", "authorized_keys")
+	if err := os.MkdirAll(filepath.Dir(c.Node.SSHD.AuthorizedKeys), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.Node.SSHD.AuthorizedKeys, []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runtime{cfg: Config{Config: c, SSHdExe: sshd}}
+	if err := r.setupDirs(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.generateAndTestSSHDConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.startSSHD(); err != nil {
+		t.Fatal(err)
+	}
+	if !r.waitSSHDReady() {
+		t.Fatal("sshd did not become ready")
+	}
+	r.setState(StateReady)
+	if err := r.Stop(); err != nil {
+		t.Fatalf("Stop after intentional kill: %v", err)
+	}
+	if c2, err := net.DialTimeout("tcp", c.Node.SSHD.Listen, 300*time.Millisecond); err == nil {
+		c2.Close()
+		t.Fatalf("sshd still listening on %s after Stop", c.Node.SSHD.Listen)
 	}
 }

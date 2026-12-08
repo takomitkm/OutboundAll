@@ -1,0 +1,6 @@
+=== RUN   TestRollbackOnTailnetFailure
+--- PASS: TestRollbackOnTailnetFailure (0.96s)
+=== RUN   TestStartStopReapsSSHD
+--- PASS: TestStartStopReapsSSHD (1.16s)
+PASS
+ok  	github.com/takomitkm/outboundall/internal/node/v2	2.185s

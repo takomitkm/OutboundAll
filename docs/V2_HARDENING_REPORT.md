@@ -487,6 +487,13 @@ spawn `sshd-session.exe`，可能留下孤儿。现改为：
 - Windows：`taskkill /T /F /PID <sshd>` 杀整树；
 - Unix：sshd 放入独立进程组，`kill(-pid, SIGKILL)` 杀整组。
 
+另修复 sshd 子进程的 wait 所有权：原 reaper goroutine 与 `Stop` 会并发
+`Wait` 同一进程，且 `Stop` 把“主动 kill 的非零退出码”当失败。现在只有一个
+reaper goroutine 调用 `cmd.Wait()`，结果经 `sshdDone` channel 交给 Stop；
+`Stop` 只等退出、不把 kill 退出码当错误。真机测试
+`TestStartStopReapsSSHD`（真实 sshd 启动→ready→Stop→端口关闭）PASS，
+证据 `docs/v2-evidence/tests/node-lifecycle-20261209.log`。
+
 ### 16.3 Host key pin 闭环
 
 Anchor 新增可选 `host_key_public`（OpenSSH 公钥行）。新增

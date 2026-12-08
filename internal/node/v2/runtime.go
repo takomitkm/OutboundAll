@@ -86,6 +86,7 @@ type Runtime struct {
 	provider *v2tailnet.Provider
 	bridge   *bridgev2.Bridge
 	sshd     *exec.Cmd
+	sshdDone chan error // reaper result; only the reaper goroutine calls cmd.Wait
 	listener net.Listener
 	// hooks for tests
 	AfterSSHDConfigTest func()
@@ -323,13 +324,16 @@ func (r *Runtime) startSSHD() error {
 		os.Remove(out.Name())
 		return err
 	}
+	done := make(chan error, 1)
 	r.mu.Lock()
 	r.sshd = cmd
+	r.sshdDone = done
 	r.mu.Unlock()
 	go func() {
-		_ = cmd.Wait() // reap
+		err := cmd.Wait() // the only Wait call for this process
 		out.Close()
 		os.Remove(out.Name())
+		done <- err
 	}()
 	return nil
 }
@@ -399,11 +403,19 @@ func (r *Runtime) rollbackTailnet() {
 func (r *Runtime) rollbackSSHD() {
 	r.mu.Lock()
 	cmd := r.sshd
+	done := r.sshdDone
 	r.sshd = nil
+	r.sshdDone = nil
 	r.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = platform.KillProcessTree(cmd)
-		_, _ = cmd.Process.Wait()
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = platform.KillProcessTree(cmd)
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
 	}
 }
 
@@ -456,7 +468,8 @@ func (r *Runtime) Stop() error {
 	ln := r.listener
 	prov := r.provider
 	cmd := r.sshd
-	r.bridge, r.listener, r.provider, r.sshd = nil, nil, nil, nil
+	done := r.sshdDone
+	r.bridge, r.listener, r.provider, r.sshd, r.sshdDone = nil, nil, nil, nil, nil
 	r.mu.Unlock()
 
 	var problems []error
@@ -473,8 +486,13 @@ func (r *Runtime) Stop() error {
 	}
 	if cmd != nil && cmd.Process != nil {
 		_ = platform.KillProcessTree(cmd)
-		if _, err := cmd.Process.Wait(); err != nil {
-			problems = append(problems, err)
+		if done != nil {
+			select {
+			case <-done:
+				// Exit status after an intentional kill is not a stop failure.
+			case <-time.After(5 * time.Second):
+				problems = append(problems, errors.New("sshd did not exit after kill"))
+			}
 		}
 	}
 	r.mu.Lock()
