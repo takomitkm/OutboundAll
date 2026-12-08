@@ -1,0 +1,6 @@
+2026/12/09 06:44:08 wg: [v2] [wR/Jd] - Received handshake initiation (hybrid)
+2026/12/09 06:44:08 wg: [v2] [wR/Jd] - Sending handshake response (hybrid)
+2026/12/09 06:48:47 wg: [v2] [wR/Jd] - Received handshake initiation (hybrid)
+2026/12/09 06:48:47 wg: [v2] [wR/Jd] - Sending handshake response (hybrid)
+2026/12/09 06:49:01 wg: [v2] [wR/Jd] - Sending handshake initiation (hybrid)
+2026/12/09 06:49:01 wg: [v2] [wR/Jd] - Received handshake response (hybrid)

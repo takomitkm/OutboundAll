@@ -11,9 +11,12 @@
 > PoC 可继续使用；且已在 **WSL Ubuntu 与 Windows（真实 Win32-OpenSSH portable
 > 10.4，标准用户）** 上跑通当前代码的全仓 race 与产品配置 exec+PTY E2E。Windows
 > 标准用户无法启动 sshd 的顾虑已证伪——问题在于 portable sshd 必须**不带 `-D`**
-> 前台启动（第 7.3 节），修复后 Windows 真机 E2E PASS。CI 已在 GitHub Actions
-> 实际全绿（run 48103368438）。剩余 NO-GO 理由：Windows 完整 `v2 node run`
-> 链路未真机跑通、远程 tailnet Node 未复测、热撤销/状态 CLI 未实现。
+> 前台启动（第 7.3 节），修复后 Windows 真机 E2E PASS。2026-12-09 又在本机
+> 隔离 Headscale/DERP 环境跑通 Windows 标准用户 `v2 node run` 完整
+> sshd→tsnet→bridge→Controller 链路（双端 hybrid + `ssh -vvv` PQ KEX，见 §17）。
+> CI 已在 GitHub Actions 实际全绿（run 48103368438）。剩余 NO-GO 理由：
+> Controller 系统 Tailscale 直连形态未验证、102/tailnet 原路径未复测、
+> 热撤销/状态 CLI 未实现。
 
 ## 1. 分支、基线、提交
 
@@ -302,25 +305,22 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 
 ### BLOCKED
 
-1. **Windows 完整 Node（真实 sshd + tsnet + bridge 跨进程真机）**：Windows
-   portable sshd 以标准用户可启动可登录（E-WIN-02 PASS，§7.3 勘误）；但
-   `v2 node run` 的完整链路（sshd→tsnet→bridge→Controller 连接）从未在
-   Windows 上成功启动过——这是下一轮真机验收的缺口（NOT IMPLEMENTED）：
-   bridge-only 旧证据不能替代。
-2. **Windows 本机 `go test -race`**：`-race requires cgo`，本机无 gcc/cgo；
+1. **Windows 本机 `go test -race`**：`-race requires cgo`，本机无 gcc/cgo；
    WSL Ubuntu 已跑全仓 race PASS（`docs/v2-evidence/tests/v2-race-20261207.log`），
    CI Linux job 也已配置，但本机 Windows 这一条仍不能算 PASS。
-3. **102/tailnet Node 的旧 A08 路径未按原样重跑**：原证据是 legacy（root +
+2. **102/tailnet Node 的旧 A08 路径未按原样重跑**：原证据是 legacy（root +
    `PermitRootLogin prohibit-password`）；产品配置已在 WSL/Windows 用非 root
    用户重跑 PASS（A08），但 102 上那条旧路径不再复现，也不作为产品证据。
 
 ### UNVERIFIED
 
-1. Stage A–F 加固后的 WireGuard hybrid 双端证据（只有 2026-12-04 历史日志）。
-2. 远程 tailnet Node 的加固后 Controller exec/shell E2E（WSL loopback E2E 已 PASS，
-   但没有跨 tailnet 的远程节点复测）。
-3. Windows 加固后宿主状态 before/after 快照（只有 bridge-only v2node 历史快照）。
-4. A15 远程 sshd PTY 的 revoke 退出时延（app-layer 30 样本已测，见 A15）。
+1. **Controller 机器系统 Tailscale 直连**：2026-12-09 本地隔离 E2E 已跑通
+   sshd→tsnet→bridge→Controller，但 Controller 侧通过 WSL userspace
+   tailscale + SOCKS5 测试 forwarder，不是“Controller 机器安装系统 Tailscale
+   后直接拨 tailnet IP”的生产形态。
+2. Windows 加固后宿主状态 before/after 快照（只有 bridge-only v2node 历史快照）。
+3. A15 远程 sshd PTY 的 revoke 退出时延（app-layer 30 样本已测，见 A15）。
+4. 102/tailnet Node 的原路径复测（产品配置替代证据已在 WSL/Windows PASS）。
 
 ### NOT IMPLEMENTED
 
@@ -336,7 +336,7 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | ID | 分级 | 说明 |
 |---|---|---|
 | A01 | PASS | `v2` 分支隔离；`main`/`origin/main` = `985d2ce` 未改；无 reset/clean/覆盖 |
-| A02 | PASS | Windows 标准用户（TokenElevation=0）real-sshd E2E：真实 Win32-OpenSSH 10.4 portable（以无 `-D` 启动）+ 回环 SSH exec/PTY 全过（E-WIN-02）。`v2 node run` 完整链路在 Windows 真机 SUCCESS 路径仍缺（bridge-only 的旧快照另存） |
+| A02 | PASS | Windows 标准用户（`BUILTIN\Users`，无管理员）真实 Win32-OpenSSH 10.4 portable（无 `-D`）：sshd 回环监听、tsnet `100.64.0.2`、bridge `:2222`；Controller pin/status/exec/shell 全链路 PASS（§17, E-LOCAL-01） |
 | A03 | PARTIAL | bridge-only v2node 的 14 类宿主状态零变更 PASS；完整 Node 未跑 |
 | A04 | PASS（历史） | 102：仅 `127.0.0.1:19022` 监听，tailnet 2222 零宿主监听 |
 | A05 | PASS（历史） | tsnet state 重启复用同一身份 |
@@ -370,33 +370,38 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
    （`docs/v2-evidence/manifest.md`）。
 3. 2026-12-04 的 102 真机证据仍成立（PQ KEX、双端 hybrid、exec/PTY、revoke），
    支撑“PoC 数据面可工作”。
-4. v1 未受影响，`main` 未改，全部 v1 测试通过。
+4. **2026-12-09 本地隔离 Headscale/DERP E2E**：Windows 标准用户 `v2 node run`
+   完整 sshd→tsnet→bridge→Controller 链路 PASS（localhost harness），双端
+   hybrid 日志、`ssh -vvv` `mlkem768x25519-sha256`、pin/status/exec/shell 全过
+   （§17）。
+5. v1 未受影响，`main` 未改，全部 v1 测试通过。
 
 **Production NO-GO 的理由（必须解决后才可改判）：**
 
-1. **Windows 完整 Node 链路（sshd+tsnet+bridge 全链路）**：Windows 上真实
-   sshd 以标准用户可启动、可接受登录（E-WIN-02 PASS，见 §7.3 勘误）；但
-   `v2 node run` 完整链路（sshd→tsnet→bridge）尚未在 Windows 真机跑通
-   success path（只有回滚路径曾验证）。这一条是“未跑过”，不是“不能跑”。
-   完整链路验证是改判 Production GO 的必备条件。
-2. **热撤销/状态 CLI 与 enrollment 自动化缺失**：`v2 node revoke|status`
+1. **Controller 系统 Tailscale 直连形态未验证**：§17 的 Controller 侧用了
+   WSL userspace tailscale + SOCKS5 测试 forwarder；生产形态要求在 Controller
+   机器安装官方 Tailscale 客户端后直连 tailnet 节点。
+2. **102/tailnet Node 原路径未复测**：A08 产品配置替代证据已在 WSL/Windows
+   PASS，但 102 上那条旧路径未按原样重跑，仍为 PARTIAL 历史项。
+3. **热撤销/状态 CLI 与 enrollment 自动化缺失**：`v2 node revoke|status`
    未实现，registry 修改需手工 JSON + 重启；Headscale API 未接入。
-3. **远程 tailnet Node 的加固后 E2E 未复测**：只有 2026-12-04 历史日志与同机
-   WSL/Windows loopback E2E。
-4. TLA+ 只是有界模型检查，不是 Go 精化证明；安全保证边界见
+4. **A15 真实 sshd PTY 的 revoke 退出时延未测**：只有 bridge app-layer 30 样本。
+5. TLA+ 只是有界模型检查，不是 Go 精化证明；安全保证边界见
    `docs/SECURITY_ASSURANCE.md`。
 
 ### 改判 Production Candidate: GO 的最低条件
 
-- [ ] 在 Windows 上以目标部署方式（portable sshd，标准用户，无 `-D`）跑通
-      `v2 node run` + 真实 sshd + tsnet + bridge 完整链路 + Controller exec/shell，
-      并提供日志；
+- [x] 在 Windows 上以标准用户、portable sshd（无 `-D`）跑通 `v2 node run`
+      完整 sshd→tsnet→bridge + Controller exec/shell，并提供日志（§17）；
+- [ ] Controller 机器用**系统 Tailscale 客户端**直连同一个 Node（替换测试
+      forwarder），并提供同一套 pin/status/exec/shell 日志；
 - [ ] 用非 root OS 用户在产品生成的 `sshd_config`（`PermitRootLogin no`）下
       重跑 102/tailnet Node 的 A08 exec/PTY；
 - [x] 在 Linux CI 实际跑 `go test -race ./...`、bounded fuzz、TLC 全绿
       （GitHub Actions run 48103368438 全绿）；
-- [ ] 完成 `v2 node status|revoke` 与 enrollment 自动化（至少热撤销）；
-- [ ] 重新采集 Stage A–F 后的双端 hybrid 证据（或证明依赖未变并接受历史证据）。
+- [ ] 完成 `v2 node status|revoke` 与 enrollment 自动化（至少热撤销），
+      并测真实 sshd PTY 的 revoke 延迟；
+- [x] 重新采集加固后的双端 hybrid 证据（§17，本地隔离 E2E）。
 
 ## 13. §15 命令与诊断输出
 
@@ -535,3 +540,44 @@ tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现。故�
 + 两个 fuzz target + TLC 28450/3501/depth19）、6 平台 build + SHA256SUMS。
 首轮原始日志与 job 表见 `docs/v2-evidence/ci/README.md` /
 `ci-48103368438.log`。CI 门禁不再是 NO-GO 理由。
+
+## 17. 2026-12-09 本地隔离 Headscale/DERP 全链路 E2E（Windows）
+
+为补上“Windows 完整 Node 成功路径”，在**不触碰 139/102 生产环境**的前提下搭了
+本地隔离控制面：
+
+- Headscale **v0.29.8**（commit 5aeae67）在 WSL Ubuntu 用户态运行，SQLite
+  `/home/takomi/hs-test/data/db.sqlite`，`server_url=http://127.0.0.1:18080`；
+- DERP 使用 Headscale 获取的公共 `controlplane.tailscale.com` map（未搭本地
+  derper）；WSL `tailscaled --tun=userspace-networking --socks5-server=127.0.0.1:1055`
+  以 Tailscale **1.106.3** 加入，节点 `v2-wsl-client` = 100.64.0.1；
+- Windows 标准用户 `tkmnopc\takomi`（`BUILTIN\Users`，无管理员组）运行
+  `OutboundAll v2 node run`：portable Win32-OpenSSH 10.4（完整包、无 `-D`）
+  的 `sshd` 监听 `127.0.0.1:19022`，tsnet 节点 `v2-win-node` = 100.64.0.2，
+  tailnet bridge `:2222`（宿主无 2222 监听）；
+- Controller 使用同一 Windows 主机上的 `OutboundAll v2 controller` +
+  Win32-OpenSSH 10.4 `ssh.exe`；通过 WSL 用户态 tailscale 的 SOCKS5 + 本地
+  TCP forwarder `127.0.0.1:19023` 到达 Node（测试 harness，非产品代码）。
+
+结果（原始日志 `docs/v2-evidence/local-headscale-e2e/`）：
+
+| 项 | 结果 |
+|---|---|
+| Node 启动 | `V2 NODE READY`；sshd 19022 仅 loopback；tailnet 2222 无宿主监听 |
+| Controller pin | `PIN = OK`（host key public + SHA256 pin 写入 known_hosts） |
+| `status --probe` | `PQ-KEX = PASS` / `PIN = OK` / `READY` |
+| `exec` | `V2_FULL_CHAIN_OK`、`tkmnopc\takomi`、host `tkmnopc`，rc=0 |
+| `shell` | cmd banner + `V2_PTY_FULL_CHAIN_OK`，rc=0（stdin 为管道，非真实终端） |
+| SSH KEX | `ssh -vvv`：`kex: algorithm: mlkem768x25519-sha256`，host key `ssh-ed25519` |
+| 双端 hybrid | 同一秒（06:48:47 / 06:49:01）WSL `Sending/Received handshake ... (hybrid)` + Windows `Received/Sending ... (hybrid)` |
+
+限制：
+- Controller 走的是 WSL userspace-tailscale + SOCKS5 的**本地测试 forwarder**，
+  不是“Controller 机器系统 Tailscale 直连”的最终生产形态；这一条仍
+  UNVERIFIED。
+- DERP 是公共 Tailscale DERP，不是本地 derper；控制面 Headscale 是隔离的。
+- 本轮没有重新采 Windows before/after 全量宿主快照（旧 bridge-only 快照另存）。
+
+**影响**：Windows 上 `v2 node run` 的 sshd→tsnet→bridge 成功路径已从
+“未跑通”变为 **PASS（本地隔离 E2E，测试 forwarder）**；这不再是 NO-GO 的
+主要阻断。剩余阻断见 §12。

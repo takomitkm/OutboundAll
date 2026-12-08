@@ -57,6 +57,7 @@ working.
 | E-CI-01 | `ci/README.md`, `ci/ci-48103368438.log` | GitHub Actions run 48103368438 (head 5b5089f): 5/5 jobs success — ubuntu/windows vet+test, smoke, v2 race+fuzz+TLC, 6-target build | PASS (2026-12-08, hosted runner) |
 | E-TEST-11 | `tests/node-lifecycle-20261209.log` | real sshd start→ready→Stop→port closed (`TestStartStopReapsSSHD`) + rollback reached tailnet step | PASS (2026-12-09) |
 | E-TEST-12 | `tests/govulncheck-20261209.log` | `govulncheck ./...` on the v2 module: `No vulnerabilities found` | PASS (2026-12-09) |
+| E-LOCAL-01 | `local-headscale-e2e/` | Local isolated Headscale v0.29.8 + WSL tailscale 1.106.3 + Windows standard-user `v2 node run` full sshd→tsnet→bridge→Controller chain: pin/status/exec/shell, dual-end hybrid, `ssh -vvv` mlkem KEX | **PASS (2026-12-09, harness forwarder; see README limitations)** |
 | E-FORMAL-01 | `../formal/OutboundAllV2.tla`, `../formal/OutboundAllV2.cfg` | Stage A-aligned admission/revoke model incl. pending + LocalDial transition | PASS (model) |
 | E-FORMAL-02 | `../formal/TLC-OutboundAllV2.log` | TLC 2.16: 28450 states generated / 3501 distinct / depth 19 / exit 0 | PASS (model) |
 
@@ -143,6 +144,23 @@ c49266b5e864634b6b2c4c4be2b782a7ee636b8969f3acc68d6a33822bb04929  tests/v2-fuzz-
 335ef69cced0889765f910acb84dc5e8853bca7d09c350da527982e5e5cea5fb  ci/README.md
 415f12c153350547757e234c558e23e95aba57c343909dd4ec176b3db0941329  tests/node-lifecycle-20261209.log
 53b4ac90db42510b78120248395c05b1e7ebebdcbf786981f6f25fa9aa83e550  tests/govulncheck-20261209.log
+0c2b8a05bee9d454fbcb0b03211ebe7db866de07af0985c535c472367ab84335  local-headscale-e2e/README.md
+76a3fc1b66660b7cab59762d7baadfc10781523e05b2bb547ffe89cc5ba8a701  local-headscale-e2e/controller-exec.log
+0c53c1f2ea38655bafc720c50b74b8665048629c6d898e520a803a11e6fa340d  local-headscale-e2e/controller-pin.log
+10812a56f3379defe5bc0198002ca1a378345ed433e0869a1cf6720db7792968  local-headscale-e2e/controller-shell.log
+ce76bda1896ffeb895ab43dabedf524fe669c77bf4a63996606b4aca79e169b7  local-headscale-e2e/controller-status.log
+35eb389246c758aa6ad8cad22ee17760f54665763984cbdedb20fa755c7d73f4  local-headscale-e2e/headscale-nodes.json
+f0591d9f69558eeab66eda8f2a672508723ffddae63ac0ae642589412dfb57a5  local-headscale-e2e/headscale-version.txt
+067b1754fbe4c55cae73dbf6413643039bc21d61877eb1bafa8894e334108abe  local-headscale-e2e/machines-v2.json
+64de38bda31f1ab5ae05b9873c71114e975698e7cd4725bb7bf139bc9b1eff4e  local-headscale-e2e/node-config.json
+6051f2aa67c3cee4ba15a376f8523aeea4238d96425517d67ac2313a3f1dce0e  local-headscale-e2e/node-verbose.log
+cbb361e22f694b2688dd6cc75773b6ce4ef9aef6f004b4facbf8b475cff34f57  local-headscale-e2e/registry-v2.json
+b4fde720c428517f722e4c1db2db1cab372b65ce11e2cc294acb546a6b8a30b4  local-headscale-e2e/ssh-vvv-fullchain.log
+6433cc80effb7d65bea1cd604d7df8a9a10fb55a404ed4c9e5d393bded63df13  local-headscale-e2e/tailscale-version.txt
+7d1667bf77a67e3c9a24f3f4feb1ba1771eac11974ebc48e933706480c9434ce  local-headscale-e2e/windows-hybrid-lines.txt
+efdcd0ead01283c05170dab42425498a82316adba48224cf980e1b592c918723  local-headscale-e2e/windows-listeners.txt
+887b9d762e7266a6184d05ae7608bef01b9182e1e164b455c303a6267c320990  local-headscale-e2e/windows-whoami-groups.txt
+095512de29d29ba8915910f68e6015de6e7093ac0450edda03c8870d34231f29  local-headscale-e2e/wsl-hybrid-lines.txt
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/before.integrity.txt
 f7d09be901e5127440d977d475725d3d9917ce86dc8cd8b486be6e931a4f66e6  windows/after.integrity.txt
 51f2c8ddb79bb444f55bdec9cec22173d9d7ce742eeab0ca5f15781d0ba32792  windows/snapshot-diff.txt

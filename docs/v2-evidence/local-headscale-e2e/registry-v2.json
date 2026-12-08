@@ -1,0 +1,22 @@
+{
+  "config_version": 2,
+  "min_peer_capability_version": 152,
+  "nodes": {
+    "v2-wsl-client": {
+      "node_id": "v2-wsl-client",
+      "peer_stable_id": "1",
+      "peer_node_key": "nodekey:c11fc97677a2f7e486281d0699a9dc35e90d5f418d47224d68fcb6190cd7a707",
+      "min_tailscale_version": "1.106.0",
+      "status": "active"
+    }
+  },
+  "peers": {
+    "1": {
+      "node_id": "v2-wsl-client",
+      "peer_stable_id": "1",
+      "peer_node_key": "nodekey:c11fc97677a2f7e486281d0699a9dc35e90d5f418d47224d68fcb6190cd7a707",
+      "min_tailscale_version": "1.106.0",
+      "status": "active"
+    }
+  }
+}

@@ -1,0 +1,1 @@
+PIN = OK alias=v2-win-node key_type=ssh-ed25519 known_hosts=.run-v2/known_hosts-v2

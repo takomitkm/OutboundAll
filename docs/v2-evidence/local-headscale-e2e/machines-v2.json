@@ -1,0 +1,26 @@
+{
+  "config_version": 2,
+  "machines": {
+    "v2-win-node": {
+      "display": "v2-win-node",
+      "anchors": [
+        {
+          "node_id": "v2-win-node",
+          "tailnet_target": "127.0.0.1",
+          "tailnet_port": 19023,
+          "os_user": "takomi",
+          "identity_file": "S:\\apps\\llm\\agentwork\\dialhome\\.run-v2\\hs-node\\keys\\controller_ed25519",
+          "host_key_public": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAB0hxz2oCuHedUdz8E4NaHWpvTdPS9E9jiswliiS9Fw takomi@tkmnopc",
+          "host_key_fingerprint": "SHA256:2SRZTFQ7GEThkQgNZO2fo2PYNZaFOxBuhEcmS65JbRk",
+          "expected_peer_stable_id": "1",
+          "min_tailscale_version": "1.106.0",
+          "min_openssh_version": "9.6",
+          "allowed_kex": [
+            "mlkem768x25519-sha256",
+            "sntrup761x25519-sha512"
+          ]
+        }
+      ]
+    }
+  }
+}

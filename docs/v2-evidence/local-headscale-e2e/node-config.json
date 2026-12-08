@@ -1,0 +1,46 @@
+{
+  "config_version": 2,
+  "data_dir": "S:\\apps\\llm\\agentwork\\dialhome\\.run-v2\\hs-node",
+  "node": {
+    "name": "v2-win-node",
+    "mode": "persistent",
+    "tailnet": {
+      "control_url": "http://127.0.0.1:18080",
+      "state_dir": "S:\\apps\\llm\\agentwork\\dialhome\\.run-v2\\hs-node\\tsnet-state",
+      "listen_addr": ":2222",
+      "hostname": "v2-win-node",
+      "auth_key_env": "OUTBOUNDALL_TAILNET_AUTHKEY",
+      "enroll_tags": [],
+      "require_ready": true
+    },
+    "sshd": {
+      "listen": "127.0.0.1:19022",
+      "openssh_dir": "S:\\apps\\llm\\agentwork\\dialhome\\.run-v2\\OpenSSH-Win64",
+      "host_key": "S:\\apps\\llm\\agentwork\\dialhome\\.run-v2\\hs-node\\keys\\host_ed25519",
+      "authorized_keys": "S:\\apps\\llm\\agentwork\\dialhome\\.run-v2\\hs-node\\keys\\authorized_keys",
+      "log": "S:\\apps\\llm\\agentwork\\dialhome\\.run-v2\\hs-node\\logs\\sshd.log",
+      "pid_file": "S:\\apps\\llm\\agentwork\\dialhome\\.run-v2\\hs-node\\state\\sshd.pid",
+      "allowed_kex": [
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512"
+      ]
+    },
+    "bridge": {
+      "max_connections": 16,
+      "whois_timeout_seconds": 3,
+      "require_authorized_peer": true,
+      "max_idle_seconds": 300,
+      "per_peer_limit": 4
+    },
+    "security": {
+      "require_tailnet_client_version": "1.106.0",
+      "require_pq_wireguard_handshake": true,
+      "require_pq_ssh_kex": true,
+      "allowed_ssh_kex": [
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512"
+      ]
+    }
+  },
+  "peers": []
+}

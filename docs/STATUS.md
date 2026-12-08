@@ -11,10 +11,10 @@
 > |---|---|---|
 > | Bridge admission/revoke P0（pending cap、StableID per-peer、half-close、TOCTOU） | ✅ PASS(unit) | `internal/bridge/v2` hardening tests |
 > | v2 canonical config + v1→v2 迁移 round-trip | ✅ PASS(unit) | `internal/configv2` |
-> | Node runtime（sshd→tsnet→bridge→rollback） | ✅ PASS(unit)；Windows portable sshd 真机 exec+PTY E2E **PASS**（无 `-D` 启动，勿误判 BLOCKED） | `internal/node/v2`, E-WIN-02 |
-> | Controller v2 CLI `shell/exec/status` | ✅ PASS(unit)；Linux + Windows 真机 E2E PASS；远程 tailnet 待复测 | `internal/controller/v2`, `internal/cli` |
-> | PQ-only SSH KEX | ✅ PASS（2026-12-04 证据）；A08 产品配置已用非 root 用户重跑 PASS（旧 102 root 证据标 legacy） | manifest E-SSH-01/02, E-WIN-02 |
-> | WireGuard hybrid 双端日志 | ✅ PASS（2026-12-04 logged）；加固后未重跑 | manifest E-TN-01/02 |
+> | Node runtime（sshd→tsnet→bridge→rollback） | ✅ PASS(unit)；**Windows 标准用户完整 `v2 node run` 链路 PASS**（本地隔离 Headscale，sshd+tsnet+bridge 全部起来） | `internal/node/v2`, E-LOCAL-01 |
+> | Controller v2 CLI `shell/exec/status` | ✅ PASS(unit)；Linux + Windows 真机 E2E PASS；本地隔离全链路 pin/status/exec/shell PASS（WSL SOCKS forwarder harness） | `internal/controller/v2`, `internal/cli`, E-LOCAL-01 |
+> | PQ-only SSH KEX | ✅ PASS（2026-12-04 证据）；A08 产品配置已用非 root 用户重跑 PASS（旧 102 root 证据标 legacy）；全链路 `ssh -vvv` mlkem PASS | manifest E-SSH-01/02, E-WIN-02, E-LOCAL-01 |
+> | WireGuard hybrid 双端日志 | ✅ PASS（2026-12-04 + **2026-12-09 本地隔离 E2E 双端同秒 hybrid**） | manifest E-TN-01/02, E-LOCAL-01 |
 > | TLA+ 模型（admission/revoke 对齐） | ✅ PASS(model)：28450 states / 3501 distinct / depth 19 | `formal/TLC-OutboundAllV2.log` |
 > | race/fuzz | ✅ PASS：WSL race + GitHub Actions run 48103368438 全绿 | manifest E-TEST-01/03, E-CI-01 |
 > | CI（GitHub Actions） | ✅ 5/5 job success（ubuntu/windows test、smoke、v2 race+fuzz+TLC、6 平台 build） | `docs/v2-evidence/ci/` |

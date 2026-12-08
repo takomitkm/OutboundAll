@@ -1,0 +1,104 @@
+[
+	{
+		"id": 1,
+		"machine_key": "mkey:e61538cdf53c97777e5cb9151fd36b65a4cb16cbf9e475e12b2db67d41ac5047",
+		"node_key": "nodekey:c11fc97677a2f7e486281d0699a9dc35e90d5f418d47224d68fcb6190cd7a707",
+		"disco_key": "discokey:f9875a5ff5f6ead51887efc3d95a6a36b5989bb8dcd4ddb4ab000555bd423c42",
+		"ip_addresses": [
+			"100.64.0.1",
+			"fd7a:115c:a1e0::1"
+		],
+		"name": "v2-wsl-client",
+		"user": {
+			"id": 1,
+			"name": "v2test",
+			"created_at": {
+				"seconds": 1796767463,
+				"nanos": 259104138
+			}
+		},
+		"last_seen": {
+			"seconds": 1796770352,
+			"nanos": 743362148
+		},
+		"pre_auth_key": {
+			"user": {
+				"id": 1,
+				"name": "v2test",
+				"created_at": {
+					"seconds": 1796767463,
+					"nanos": 259104138
+				}
+			},
+			"id": 1,
+			"key": "<redacted-used-key>",
+			"used": true,
+			"expiration": {
+				"seconds": 1796853888,
+				"nanos": 480479374
+			},
+			"created_at": {
+				"seconds": 1796767488,
+				"nanos": 482053765
+			}
+		},
+		"created_at": {
+			"seconds": 1796767622,
+			"nanos": 696443994
+		},
+		"register_method": 1,
+		"given_name": "v2-wsl-client",
+		"online": true
+	},
+	{
+		"id": 2,
+		"machine_key": "mkey:97aefca4cd94a7dc3cbafaa8edf65f9de6af1e66441809ed1bb2ba7d9081e071",
+		"node_key": "nodekey:c3f81b7bec5f2b35e92c4ef35c66ba96c962014c80ec38dbe1c89adde7611117",
+		"disco_key": "discokey:afebaa9c30b706a5f15daa47da6496471abac5b6c2dc5293f9a21dfe5e6de065",
+		"ip_addresses": [
+			"100.64.0.2",
+			"fd7a:115c:a1e0::2"
+		],
+		"name": "v2-win-node",
+		"user": {
+			"id": 1,
+			"name": "v2test",
+			"created_at": {
+				"seconds": 1796767463,
+				"nanos": 259104138
+			}
+		},
+		"last_seen": {
+			"seconds": 1796770300,
+			"nanos": 171911388
+		},
+		"pre_auth_key": {
+			"user": {
+				"id": 1,
+				"name": "v2test",
+				"created_at": {
+					"seconds": 1796767463,
+					"nanos": 259104138
+				}
+			},
+			"id": 2,
+			"key": "<redacted-used-key>",
+			"used": true,
+			"expiration": {
+				"seconds": 1796854884,
+				"nanos": 377059463
+			},
+			"created_at": {
+				"seconds": 1796768484,
+				"nanos": 396501433
+			}
+		},
+		"created_at": {
+			"seconds": 1796768529,
+			"nanos": 42519766
+		},
+		"register_method": 1,
+		"given_name": "v2-win-node",
+		"online": true
+	}
+]
