@@ -7,6 +7,7 @@ secrets/
 *.err
 .tmp/
 dist/
+.run-v2/
 
 # Evidence logs are intentional evidence, not runtime noise.
 !docs/v2-evidence/**/*.log
