@@ -191,7 +191,8 @@ rootless OpenSSH sshd（loopback-only, PQ-only KEX, Shell/PTY/exec）
 | `go vet ./...` | PASS（无输出） | 本机 go1.27.4 windows/amd64 |
 | `go test ./... -count=1` | PASS（23 包） | 含全部 v1 包 + v2 包 |
 | `go test -race ./...`（WSL Ubuntu，Go 1.27.4） | **PASS**（19 个有测试包，exit 0） | `docs/v2-evidence/tests/v2-race-20261205.log`；本机 Windows 因无 cgo 不能跑 |
-| GitHub Actions `ci`（run 48103368438，head 5b5089f） | **PASS**：5/5 job success | ubuntu+windows vet/test、smoke、v2 race/fuzz/TLC、6 平台 build+checksums；原始日志 `docs/v2-evidence/ci/ci-48103368438.log` |
+| GitHub Actions `ci`（run 48103368438，head 5b5089f；后续 runs 48107337682/48109707181/48112692002 均 success） | **PASS**：5/5 job success | ubuntu+windows vet/test、smoke、v2 race/fuzz/TLC、6 平台 build+checksums；原始日志 `docs/v2-evidence/ci/ci-48103368438.log` |
+| `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` | PASS：`No vulnerabilities found` | `docs/v2-evidence/tests/govulncheck-20261209.log` |
 | `go test ./internal/controller/v2 -run TestControllerExecEndToEnd -v`（WSL） | **PASS**（0.64s） | 真实产品 `GenerateSSHDConfig`（`PermitRootLogin no`）+ 非 root 用户 + exec + PTY shell；`docs/v2-evidence/tests/v2-controller-e2e-20261205.log` |
 | `go test ./internal/controller/v2 -run TestControllerExecEndToEnd -v`（**Windows**） | **PASS**（7.7s） | **真实 Win32-OpenSSH 10.4 portable + 标准用户 + 无 `-D`**，exec + PTY shell；`docs/v2-evidence/tests/v2-controller-e2e-windows-20261205.log` |
 | `go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzValidateLocalAddr$' -fuzztime 15s` | PASS，653,167 execs | 16.166s |
