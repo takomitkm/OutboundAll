@@ -18,9 +18,26 @@ Go 单二进制，三个角色同仓：`node` / `controller` / `relay`。
 >   Windows 标准用户、无 UAC/TUN/服务/宿主监听运行。默认关闭 PQ 降级：
 >   要求两端 Tailscale ≥ v1.106（混合 WireGuard X25519+ML-KEM-768）、
 >   Headscale ≥ v0.29.8、OpenSSH PQ-only KEX（mlkem768x25519-sha256 等）。
->   **仅为数据面/Shell 会话保密性目标**；签名与 Headscale 控制面仍为经典算法。
+>
+>   **PQ 覆盖范围（重要：不是“全 PQ”）：**
+>   - ✅ 数据面：Tailscale v1.106+ **hybrid WireGuard**（X25519 + ML-KEM-768），
+>     两端都必须 ≥ v1.106，否则不称 PQ。
+>   - ✅ Shell 会话密钥交换：OpenSSH **PQ-only KEX**
+>     （`mlkem768x25519-sha256` / `sntrup761x25519-sha512`），无经典 fallback。
+>   - ❌ SSH host/user 签名：仍是 **Ed25519（经典）**，不是 PQ。
+>   - ❌ Tailscale/Headscale 控制面：Noise 为 **X25519（经典）**；设备签名 /
+>     Tailnet Lock 为 Ed25519（经典）。
+>   - ⚠️ DERP/TLS 不能一概称为 PQ；DERP 只转发已加密的 WireGuard 包，但可见
+>     流量大小/时间/对端等元数据。直连失败时 DERP 会承载会话流量。
+>
+>   因此准确口径是：**“数据面与 Shell 会话的 hybrid PQ 机密性”**，不是
+>   “全面后量子安全”。如果需求包含 **PQ 身份签名 / PQ 控制面**，当前上游
+>   OpenSSH/Tailscale 没有成熟支持；本项目不会自研替换密码协议，此类需求
+>   应判 `NO-GO` 或等待上游能力。
+>
 >   详见 `docs/01-V2-ARCHITECTURE.md`、`docs/V2_IMPLEMENTATION_REPORT.md`、
->   `docs/V2_HARDENING_REPORT.md`（加固/完成度与最终判定）。
+>   `docs/V2_HARDENING_REPORT.md`（加固/完成度与最终判定）、
+>   `docs/SECURITY_ASSURANCE.md`（证明边界）。
 >
 >   ```bash
 >   OutboundAll v2 node run --config config-v2.json --registry registry-v2.json --sshd /usr/sbin/sshd

@@ -8,6 +8,7 @@
 - **`docs/V2_HARDENING_REPORT.md`** — v2 加固/完成度最终报告（Stage A–H、P0 修复、测试门禁、A01–A20 分级、`PoC GO / Production NO-GO` 判定）。读它：你要知道 v2 现在到底能做什么、还差什么。
 - **`docs/V2_ENROLLMENT_CLOSURE.md`** — 手工 PreAuthKey 登记闭环（Node 启动、Controller anchor、host-key pin、应用 allowlist）。读它：你要真正部署一台 v2 节点。
 - **`docs/v2-evidence/manifest.md`** — 证据总索引与 SHA-256（hybrid、SSH KEX、revoke、race/fuzz、Windows 快照）。
+- **`docs/SECURITY_ASSURANCE.md`** — PQ 边界：数据面与 Shell KEX 是 hybrid PQ；SSH 签名、Tailscale/Headscale 控制面（Noise）、Tailnet Lock 仍是经典算法，**不是全 PQ**。
 - **`docs/V2_IMPLEMENTATION_REPORT.md`** — 2026-12-04 旧实施报告；其 §12 是 2026-12-05 加固勘误（A08 等分级修正），必须与正文一起读。
 
 ## 我要部署节点
