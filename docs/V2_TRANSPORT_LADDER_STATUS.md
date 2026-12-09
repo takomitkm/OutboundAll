@@ -24,6 +24,34 @@ Status of the three-tier transport ladder added on branch `v2`.
   `ssh.exe` supports an approved PQ KEX (`ssh -Q kex`). The pinned portable
   package is already 10.4.0.0p1-Preview with SHA-256 in v1 `internal/openssh`.
 
+## Free switching (implemented in `internal/transport/v2/arbiter.go`)
+
+The three tiers are not a strict unconditional ladder: `Arbiter` lets any tier
+be the active candidate, with hysteresis so a slow or flapping tier cannot
+steal the path.
+
+Mapping from Tailscale `wgengine/magicsock`:
+
+| Tailscale | OutboundAll |
+|---|---|
+| `bestAddr` = best non-DERP path | active tier selected by `Arbiter` |
+| `derpAddr` = fallback/bootstrap path | next eligible tier |
+| `betterAddr(a,b)` direct-first | `score`: lower Tier wins; latency is tie-breaker |
+| 1% latency hysteresis (`aPoints <= 1 && bPoints == 0` -> keep) | `Hysteresis` margin (default 50 score points) |
+| failover immediately when direct fails | `failover`: active ineligible -> best eligible, reason `failover` |
+| recovery after stable probes | `MinStableProbes` consecutive wins before switching back, reason `switch` |
+
+Rules:
+
+- All tiers must pass `PQPass` with non-empty evidence and reachability `up`;
+  a classical-only tier is never selected.
+- `Tier1` preference is a score band (0), `Tier2` 1000, `Tier3` 2000, plus
+  latency in ms; the challenge must beat the incumbent by `Hysteresis`.
+- Failover is immediate; recovery is sticky: the challenger needs
+  `MinStableProbes` consecutive wins.
+- `MaxAge` freshness is optional in the arbiter; report-level
+  `CheckFreshness` remains mandatory.
+
 ## Not yet implemented
 
 - The actual network control channel that carries signed reports/decisions

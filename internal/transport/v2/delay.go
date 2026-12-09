@@ -23,6 +23,7 @@ type DelayMachine struct {
 	signPriv  ed25519.PrivateKey
 	seq       uint64
 	reports   map[string]PathReport
+	arbiters  map[string]*Arbiter
 	maxAge    time.Duration
 	clockSkew time.Duration
 	now       func() time.Time
@@ -36,9 +37,14 @@ func NewDelayMachine(signPriv ed25519.PrivateKey, maxAge, clockSkew time.Duratio
 	}
 	pub := append(ed25519.PublicKey(nil), signPriv.Public().(ed25519.PublicKey)...)
 	return &DelayMachine{
-		nodePub: map[string]ed25519.PublicKey{},
-		signPub: pub, signPriv: append(ed25519.PrivateKey(nil), signPriv...),
-		reports: map[string]PathReport{}, maxAge: maxAge, clockSkew: clockSkew, now: time.Now,
+		nodePub:   map[string]ed25519.PublicKey{},
+		signPub:   pub,
+		signPriv:  append(ed25519.PrivateKey(nil), signPriv...),
+		reports:   map[string]PathReport{},
+		arbiters:  map[string]*Arbiter{},
+		maxAge:    maxAge,
+		clockSkew: clockSkew,
+		now:       time.Now,
 	}, nil
 }
 
@@ -106,10 +112,14 @@ func (d *DelayMachine) Decide(nodeID, reason string, ttl time.Duration) (PathDec
 	if !ok {
 		return PathDecision{}, fmt.Errorf("%w: %s", ErrNoReport, nodeID)
 	}
-	selected, err := Select(r)
+	// Run the free-switch arbiter: it may keep the incumbent, fail over, or
+	// switch after hysteresis and consecutive wins.
+	arb := d.arbiterFor(nodeID)
+	sel, err := arb.Select(r.Tiers, now, DefaultSwitchPolicy())
 	if err != nil {
 		return PathDecision{}, err
 	}
+	selected := sel.Tier
 	var pq PQVerdict
 	for _, tr := range r.Tiers {
 		if tr.Tier == selected {
@@ -130,6 +140,21 @@ func (d *DelayMachine) Decide(nodeID, reason string, ttl time.Duration) (PathDec
 		return PathDecision{}, err
 	}
 	return decision, nil
+}
+
+// arbiterFor returns the per-node switch state machine.
+func (d *DelayMachine) arbiterFor(nodeID string) *Arbiter {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.arbiters == nil {
+		d.arbiters = map[string]*Arbiter{}
+	}
+	a, ok := d.arbiters[nodeID]
+	if !ok {
+		a = NewArbiter()
+		d.arbiters[nodeID] = a
+	}
+	return a
 }
 
 // PublicKey returns the delay machine's decision verification key.
