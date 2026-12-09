@@ -8,7 +8,23 @@
 
 Go 单二进制，三个角色同仓：`node` / `controller` / `relay`。
 
+> ## ⚠️ 本分支（`singbox`）已被放弃，不再演进
+>
+> 本分支是 **Headscale + DERP + sing-box** 的重实现（文档见 [docs/hs/](docs/hs/README.md)），
+> 已被 `v2` 分支（上游 `tailscale.com/tsnet`）整体替代。**新部署请勿使用本分支。**
+>
+> **放弃的原因不是 sing-box 接 Tailscale 有 bug。** 历史上"sing-box 不上报 UDP 端点、
+> 打洞没有候选地址、恒走 DERP"的结论，经 2026-12-04 源码级再调查被推翻——`PeerStatus.Addrs`
+> 自 tailscale v1.16.0 起对 peer 恒为空，是字段语义，不是 fork 缺陷。真正放弃的原因是工程权衡：
+> fork 落后 4 个月 + ADR-006 安全门控（早于 Headscale v0.29.7 要求的 v1.104.4 SSH 修复）、
+> 需要外部 sing-box 二进制（vs tsnet 纯 Go module）、运维复杂度更高（外部二进制 + hs-node
+> 监管 + HKCU Run）。
+>
+> 完整说明（含源码证据与对比表）：**[docs/hs/SUPERSEDED.md](docs/hs/SUPERSEDED.md)**。
+
 > **分支说明**
+> - `singbox` — **本分支，已放弃（存档）**：Headscale + DERP + sing-box 重实现，被 `v2` 替代。
+>   只读参考，不再演进。放弃原因见 [docs/hs/SUPERSEDED.md](docs/hs/SUPERSEDED.md)。
 > - `main` — **当前开发分支**：Go 重构版（本文件所述）。
 > - `go` — **存档分支**：Go 重构完成时的快照（`0b78c37`，Phase 0–10 验收 +
 >   2026-11-15 安全审评修复）。只读参考，不再更新。（原 `go-rewrite`，已改名 `go`）

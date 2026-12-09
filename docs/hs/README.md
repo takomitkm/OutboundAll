@@ -1,5 +1,7 @@
 # docs/hs — 文档索引（Headscale + DERP + sing-box 重实现）
 
+> ⚠️ **本目录（重实现）已被 `v2`（上游 tsnet）替代**，分支不再演进。
+> 放弃原因与源码证据见 **[SUPERSEDED.md](SUPERSEDED.md)**。
 > 参考实现（现行 Go 版）的文档在 `docs/` 根；本目录是重实现的全部文档。
 > 执行正本：根 `PLAN.md`；台账：根 `IMPLEMENTATION_PROGRESS.md`。
 
@@ -7,6 +9,7 @@
 
 | 我要… | 读 |
 |---|---|
+| **为何被放弃 / 被谁替代** | **[SUPERSEDED.md](SUPERSEDED.md)** |
 | 理解整体架构 | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | 审计安全边界 | [SECURITY_MODEL.md](SECURITY_MODEL.md)（N' 负向矩阵） |
 | 评估威胁模型 | [THREAT_MODEL.md](THREAT_MODEL.md)（16 威胁 + 4 净发现） |
