@@ -52,19 +52,50 @@ Rules:
 - `MaxAge` freshness is optional in the arbiter; report-level
   `CheckFreshness` remains mandatory.
 
+## Runtime and control channel (implemented)
+
+- `internal/transport/v2/control`: PQ-only SSH control channel. `SshChannel`
+  forces `StrictHostKeyChecking=yes`, a dedicated `known_hosts`, `BatchMode`,
+  and PQ-only `KexAlgorithms` (no `accept-new`, no classical KEX). `Handler`
+  reads newline-framed signed reports, verifies/registers/decides, and returns
+  signed decisions. Tests cover forged reports, unregistered nodes, framing,
+  and decision signature verification.
+- `internal/transport/v2/runner.go`: `Runner` drives the Node control loop:
+  probe every tier → sign a `PathReport` → submit → apply the signed decision.
+  Failures are recorded but an already valid decision stays until it expires;
+  `NO_TRANSPORT` is enforced by the Manager when no decision is valid.
+- `internal/transport/v2/probes`: `HybridEvidenceSink` captures real tsnet log
+  lines (`handshake ... (hybrid)`) and `TailnetProber` declares Tier 1 PQPass
+  only after **both** initiation and response hybrid lines are observed.
+- `internal/delay`: delay-machine store (decision signing key + registered Node
+  report public keys), atomic hardened save, and `BuildMachine`.
+- `internal/cli`: `OutboundAll v2 delay init|register|show|path-control`.
+  `path-control` is designed as an SSH forced command over stdin/stdout.
+  CLI lifecycle test covers init → register → signed decision.
+- `internal/nodebuild`: builds the Node `Runner` from config + protected env
+  inputs (`OUTBOUNDALL_PATH_REPORT_KEY`, `OUTBOUNDALL_PQ_SSH`,
+  `OUTBOUNDALL_PATH_SSH_KEY`, `OUTBOUNDALL_PATH_KNOWN_HOSTS`); it rejects a
+  `ssh.exe` without PQ KEX before any connection.
+- `internal/node/v2`: production startup installs the `PathRunner` as the
+  bridge `PathAdmitter` and supervises its control loop; stop cancels/joins the
+  loop. Tests prove a decision appears and that a broken channel yields
+  `NO_TRANSPORT`.
+- `internal/cli/v2.go`: `v2 node run` in `persistent` mode now requires and
+  wires the transport control loop (legacy acceptance runs can keep temporary
+  mode without it).
+
 ## Not yet implemented
 
-- The actual network control channel that carries signed reports/decisions
-  between Node and delay machine.
 - Tier 2 runtime: starting/supervising the outbound PQ-only SSH reverse tunnel
-  process and its local admission bridge.
+  process and its local admission listener.
 - Tier 3 runtime: delay-machine application relay listener and per-leg KEX
   evidence collection.
-- Tier 1 runtime integration: feeding the `PathAdmitter` into `cmd/v2node`
-  / `node/v2/runtime` production startup. The gate is available and tested,
-  but the current acceptance binary does not set it.
-- E2E acceptance items A21–A25 in `02-V2-AGENT-EXECUTION-PLAN.md` require the
-  runtime/control-channel work above.
+- Probes for Tiers 2/3: currently only Tier 1 has a real evidence prober;
+  the Runner accepts additional `Prober` implementations, but Tier 2/3
+  reporters are not wired.
+- End-to-end multi-machine switching test (local ↔ `102` ↔ delay role) and
+  A21–A25 in `02-V2-AGENT-EXECUTION-PLAN.md`; unit/CLI tests are green but E2E
+  evidence is required before claiming the data plane switches.
 
 ## Why this split
 

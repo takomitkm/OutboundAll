@@ -57,6 +57,35 @@
   并用 `ssh -Q kex` 实测确认支持 PQ 算法；**不要用 PATH 里的 `ssh.exe`**
   （Windows System32 9.5p2 无 PQ KEX）。
 
+### delay 机（路径注册与决策签发）
+
+`delay` 是一个**角色**，当前部署可用 Linux `102`。在一台能被 Node 出站
+SSH 到达的机器上执行：
+
+```bash
+OutboundAll v2 delay init --store <secure-dir>/delay-store.json
+# 记下打印的 DELAY PUBLIC KEY，写进 Node 配置的 transport.delay_identity
+OutboundAll v2 delay register --store <...> --node node-1 --pubkey-file node.pub
+OutboundAll v2 delay show --store <...>
+```
+
+把 `delay path-control` 配成该 SSH 用户的 **forced command**，它只在 stdin/
+stdout 上处理签名报告/决策，绝不承载 Shell 数据：
+
+```bash
+OutboundAll v2 delay path-control --store <...> --max-age 1m --decision-ttl 30s
+```
+
+Node 的私有材料**不进配置 JSON**，通过环境变量提供（值本身禁止落盘/打日志）：
+
+| 环境变量 | 含义 |
+|---|---|
+| `OUTBOUNDALL_PATH_REPORT_KEY` | Node 报告签名私钥（standard-base64 ed25519） |
+| `OUTBOUNDALL_DELAY_STORE` | delay 机 store 路径（CLI 默认也可） |
+| `OUTBOUNDALL_PQ_SSH` | pinned 便携 `ssh.exe` 路径（`ssh -Q kex` 会被实测） |
+| `OUTBOUNDALL_PATH_SSH_KEY` | Node 连 delay 的 SSH 身份私钥 |
+| `OUTBOUNDALL_PATH_KNOWN_HOSTS` | 严格 pin 的 dedicated known_hosts |
+
 当前实现进度与未完成项见 `docs/V2_TRANSPORT_LADDER_STATUS.md`。
 
 ## 诊断命令

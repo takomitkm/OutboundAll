@@ -20,7 +20,9 @@ import (
 	enrollv2 "github.com/takomitkm/outboundall/internal/enroll/v2"
 	"github.com/takomitkm/outboundall/internal/errs"
 	noderuntime "github.com/takomitkm/outboundall/internal/node/v2"
+	"github.com/takomitkm/outboundall/internal/nodebuild"
 	"github.com/takomitkm/outboundall/internal/platform"
+	tv2 "github.com/takomitkm/outboundall/internal/transport/v2"
 )
 
 // runV2Impl routes the next-generation (tailnet/bridge) role commands. v1
@@ -149,11 +151,28 @@ func runV2Node(args []string) error {
 	if *verbose {
 		logf = func(format string, args ...any) { log.Printf(format, args...) }
 	}
+
+	// The three-tier path control loop is optional for legacy acceptance runs,
+	// but production (persistent mode) requires it: without a signed decision
+	// the bridge admits no sessions.
+	var pathRunner *tv2.Runner
+	if cfg.Node.Mode == "persistent" {
+		inputs, err := nodebuild.LoadInputs(cfg)
+		if err != nil {
+			return fmt.Errorf("v2 node: transport inputs: %w", err)
+		}
+		pathRunner, err = nodebuild.BuildRunner(cfg, inputs)
+		if err != nil {
+			return fmt.Errorf("v2 node: transport runner: %w", err)
+		}
+	}
+
 	rt := noderuntime.New(noderuntime.Config{
 		Config:     cfg,
 		Registry:   reg,
 		SSHdExe:    sshd,
 		AllowUsers: *allowUsers,
+		PathRunner: pathRunner,
 		Logf:       logf,
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -204,6 +204,13 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
 不满足上述规则时 `Validate()` 直接失败（fail-closed），不会带着半合法的
 配置启动。
 
+`transport.delay_identity` 是 delay 机的 **ed25519 公钥**（standard-base64），
+由 `OutboundAll v2 delay init` 生成；Node 侧报告签名私钥
+`OUTBOUNDALL_PATH_REPORT_KEY`、SSH 身份私钥与 known_hosts **只在环境变量中
+提供**，绝不写进本 JSON。Node 连接 delay 的 SSH 客户端路径由
+`OUTBOUNDALL_PQ_SSH` 指定，构建 Runner 时会实测 `ssh -Q kex` 是否包含 PQ
+算法；不含则直接失败（不信任 PATH 里的 `ssh.exe`）。
+
 ### 7.2.1 应用注册表（`registry.json`，v2）
 
 ```json
