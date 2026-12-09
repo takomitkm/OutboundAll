@@ -56,6 +56,36 @@ func NewArbiter() *Arbiter {
 	return &Arbiter{wins: map[Tier]int{}}
 }
 
+// ArbiterState is the serializable form of an arbiter's switching state.
+type ArbiterState struct {
+	Active    Tier        `json:"active"`
+	HasActive bool        `json:"has_active"`
+	Wins      map[int]int `json:"wins"`
+}
+
+// Snapshot returns the current switching state for persistence.
+func (a *Arbiter) Snapshot() ArbiterState {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	wins := make(map[int]int, len(a.wins))
+	for t, n := range a.wins {
+		wins[int(t)] = n
+	}
+	return ArbiterState{Active: a.active, HasActive: a.hasActive, Wins: wins}
+}
+
+// Restore replaces the switching state from a persisted snapshot.
+func (a *Arbiter) Restore(s ArbiterState) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.active = s.Active
+	a.hasActive = s.HasActive
+	a.wins = map[Tier]int{}
+	for k, v := range s.Wins {
+		a.wins[Tier(k)] = v
+	}
+}
+
 // Active returns the current active tier, if any.
 func (a *Arbiter) Active() (Tier, bool) {
 	a.mu.Lock()

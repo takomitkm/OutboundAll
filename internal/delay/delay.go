@@ -36,6 +36,7 @@ type Store struct {
 	Version    int               `json:"version"`
 	SigningKey string            `json:"signing_key"` // base64 (std) ed25519 private key
 	Nodes      map[string]string `json:"nodes"`       // node id -> base64 (std) ed25519 public key
+	PathState  tv2.MachineState  `json:"path_state,omitempty"`
 }
 
 // NewStore creates a store with a freshly generated decision signing key.
@@ -177,6 +178,9 @@ func (s *Store) BuildMachine(maxAge, clockSkew time.Duration) (*tv2.DelayMachine
 		if err := dm.RegisterNode(id, ed25519.PublicKey(raw)); err != nil {
 			return nil, err
 		}
+	}
+	if err := dm.ImportState(s.PathState); err != nil {
+		return nil, err
 	}
 	return dm, nil
 }

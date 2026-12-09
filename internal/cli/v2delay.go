@@ -15,6 +15,7 @@ import (
 	"github.com/takomitkm/outboundall/internal/delay"
 	"github.com/takomitkm/outboundall/internal/errs"
 	"github.com/takomitkm/outboundall/internal/platform"
+	tv2 "github.com/takomitkm/outboundall/internal/transport/v2"
 	controlv2 "github.com/takomitkm/outboundall/internal/transport/v2/control"
 )
 
@@ -175,7 +176,13 @@ func runV2DelayPathControl(args []string) error {
 	if err != nil {
 		return err
 	}
-	h := &controlv2.Handler{Delay: dm, TTL: *decisionTTL}
+	h := &controlv2.Handler{
+		Delay: dm, TTL: *decisionTTL,
+		Persist: func(state tv2.MachineState) error {
+			s.PathState = state
+			return s.Save(path)
+		},
+	}
 	if err := h.Serve(os.Stdin, os.Stdout); err != nil {
 		return fmt.Errorf("v2 delay path-control: %w", err)
 	}

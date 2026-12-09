@@ -124,10 +124,15 @@ func (c *SshChannel) Submit(ctx context.Context, r tv2.PathReport) (tv2.PathDeci
 
 // Handler is the delay-machine side. It reads newline-framed reports, verifies
 // and deides, and writes newline-framed responses.
+// PersistFunc is called after a report is decided so short-lived forced
+// commands can save the delay machine's state (sequence + switching arbiter).
+type PersistFunc func(state tv2.MachineState) error
+
 type Handler struct {
-	Delay *tv2.DelayMachine
-	TTL   time.Duration
-	Logf  func(format string, args ...any)
+	Delay   *tv2.DelayMachine
+	TTL     time.Duration
+	Persist PersistFunc
+	Logf    func(format string, args ...any)
 }
 
 // HandleLine processes one JSON report line and returns one JSON response line.
@@ -147,6 +152,11 @@ func (h *Handler) HandleLine(line []byte) ([]byte, error) {
 		ttl = 30 * time.Second
 	}
 	d, err := h.Delay.Decide(r.NodeID, "path-report", ttl)
+	if err == nil && h.Persist != nil {
+		if perr := h.Persist(h.Delay.ExportState()); perr != nil {
+			return json.Marshal(Response{Error: "persist state: " + perr.Error()})
+		}
+	}
 	if err != nil {
 		return json.Marshal(Response{Error: err.Error()})
 	}

@@ -21,7 +21,7 @@ type DelayMachine struct {
 	nodePub   map[string]ed25519.PublicKey
 	signPub   ed25519.PublicKey
 	signPriv  ed25519.PrivateKey
-	seq       uint64
+	nodeSeq   map[string]uint64
 	reports   map[string]PathReport
 	arbiters  map[string]*Arbiter
 	maxAge    time.Duration
@@ -42,6 +42,7 @@ func NewDelayMachine(signPriv ed25519.PrivateKey, maxAge, clockSkew time.Duratio
 		signPriv:  append(ed25519.PrivateKey(nil), signPriv...),
 		reports:   map[string]PathReport{},
 		arbiters:  map[string]*Arbiter{},
+		nodeSeq:   map[string]uint64{},
 		maxAge:    maxAge,
 		clockSkew: clockSkew,
 		now:       time.Now,
@@ -102,8 +103,8 @@ func (d *DelayMachine) Decide(nodeID, reason string, ttl time.Duration) (PathDec
 	}
 	d.mu.Lock()
 	r, ok := d.reports[nodeID]
-	d.seq++
-	seq := d.seq
+	d.nodeSeq[nodeID]++
+	seq := d.nodeSeq[nodeID]
 	now := time.Now()
 	if d.now != nil {
 		now = d.now()
@@ -142,10 +143,58 @@ func (d *DelayMachine) Decide(nodeID, reason string, ttl time.Duration) (PathDec
 	return decision, nil
 }
 
-// arbiterFor returns the per-node switch state machine.
-func (d *DelayMachine) arbiterFor(nodeID string) *Arbiter {
+// NodePathState is the persistent per-node control state on the delay machine.
+type NodePathState struct {
+	LastReportSeq uint64       `json:"last_report_seq"`
+	DecisionSeq   uint64       `json:"decision_seq"`
+	Arbiter       ArbiterState `json:"arbiter"`
+}
+
+// MachineState is the serializable delay-machine path state.
+type MachineState struct {
+	Nodes map[string]NodePathState `json:"nodes"`
+}
+
+// ExportState returns a snapshot for persistence. path-control is a short-lived
+// forced command, so the caller must save this after each handled report.
+func (d *DelayMachine) ExportState() MachineState {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	out := MachineState{Nodes: map[string]NodePathState{}}
+	for id := range d.nodePub {
+		ns := NodePathState{}
+		if r, ok := d.reports[id]; ok {
+			ns.LastReportSeq = r.Seq
+		}
+		ns.DecisionSeq = d.nodeSeq[id]
+		if a, ok := d.arbiters[id]; ok {
+			ns.Arbiter = a.Snapshot()
+		}
+		out.Nodes[id] = ns
+	}
+	return out
+}
+
+// ImportState restores persisted path state before any report is submitted.
+func (d *DelayMachine) ImportState(s MachineState) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, ns := range s.Nodes {
+		if ns.DecisionSeq > 0 {
+			d.nodeSeq[id] = ns.DecisionSeq
+		}
+		if ns.LastReportSeq > 0 {
+			// Restore the last report sequence so replays are rejected across
+			// process restarts. Reconstruct a minimal report record.
+			d.reports[id] = PathReport{NodeID: id, Seq: ns.LastReportSeq}
+		}
+		d.arbiterForLocked(id).Restore(ns.Arbiter)
+	}
+	return nil
+}
+
+// arbiterForLocked returns an arbiter while d.mu is already held.
+func (d *DelayMachine) arbiterForLocked(nodeID string) *Arbiter {
 	if d.arbiters == nil {
 		d.arbiters = map[string]*Arbiter{}
 	}
@@ -155,6 +204,13 @@ func (d *DelayMachine) arbiterFor(nodeID string) *Arbiter {
 		d.arbiters[nodeID] = a
 	}
 	return a
+}
+
+// arbiterFor returns the per-node switch state machine.
+func (d *DelayMachine) arbiterFor(nodeID string) *Arbiter {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.arbiterForLocked(nodeID)
 }
 
 // PublicKey returns the delay machine's decision verification key.

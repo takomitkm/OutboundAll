@@ -292,3 +292,72 @@ func TestManagerAdmitAndReplay(t *testing.T) {
 		t.Fatalf("expected expired ErrNoPath, got %v", err)
 	}
 }
+
+func TestDelayMachineStateSurvivesRestart(t *testing.T) {
+	npub, npriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, dpriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dm, err := NewDelayMachine(dpriv, time.Minute, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dm.RegisterNode("node-1", npub); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	r1, err := NewReport("node-1", 1, now, time.Minute, sampleTiers())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r1.Sign(npriv); err != nil {
+		t.Fatal(err)
+	}
+	if err := dm.SubmitReport(r1); err != nil {
+		t.Fatal(err)
+	}
+	d1, err := dm.Decide("node-1", "test", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := dm.ExportState()
+
+	// Simulate process restart.
+	dm2, err := NewDelayMachine(dpriv, time.Minute, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dm2.RegisterNode("node-1", npub); err != nil {
+		t.Fatal(err)
+	}
+	if err := dm2.ImportState(state); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh process needs a fresh report from the Node before it can decide.
+	r2, err := NewReport("node-1", 2, now, time.Minute, sampleTiers())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r2.Sign(npriv); err != nil {
+		t.Fatal(err)
+	}
+	if err := dm2.SubmitReport(r2); err != nil {
+		t.Fatal(err)
+	}
+	d2, err := dm2.Decide("node-1", "test", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d2.Seq <= d1.Seq {
+		t.Fatalf("decision seq did not advance across restart: %d -> %d", d1.Seq, d2.Seq)
+	}
+
+	// An old report seq must be rejected after restart.
+	if err := dm2.SubmitReport(r1); !errors.Is(err, ErrDecisionReplay) {
+		t.Fatalf("expected replay rejection after restart, got %v", err)
+	}
+}
