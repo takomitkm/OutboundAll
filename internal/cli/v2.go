@@ -37,8 +37,10 @@ func runV2Impl(args []string) error {
 		return runV2Node(args[1:])
 	case "controller":
 		return runV2Controller(args[1:])
+	case "delay":
+		return runV2Delay(args[1:])
 	default:
-		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller)", errs.ErrUsage, args[0])
+		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller|delay)", errs.ErrUsage, args[0])
 	}
 }
 
@@ -52,11 +54,21 @@ func v2Usage() error {
   OutboundAll v2 controller shell  [--ssh PATH] [--timeout 10s] <machine>
   OutboundAll v2 controller exec   [--ssh PATH] [--timeout 10s] <machine> [--] <command...>
 
+  OutboundAll v2 delay init         [--store FILE]
+  OutboundAll v2 delay register     [--store FILE] --node ID (--pubkey-file FILE | --pubkey KEY)
+  OutboundAll v2 delay show         [--store FILE]
+  OutboundAll v2 delay path-control [--store FILE] [--max-age 1m] [--decision-ttl 30s]
+
 v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).
 Host keys are pinned in <controller data dir>/known_hosts-v2 with a dedicated
 HostKeyAlias; StrictHostKeyChecking=yes and PQ-only KEX are always in argv.
 ` + "`controller pin`" + ` writes/verifies the known_hosts entry from the Node host
 public key and its anchor fingerprint (restart the Node after policy changes).
+
+The delay role is the three-tier path registry + path-decision signer. It is a
+role, not a fixed host: the store file and its keys define the machine.
+` + "`delay path-control`" + ` is meant to run as an SSH forced command; it carries
+signed path reports/decisions only, never Shell data.
 `)
 	return nil
 }
