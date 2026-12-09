@@ -51,6 +51,49 @@ func testCfg(max, perPeer int, whoTimeoutMs int) *cfgv2.NodeConfig {
 	return c
 }
 
+type denyPath struct{}
+
+func (denyPath) Admit() (int, error) { return 0, errors.New("no valid path") }
+
+type allowPath struct{}
+
+func (allowPath) Admit() (int, error) { return 1, nil }
+
+// The transport path gate blocks admission after identity checks and before
+// the loopback sshd dial.
+func TestPathGateBlocksLocalDial(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		gate  PathAdmitter
+		wantN int32
+	}{
+		{"denied", denyPath{}, 0},
+		{"allowed", allowPath{}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &countingDial{}
+			b, err := NewWithDialer(testCfg(4, 2, 5000), allowAuth{},
+				staticWhoIs{identityv2.TailnetPeerIdentity{StableID: "path", CapVersion: 152}},
+				"127.0.0.1:1", d.dial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.WithPathGate(tc.gate)
+			defer b.Close()
+			ln, _ := net.Listen("tcp", "127.0.0.1:0")
+			defer ln.Close()
+			go b.Serve(context.Background(), ln)
+			c, _ := net.Dial("tcp", ln.Addr().String())
+			_, _ = c.Write([]byte("x"))
+			time.Sleep(300 * time.Millisecond)
+			c.Close()
+			if got := d.n.Load(); got != tc.wantN {
+				t.Fatalf("local dials = %d, want %d", got, tc.wantN)
+			}
+		})
+	}
+}
+
 // A.1: global pending+active cap enforced before goroutine creation.
 func TestGlobalAdmissionCapIncludingPending(t *testing.T) {
 	wl := &blockingWhoIs{release: make(chan struct{}), peer: identityv2.TailnetPeerIdentity{StableID: "p1", CapVersion: 152}}

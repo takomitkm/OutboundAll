@@ -45,6 +45,16 @@ type Security struct {
 	AllowInsecure               bool     `json:"allow_insecure,omitempty"`
 }
 
+type Transport struct {
+	DelayAddr           string `json:"delay_addr"`
+	DelayIdentity       string `json:"delay_identity"`
+	NodeIdentity        string `json:"node_identity"`
+	ReportTTLSeconds    int    `json:"report_ttl_seconds"`
+	DecisionTTLSeconds  int    `json:"decision_ttl_seconds"`
+	ProbeIntervalSecs   int    `json:"probe_interval_seconds"`
+	RequirePathDecision bool   `json:"require_path_decision"`
+}
+
 type PeerRule struct {
 	StableID  string   `json:"stable_id"`
 	NodeKey   string   `json:"node_key,omitempty"`
@@ -61,6 +71,7 @@ type NodeConfig struct {
 	SSHD          SSHD       `json:"sshd"`
 	Bridge        Bridge     `json:"bridge"`
 	Security      Security   `json:"security"`
+	Transport     Transport  `json:"transport"`
 	Peers         []PeerRule `json:"peers"`
 }
 
@@ -96,6 +107,15 @@ func (c *NodeConfig) ToCanonical() *canonical.Config {
 				RequirePQSSHKEX:             c.Security.RequirePQSSHKEX,
 				AllowedSSHKEX:               c.Security.AllowedSSHKEX,
 			},
+			Transport: canonical.Transport{
+				DelayAddr:           c.Transport.DelayAddr,
+				DelayIdentity:       c.Transport.DelayIdentity,
+				NodeIdentity:        c.Transport.NodeIdentity,
+				ReportTTLSeconds:    c.Transport.ReportTTLSeconds,
+				DecisionTTLSeconds:  c.Transport.DecisionTTLSeconds,
+				ProbeIntervalSecs:   c.Transport.ProbeIntervalSecs,
+				RequirePathDecision: c.Transport.RequirePathDecision,
+			},
 		},
 	}
 }
@@ -128,6 +148,15 @@ func FromCanonical(c *canonical.Config) *NodeConfig {
 			RequirePQWireGuardHandshake: c.Node.Security.RequirePQWireGuardHandshake,
 			RequirePQSSHKEX:             c.Node.Security.RequirePQSSHKEX,
 			AllowedSSHKEX:               c.Node.Security.AllowedSSHKEX,
+		},
+		Transport: Transport{
+			DelayAddr:           c.Node.Transport.DelayAddr,
+			DelayIdentity:       c.Node.Transport.DelayIdentity,
+			NodeIdentity:        c.Node.Transport.NodeIdentity,
+			ReportTTLSeconds:    c.Node.Transport.ReportTTLSeconds,
+			DecisionTTLSeconds:  c.Node.Transport.DecisionTTLSeconds,
+			ProbeIntervalSecs:   c.Node.Transport.ProbeIntervalSecs,
+			RequirePathDecision: c.Node.Transport.RequirePathDecision,
 		},
 	}
 }

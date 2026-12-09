@@ -40,6 +40,13 @@ type WhoIsResolver interface {
 	Resolve(ctx context.Context, remoteAddr string) (identityv2.TailnetPeerIdentity, error)
 }
 
+// PathAdmitter gates admission on a currently valid selected transport path.
+// It is optional for legacy tests, but production v2 runtimes must set it so
+// no session is admitted without a delay-machine decision.
+type PathAdmitter interface {
+	Admit() (int, error)
+}
+
 type Session struct {
 	ID     identityv2.SessionID
 	Peer   identityv2.TailnetPeerIdentity
@@ -84,6 +91,7 @@ type Bridge struct {
 	cfg       *cfgv2.NodeConfig
 	auth      Authorizer
 	whois     WhoIsResolver
+	pathGate  PathAdmitter
 	localAddr string
 	dial      DialContextFunc
 
@@ -117,6 +125,12 @@ func New(cfg *cfgv2.NodeConfig, auth Authorizer, whois WhoIsResolver, localAddr 
 		admissions: map[*admission]struct{}{}, active: map[identityv2.SessionID]*Session{},
 		perPeer: map[string]int{}, revoked: map[string]bool{},
 	}, nil
+}
+
+// WithPathGate attaches a transport path gate. It must be called before Serve.
+func (b *Bridge) WithPathGate(g PathAdmitter) *Bridge {
+	b.pathGate = g
+	return b
 }
 
 // NewWithDialer is New with an injectable local dial for fail-before-dial tests.
@@ -266,6 +280,11 @@ func (b *Bridge) handle(ctx context.Context, adm *admission) {
 	ok, err := b.auth.Authorize(ctx, peer)
 	if err != nil || !ok {
 		return
+	}
+	if b.pathGate != nil {
+		if _, err := b.pathGate.Admit(); err != nil {
+			return
+		}
 	}
 
 	// Atomic admission: revocation cannot slip between re-check and register.

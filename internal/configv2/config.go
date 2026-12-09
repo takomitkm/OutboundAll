@@ -93,14 +93,28 @@ type Security struct {
 	AllowedSSHKEX               []string `json:"allowed_ssh_kex"`
 }
 
+// Transport configures the three-tier ladder. The delay machine is a role,
+// not a hardcoded host: the current deployment may use Linux "102", but a
+// different host is a config/credential change, not a code change.
+type Transport struct {
+	DelayAddr           string `json:"delay_addr"`           // host:port of the delay control service
+	DelayIdentity       string `json:"delay_identity"`       // expected delay machine identity/public-key reference
+	NodeIdentity        string `json:"node_identity"`        // canonical OutboundAll node identity used in path reports
+	ReportTTLSeconds    int    `json:"report_ttl_seconds"`   // Node path report validity
+	DecisionTTLSeconds  int    `json:"decision_ttl_seconds"` // delay path decision validity
+	ProbeIntervalSecs   int    `json:"probe_interval_seconds"`
+	RequirePathDecision bool   `json:"require_path_decision"` // fail closed when no valid decision exists
+}
+
 // Node is the v2 node configuration.
 type Node struct {
-	Name     string       `json:"name"`
-	Tailnet  Tailnet      `json:"tailnet"`
-	SSHD     SSHD         `json:"sshd"`
-	Bridge   BridgePolicy `json:"bridge"`
-	Security Security     `json:"security"`
-	Mode     string       `json:"mode"` // persistent|temporary
+	Name      string       `json:"name"`
+	Tailnet   Tailnet      `json:"tailnet"`
+	SSHD      SSHD         `json:"sshd"`
+	Bridge    BridgePolicy `json:"bridge"`
+	Security  Security     `json:"security"`
+	Transport Transport    `json:"transport"`
+	Mode      string       `json:"mode"` // persistent|temporary
 }
 
 // PeerRule is an application allowlist entry bound to stable peer identity.
@@ -157,6 +171,12 @@ func Defaults(dataDir string) *Config {
 				RequirePQWireGuardHandshake: true,
 				RequirePQSSHKEX:             true,
 				AllowedSSHKEX:               append([]string(nil), ApprovedSSHKEX...),
+			},
+			Transport: Transport{
+				ReportTTLSeconds:    30,
+				DecisionTTLSeconds:  30,
+				ProbeIntervalSecs:   5,
+				RequirePathDecision: true,
 			},
 			Mode: "persistent",
 		},
@@ -264,6 +284,26 @@ func (c *Config) Validate() error {
 	}
 	if !b.RequireAuthorizedPeer {
 		// Explicit opt-out documented as non-production; still allowed for tests.
+	}
+
+	// Transport: fail-closed path selection is mandatory in production mode.
+	t := c.Node.Transport
+	if c.Node.Mode == "persistent" {
+		if !t.RequirePathDecision {
+			return fmt.Errorf("transport.require_path_decision must be true in production mode")
+		}
+	}
+	if t.ReportTTLSeconds < 1 || t.ReportTTLSeconds > 300 {
+		return fmt.Errorf("transport.report_ttl_seconds must be 1..300")
+	}
+	if t.DecisionTTLSeconds < 1 || t.DecisionTTLSeconds > 300 {
+		return fmt.Errorf("transport.decision_ttl_seconds must be 1..300")
+	}
+	if t.ProbeIntervalSecs < 1 || t.ProbeIntervalSecs > 300 {
+		return fmt.Errorf("transport.probe_interval_seconds must be 1..300")
+	}
+	if t.ProbeIntervalSecs >= t.ReportTTLSeconds || t.ProbeIntervalSecs >= t.DecisionTTLSeconds {
+		return fmt.Errorf("transport.probe_interval_seconds must be shorter than report and decision TTLs")
 	}
 
 	// KEX policy: non-empty, subset of approved, and production defaults true.
