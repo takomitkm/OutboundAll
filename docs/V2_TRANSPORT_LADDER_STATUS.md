@@ -150,15 +150,59 @@ scripts. The delay-side binary SHA-256 is recorded from
   actually used by the E2E control channel. The school portable OpenSSH 10.0p2
   also lists both PQ KEX algorithms.
 
-## Not yet implemented / limits
+## Real Tier2 `-R` and active-PTY switching (2026-12-09, second pass)
 
-- A real Tier 2 reverse tunnel to `102` with an outer PQ SSH session was not
-  run: `102` was unreachable and the school's existing outer tunnel uses a
-  non-PQ System32 ssh. The product gate and argv are verified; the live
-  cross-machine `-R` remains untested.
-- A live multi-machine Shell session actually switching underneath an active
-  PTY was not run; switching was validated through signed reports/decisions
-  and Node Manager state, not by interrupting an established Shell stream.
+This pass closes the two limits left by the first E2E run.
+
+Setup (all real processes; no mocks for the SSH layers):
+- Local machine: temporary rootless portable `sshd` on `127.0.0.1:19443`
+  (PQ-only `KexAlgorithms`, dedicated host key and authorized_keys with
+  tightened ACL), plus a temporary echo on `127.0.0.1:23402`.
+- Delay role: the school Windows machine, using its portable OpenSSH 10.0p2
+  `sshd`/`ssh`; reached from the local machine over a PQ local forward
+  (`ssh -L 127.0.0.1:19022:127.0.0.1:19022`, KEX `mlkem768x25519-sha256`).
+- Tier2 tunnel: local Git OpenSSH 10.3p1 `ssh -N -R
+  127.0.0.1:23401:127.0.0.1:<local target>` to the school sshd, with
+  `KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512`,
+  `StrictHostKeyChecking=yes`, dedicated pinned `known_hosts`, and
+  `ExitOnForwardFailure=yes`.
+
+Evidence:
+
+- **Tier2 outer KEX, PASS.** `tier2-reverse.log`:
+  `debug1: kex: algorithm: mlkem768x25519-sha256`. The school sshd reported
+  `127.0.0.1:23401` in `Listen` state.
+- **Tier2 L4 forwarding, PASS.** With `-R ...:127.0.0.1:23402`, a TCP client on
+  the school machine read `TIER2_ECHO_OK` from its own `127.0.0.1:23401`.
+- **Tier2 end-to-end Shell + PTY, PASS.** With `-R ...:127.0.0.1:19443`, a
+  school-side portable `ssh -p 23401 takomi@127.0.0.1` reached the local
+  sshd: `LIVE_PTY_OK`, and an interactive `-tt` session obtained a real
+  Windows shell prompt.
+- **Inner Shell KEX, PASS.** `inner-kex.log` from that same path:
+  `debug1: kex: algorithm: mlkem768x25519-sha256` followed by
+  `INNER_PTY_OK`. Thus both the Tier2 outer tunnel and the end-to-end Shell
+  session negotiated an approved PQ hybrid KEX.
+- **Active-PTY three-tier switching, PASS (3/3 plus switchback).**
+  `active-switch.go` established a long-lived `-tt` Shell through the Tier2
+  `-R`, then drove the remote delay machine through signed reports while the
+  PTY stayed open. Observed: `SWITCH_OK Tier1 -> tailnet`, `ACTIVE_PTY_OK`;
+  `SWITCH_OK Tier3 -> delay-relay`, `ACTIVE_PTY_OK`; `SWITCH_OK Tier2 ->
+  delay-relay` (sticky within hysteresis), `ACTIVE_PTY_OK`; summary
+  `ACTIVE_PTY_SWITCH_SUMMARY passed=3/3`. A dedicated stable-probe run
+  (`switchback.go`) then showed the arbiter's hysteresis/stability behaviour:
+  cycle 0 remained `delay-relay`, cycles 1–3 selected `ssh-reverse`, ending
+  `SWITCHBACK_OK active=ssh-reverse label=l4-mapper`.
+
+Limitations that remain (explicit, not claimed as covered):
+- The delay host in this run is the school Windows machine, not Linux `102`
+  (which was unreachable from this network). The delay role is host-agnostic.
+- The active-PTY check verified the established Shell survives decisions
+  changing to other tiers; the PTY itself remained on its original Tier2
+  path. It did not migrate an established TCP connection from one tier to
+  another (no implementation claims to do so).
+- Temporary keys/configs/binaries live under `.tmp/e2e-a21/` and on the
+  school machine under `AppData\Local\Temp\oa-e2e\`; they are test-only
+  material and are not committed.
 
 ## Why this split
 
