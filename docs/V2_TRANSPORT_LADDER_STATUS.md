@@ -84,18 +84,31 @@ Rules:
   wires the transport control loop (legacy acceptance runs can keep temporary
   mode without it).
 
+## Tier 2 / Tier 3 data plane (implemented)
+
+- `internal/transport/v2/tier2`: the Tier 2 reverse tunnel. Its argument
+  builder forces PQ-only KEX, strict host-key checking, `ExitOnForwardFailure`,
+  and loopback-only forward endpoints. `Tunnel.Start` parses `ssh -v` output
+  and refuses a classical KEX with `ErrNoPQKEX` before admitting the tunnel;
+  `Tunnel.Probe` is the Tier 2 health/PQ prober. Windows test coverage uses a
+  compiled fake SSH binary, not a POSIX shell stub.
+- `internal/delay/relay.go`: the Tier 3 delay-machine application relay. It
+  accepts a TCP connection and re-originates to the Node's published loopback
+  port; it is explicitly a TCP middlebox (it does not parse SSH).
+- `internal/transport/v2/probes/relay.go`: Tier 3 prober. A relay is eligible
+  only when the TCP dial succeeds **and** the outer Tier 2 tunnel has a PQPass
+  verdict, so Tier 3 never claims PQ from the relay itself.
+- `v2 node run` starts the optional Tier 2 tunnel from
+  `OUTBOUNDALL_TIER2_TARGET` / `_REMOTE_BIND` / `_LOCAL_TARGET` / `_PORT` and
+  starts the optional Tier 3 prober from `OUTBOUNDALL_TIER3_RELAY_ADDR`. All
+  three probers feed the same signed report and the same arbiter.
+
 ## Not yet implemented
 
-- Tier 2 runtime: starting/supervising the outbound PQ-only SSH reverse tunnel
-  process and its local admission listener.
-- Tier 3 runtime: delay-machine application relay listener and per-leg KEX
-  evidence collection.
-- Probes for Tiers 2/3: currently only Tier 1 has a real evidence prober;
-  the Runner accepts additional `Prober` implementations, but Tier 2/3
-  reporters are not wired.
 - End-to-end multi-machine switching test (local ↔ `102` ↔ delay role) and
-  A21–A25 in `02-V2-AGENT-EXECUTION-PLAN.md`; unit/CLI tests are green but E2E
-  evidence is required before claiming the data plane switches.
+  A21–A25 in `02-V2-AGENT-EXECUTION-PLAN.md`. Unit/CLI/relay tests are green,
+  but real network switching evidence is required before claiming the data
+  plane switches across machines.
 
 ## Why this split
 

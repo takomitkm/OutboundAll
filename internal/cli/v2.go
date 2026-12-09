@@ -23,6 +23,8 @@ import (
 	"github.com/takomitkm/outboundall/internal/nodebuild"
 	"github.com/takomitkm/outboundall/internal/platform"
 	tv2 "github.com/takomitkm/outboundall/internal/transport/v2"
+	tier3prober "github.com/takomitkm/outboundall/internal/transport/v2/probes"
+	"github.com/takomitkm/outboundall/internal/transport/v2/tier2"
 )
 
 // runV2Impl routes the next-generation (tailnet/bridge) role commands. v1
@@ -60,6 +62,7 @@ func v2Usage() error {
   OutboundAll v2 delay register     [--store FILE] --node ID (--pubkey-file FILE | --pubkey KEY)
   OutboundAll v2 delay show         [--store FILE]
   OutboundAll v2 delay path-control [--store FILE] [--max-age 1m] [--decision-ttl 30s]
+  OutboundAll v2 delay relay     --listen 127.0.0.1:PORT --target 127.0.0.1:PORT
 
 v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).
 Host keys are pinned in <controller data dir>/known_hosts-v2 with a dedicated
@@ -156,15 +159,42 @@ func runV2Node(args []string) error {
 	// but production (persistent mode) requires it: without a signed decision
 	// the bridge admits no sessions.
 	var pathRunner *tv2.Runner
+	var tier2Tunnel *tier2.Tunnel
 	if cfg.Node.Mode == "persistent" {
 		inputs, err := nodebuild.LoadInputs(cfg)
 		if err != nil {
 			return fmt.Errorf("v2 node: transport inputs: %w", err)
 		}
-		pathRunner, err = nodebuild.BuildRunner(cfg, inputs)
+		var extra []tv2.Prober
+		if inputs.Tier2 != nil {
+			tier2Tunnel, err = nodebuild.StartTier2(inputs.Tier2)
+			if err != nil {
+				return fmt.Errorf("v2 node: tier2 tunnel: %w", err)
+			}
+			extra = append(extra, tier2Tunnel)
+		}
+		if inputs.Tier3RelayAddr != "" {
+			tun := tier2Tunnel
+			extra = append(extra, &tier3prober.Tier3Prober{
+				RelayAddr: inputs.Tier3RelayAddr,
+				OuterPQ: func(ctx context.Context) tv2.PQVerdict {
+					if tun == nil {
+						return tv2.PQVerdict{Status: tv2.PQUnverified}
+					}
+					return tun.Probe(ctx).PQ
+				},
+			})
+		}
+		pathRunner, err = nodebuild.BuildRunner(cfg, inputs, extra...)
 		if err != nil {
+			if tier2Tunnel != nil {
+				tier2Tunnel.Stop()
+			}
 			return fmt.Errorf("v2 node: transport runner: %w", err)
 		}
+	}
+	if tier2Tunnel != nil {
+		defer tier2Tunnel.Stop()
 	}
 
 	rt := noderuntime.New(noderuntime.Config{

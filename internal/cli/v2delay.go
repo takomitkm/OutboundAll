@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/takomitkm/outboundall/internal/delay"
@@ -45,8 +48,10 @@ func runV2Delay(args []string) error {
 		return runV2DelayShow(args[1:])
 	case "path-control":
 		return runV2DelayPathControl(args[1:])
+	case "relay":
+		return runV2DelayRelay(args[1:])
 	default:
-		return fmt.Errorf("%w: unknown v2 delay command %q (expected init|register|show|path-control)", errs.ErrUsage, args[0])
+		return fmt.Errorf("%w: unknown v2 delay command %q (expected init|register|show|path-control|relay)", errs.ErrUsage, args[0])
 	}
 }
 
@@ -174,6 +179,31 @@ func runV2DelayPathControl(args []string) error {
 	if err := h.Serve(os.Stdin, os.Stdout); err != nil {
 		return fmt.Errorf("v2 delay path-control: %w", err)
 	}
+	return nil
+}
+
+// runV2DelayRelay serves Tier 3: accept on the delay machine and relay TCP to
+// the Node's published loopback port. This is a real middlebox; status/audit
+// must label it as such.
+func runV2DelayRelay(args []string) error {
+	fs := flag.NewFlagSet("v2 delay relay", flag.ContinueOnError)
+	listen := fs.String("listen", "127.0.0.1:0", "listen address on the delay machine")
+	target := fs.String("target", "", "node published loopback target (127.0.0.1:<port>)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	relay, err := delay.NewRelay(*listen, *target)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Printf("DELAY RELAY STARTED listen=%s target=%s (application middlebox)\n", *listen, *target)
+	if err := relay.Run(ctx); err != nil {
+		return fmt.Errorf("v2 delay relay: %w", err)
+	}
+	relay.Close()
+	fmt.Println("DELAY RELAY STOPPED")
 	return nil
 }
 

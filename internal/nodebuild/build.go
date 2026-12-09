@@ -19,6 +19,7 @@ import (
 	tv2 "github.com/takomitkm/outboundall/internal/transport/v2"
 	controlv2 "github.com/takomitkm/outboundall/internal/transport/v2/control"
 	"github.com/takomitkm/outboundall/internal/transport/v2/probes"
+	"github.com/takomitkm/outboundall/internal/transport/v2/tier2"
 )
 
 var (
@@ -34,31 +35,81 @@ type Inputs struct {
 	IdentityKey  string // path to the Node's SSH report identity key
 	KnownHosts   string // dedicated known_hosts with strict host key pinning
 	HybridSink   *probes.HybridEvidenceSink
+
+	// Tier2, when non-nil, is started as a warm standby reverse tunnel and its
+	// prober is added to the Runner.
+	Tier2 *tier2.Spec
+
+	// Tier3RelayAddr, when set, enables the delay-machine application relay
+	// prober. It requires the Tier2 tunnel to have a PQPass verdict.
+	Tier3RelayAddr string
 }
 
 // LoadInputs reads keys from environment variables named in the config. The
 // values themselves are never logged or persisted.
 func LoadInputs(cfg *canonical.Config) (Inputs, error) {
 	in := Inputs{
-		ReportKeyB64: os.Getenv("OUTBOUNDALL_PATH_REPORT_KEY"),
-		DelayKeyB64:  cfg.Node.Transport.DelayIdentity,
-		SSHExe:       os.Getenv("OUTBOUNDALL_PQ_SSH"),
-		IdentityKey:  os.Getenv("OUTBOUNDALL_PATH_SSH_KEY"),
-		KnownHosts:   os.Getenv("OUTBOUNDALL_PATH_KNOWN_HOSTS"),
-		HybridSink:   probes.NewHybridEvidenceSink(0),
+		ReportKeyB64:   os.Getenv("OUTBOUNDALL_PATH_REPORT_KEY"),
+		DelayKeyB64:    cfg.Node.Transport.DelayIdentity,
+		SSHExe:         os.Getenv("OUTBOUNDALL_PQ_SSH"),
+		IdentityKey:    os.Getenv("OUTBOUNDALL_PATH_SSH_KEY"),
+		KnownHosts:     os.Getenv("OUTBOUNDALL_PATH_KNOWN_HOSTS"),
+		HybridSink:     probes.NewHybridEvidenceSink(0),
+		Tier3RelayAddr: os.Getenv("OUTBOUNDALL_TIER3_RELAY_ADDR"),
+	}
+	if spec := loadTier2Spec(in); spec != nil {
+		in.Tier2 = spec
 	}
 	return in, nil
 }
 
+// loadTier2Spec reads the optional Tier 2 reverse-tunnel settings. It is
+// enabled only when both the remote bind and local target are present; partial
+// configuration is ignored rather than half-started.
+func loadTier2Spec(in Inputs) *tier2.Spec {
+	remote := os.Getenv("OUTBOUNDALL_TIER2_REMOTE_BIND")
+	local := os.Getenv("OUTBOUNDALL_TIER2_LOCAL_TARGET")
+	target := os.Getenv("OUTBOUNDALL_TIER2_TARGET")
+	if remote == "" || local == "" || target == "" {
+		return nil
+	}
+	return &tier2.Spec{
+		SSHExe:        in.SSHExe,
+		IdentityKey:   in.IdentityKey,
+		KnownHosts:    in.KnownHosts,
+		Target:        target,
+		Port:          os.Getenv("OUTBOUNDALL_TIER2_PORT"),
+		RemoteBind:    remote,
+		LocalTarget:   local,
+		KexAlgorithms: openssh.ApprovedPQKEXAlgorithms,
+	}
+}
+
+// StartTier2 starts the optional Tier 2 reverse tunnel.
+func StartTier2(spec *tier2.Spec) (*tier2.Tunnel, error) {
+	if spec == nil {
+		return nil, nil
+	}
+	t, err := tier2.New(*spec)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.Start(context.Background()); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
 // BuildRunner constructs the Node transport Runner. Environment variables take
-// precedence; delay identity comes from config.
-func BuildRunner(cfg *canonical.Config, in Inputs) (*tv2.Runner, error) {
-	return buildRunner(cfg, in, openssh.CheckClientPQKEX)
+// precedence; delay identity comes from config. Extra probers (for example a
+// started Tier 2 tunnel) are added after the Tier 1 prober.
+func BuildRunner(cfg *canonical.Config, in Inputs, extra ...tv2.Prober) (*tv2.Runner, error) {
+	return buildRunner(cfg, in, openssh.CheckClientPQKEX, extra...)
 }
 
 // buildRunner accepts an injected capability check so the PQ gate is testable
 // on Windows without shell script shims.
-func buildRunner(cfg *canonical.Config, in Inputs, checkKEX func(string) ([]string, error)) (*tv2.Runner, error) {
+func buildRunner(cfg *canonical.Config, in Inputs, checkKEX func(string) ([]string, error), extra ...tv2.Prober) (*tv2.Runner, error) {
 	if cfg == nil {
 		return nil, errors.New("nodebuild: nil config")
 	}
@@ -105,10 +156,12 @@ func buildRunner(cfg *canonical.Config, in Inputs, checkKEX func(string) ([]stri
 		nil,
 	)
 
+	probers := []tv2.Prober{tailnetProbe}
+	probers = append(probers, extra...)
 	runner, err := tv2.NewRunner(tv2.RunnerConfig{
 		NodeID:    cfg.Node.Transport.NodeIdentity,
 		ReportKey: reportPriv,
-		Probes:    []tv2.Prober{tailnetProbe},
+		Probes:    probers,
 		Channel:   channel,
 		Manager:   manager,
 		ReportTTL: time.Duration(cfg.Node.Transport.ReportTTLSeconds) * time.Second,

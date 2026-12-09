@@ -76,6 +76,26 @@ stdout 上处理签名报告/决策，绝不承载 Shell 数据：
 OutboundAll v2 delay path-control --store <...> --max-age 1m --decision-ttl 30s
 ```
 
+Tier 2 / Tier 3 是可选的数据面，按需用环境变量开启（不设置时只有 Tier 1）：
+
+| 环境变量 | 含义 | 对应层 |
+|---|---|---|
+| `OUTBOUNDALL_TIER2_TARGET` | delay 机 SSH 目标 `user@host`（设置后才启动 Tier 2 反向隧道） | Tier 2 |
+| `OUTBOUNDALL_TIER2_PORT` | delay 机 SSH 端口（默认 22） | Tier 2 |
+| `OUTBOUNDALL_TIER2_REMOTE_BIND` | delay 机回环映射 `127.0.0.1:<port>` | Tier 2 |
+| `OUTBOUNDALL_TIER2_LOCAL_TARGET` | Node 本地 sshd `127.0.0.1:<port>` | Tier 2 |
+| `OUTBOUNDALL_TIER3_RELAY_ADDR` | delay 应用转发监听地址（设置后才探测 Tier 3） | Tier 3 |
+
+Tier 2 隧道启动时解析 `ssh -v` 的 KEX 行，遇到 classical 算法直接拒绝；
+Tier 3 只有在 Tier 2 的 PQ 证据通过后才可能被选中。delay 侧启动 Tier 3：
+
+```bash
+OutboundAll v2 delay relay --listen 127.0.0.1:PORT --target 127.0.0.1:PORT
+```
+
+`delay relay` 会在 delay 机上终止 TCP 并重新发起连接，启动输出明确标注
+**application middlebox**；它不解析 SSH 包。
+
 Node 的私有材料**不进配置 JSON**，通过环境变量提供（值本身禁止落盘/打日志）：
 
 | 环境变量 | 含义 |
