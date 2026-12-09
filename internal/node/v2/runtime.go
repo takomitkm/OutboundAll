@@ -24,6 +24,7 @@ import (
 	"github.com/takomitkm/outboundall/internal/platform"
 	shpp "github.com/takomitkm/outboundall/internal/sshpolicy/v2"
 	v2tailnet "github.com/takomitkm/outboundall/internal/tailnet/v2"
+	v2transport "github.com/takomitkm/outboundall/internal/transport/v2"
 )
 
 // State is the runtime state machine.
@@ -76,19 +77,22 @@ type Config struct {
 	AllowUsers          string
 	TailnetListen       func(network, addr string) (net.Listener, error) // injectable for tests
 	ProviderFactory     func(cfg *canonical.Config, logf func(string, ...any)) (*v2tailnet.Provider, error)
+	PathRunner          *v2transport.Runner // optional transport control loop; gates admissions when set
 	Logf                func(format string, args ...any)
 	AfterSSHDConfigTest func()
 }
 
 type Runtime struct {
-	cfg      Config
-	mu       sync.Mutex
-	state    State
-	provider *v2tailnet.Provider
-	bridge   *bridgev2.Bridge
-	sshd     *exec.Cmd
-	sshdDone chan error // reaper result; only the reaper goroutine calls cmd.Wait
-	listener net.Listener
+	cfg        Config
+	mu         sync.Mutex
+	state      State
+	provider   *v2tailnet.Provider
+	bridge     *bridgev2.Bridge
+	sshd       *exec.Cmd
+	sshdDone   chan error // reaper result; only the reaper goroutine calls cmd.Wait
+	listener   net.Listener
+	pathCancel context.CancelFunc
+	pathDone   chan struct{}
 	// hooks for tests
 	AfterSSHDConfigTest func()
 }
@@ -152,9 +156,36 @@ func (r *Runtime) Start(ctx context.Context) error {
 		return r.fail(fmt.Errorf("bridge: %w", err))
 	}
 
+	if err := r.startPathRunner(); err != nil {
+		r.rollbackBridge()
+		r.rollbackTailnet()
+		r.rollbackSSHD()
+		return r.fail(fmt.Errorf("path runner: %w", err))
+	}
+
 	r.mu.Lock()
 	r.state = StateReady
 	r.mu.Unlock()
+	return nil
+}
+
+// startPathRunner starts the transport control loop when one is configured.
+// The loop probes every tier, reports to the delay machine, and applies the
+// signed decision that gates admissions.
+func (r *Runtime) startPathRunner() error {
+	if r.cfg.PathRunner == nil {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	r.mu.Lock()
+	r.pathCancel = cancel
+	r.pathDone = done
+	r.mu.Unlock()
+	go func() {
+		defer close(done)
+		_ = r.cfg.PathRunner.Run(ctx)
+	}()
 	return nil
 }
 
@@ -401,6 +432,21 @@ func (r *Runtime) startTailnet(ctx context.Context) error {
 	return nil
 }
 
+// rollbackBridge closes the bridge and its listener during a failed start.
+func (r *Runtime) rollbackBridge() {
+	r.mu.Lock()
+	br := r.bridge
+	ln := r.listener
+	r.bridge, r.listener = nil, nil
+	r.mu.Unlock()
+	if br != nil {
+		br.Close()
+	}
+	if ln != nil {
+		_ = ln.Close()
+	}
+}
+
 func (r *Runtime) rollbackTailnet() {
 	r.mu.Lock()
 	prov := r.provider
@@ -446,6 +492,11 @@ func (r *Runtime) startBridge() error {
 		ln.Close()
 		return err
 	}
+	// When a transport control loop is configured, every admission must be
+	// backed by a currently valid delay-machine decision.
+	if r.cfg.PathRunner != nil {
+		br.WithPathGate(r.cfg.PathRunner)
+	}
 	r.mu.Lock()
 	r.bridge = br
 	r.listener = ln
@@ -480,10 +531,25 @@ func (r *Runtime) Stop() error {
 	prov := r.provider
 	cmd := r.sshd
 	done := r.sshdDone
+	pathCancel := r.pathCancel
+	pathDone := r.pathDone
 	r.bridge, r.listener, r.provider, r.sshd, r.sshdDone = nil, nil, nil, nil, nil
+	r.pathCancel, r.pathDone = nil, nil
 	r.mu.Unlock()
 
 	var problems []error
+	// Stop the transport control loop first so no new decision arrives while
+	// the bridge is being torn down.
+	if pathCancel != nil {
+		pathCancel()
+	}
+	if pathDone != nil {
+		select {
+		case <-pathDone:
+		case <-time.After(5 * time.Second):
+			problems = append(problems, errors.New("path runner did not exit"))
+		}
+	}
 	if br != nil {
 		br.Close() // closes listener and all sessions
 	}

@@ -217,7 +217,7 @@ func TestDelayMachineReportDecisionAndNodeManager(t *testing.T) {
 	if err := dm.SubmitReport(bad); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dm.Decide("node-1", "test", time.Minute); !errors.Is(err, ErrNoEligibleTier) {
+	if _, err := dm.Decide("node-1", "test", time.Minute); !errors.Is(err, ErrNoSwitchPath) {
 		t.Fatalf("expected no eligible tier, got %v", err)
 	}
 
