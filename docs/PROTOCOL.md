@@ -94,3 +94,39 @@ v2 不定义 OutboundAll 自己的加密/握手/SSH 线协议：
   把 tailnet TCP 连接转发到 `127.0.0.1:<sshd-port>`；它不解析、不改写 SSH 包。
 
 详见 `docs/ARCHITECTURE.md` §7 与 `docs/01-V2-ARCHITECTURE.md`。
+
+## v2 三层传输与路径控制协议
+
+三层梯度（详见 `docs/01-V2-ARCHITECTURE.md` §1、§4.5）：
+
+| 层 | 数据面 | 是否过 delay 机 | PQ 来源 |
+|---|---|---|---|
+| Tier 1 | Tailscale/tsnet 直连或 DERP | 否 | WireGuard 混合握手（双端 v1.106+） |
+| Tier 2 | SSH 反向隧道 | 过（仅 L4 映射，不解密内层 Shell SSH） | 外层隧道 KEX + 内层端到端 KEX |
+| Tier 3 | delay 机应用转发 | 过（终止并重新封装，是中间人） | 每段被终止的 SSH 腿各自的 KEX |
+
+### 路径控制（新增，非加密协议）
+
+路径控制只传**元数据**，不传 Shell 数据：
+
+1. Node 探测各层，产出每层的 `{reachability, pq 判定+证据, latency}`。
+2. Node 用自己的 ed25519 报告密钥签署 `PathReport`（含 `node_id`、单调
+   `seq`、`issued_at`/`expires_at`、逐层状态），经一条**独立的** PQ-only SSH
+   控制通道送到 delay 机。
+3. delay 机验签、验新鲜度、防重放，用自由切换仲裁器选出当前层，签发
+   `PathDecision`（含 `selected_tier`、该层 PQ 判定与证据引用、`report_seq`、
+   `decision_id`、`expires_at`），回传 Node。
+4. Node 验签后应用决策：**没有有效决策就不放行任何新会话**（`NO_TRANSPORT`）。
+
+判定与切换语义（对齐 Tailscale `magicsock`）：
+
+- `pq_assertion` 只能是 `pass` / `fail` / `unverified`；`pass` 必须带证据
+  （SSH 的 `kex: algorithm:` 行、WireGuard 混合握手日志/指标引用），
+  绝不用「connected」这类自由文本。
+- 只有 `pq=pass` 且可达的层才可能被选中；classical-only 永不入选。
+- 失败立即回退（failover）；恢复需要连续胜出（默认 3 次）才切回，
+  并有延迟滞后门限（避免抖动）。仲裁器在 delay 机侧按 node 维护。
+
+实现位置：`internal/transport/v2`（类型/报告/决策/仲裁/Runner）、
+`internal/transport/v2/control`（SSH 控制通道与 delay 端 handler）、
+`internal/bridge/v2`（`PathAdmitter` 门禁）、`internal/node/v2`（运行时装配）。

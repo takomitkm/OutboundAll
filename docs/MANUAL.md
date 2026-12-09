@@ -8,7 +8,7 @@
 | 分支/角色 | 拓扑 | 手册 |
 |---|---|---|
 | `main` / v1 | 反向 SSH：节点出站 `ssh -N -R` 到 relay，Controller 经 relay 回环回拨 | `docs/NODE_MANUAL.md`（v1 部分）、`docs/CONTROLLER_MANUAL.md`（v1 部分）、`docs/RELAY_MANUAL.md` |
-| `v2` | `tsnet` tailnet 监听 + WhoIs 门控 TCP 桥 → 127.0.0.1 rootless sshd | `docs/NODE_MANUAL.md`（v2 补充）、`docs/CONTROLLER_MANUAL.md`（v2 补充） |
+| `v2` | `tsnet` tailnet 监听 + WhoIs 门控 TCP 桥 → 127.0.0.1 rootless sshd；并有三层传输梯度（tailnet → SSH PQ 反向 → delay 应用转发） | `docs/NODE_MANUAL.md`（v2 补充）、`docs/CONTROLLER_MANUAL.md`（v2 补充）、`docs/V2_TRANSPORT_LADDER_STATUS.md` |
 
 ## 通用约束（两个版本共同）
 
@@ -31,9 +31,38 @@
 6. PQ 要求：两端 Tailscale v1.106+、OpenSSH PQ-only KEX；低于门槛的 peer
    （CapabilityVersion < 152）一律拒绝，不会静默降级。签名/控制面仍为经典算法。
 
+## v2 三层传输梯度（Tier 1/2/3）
+
+当 Tier 1（tailnet 直连或 DERP）不可用时，Node 可以回退到经过 delay 机的
+两层。delay 机是**角色**：当前部署可用 Linux `102`，换机器只改配置与凭据。
+
+| 层 | 流量是否过 delay 机 | delay 机能否读 Shell 明文 |
+|---|---|---|
+| Tier 1 tailnet | 否 | — |
+| Tier 2 SSH 反向隧道 | 过，仅 L4 端口映射 | 否（内层 SSH 端到端） |
+| Tier 3 delay 应用转发 | 过，终止并重新封装 | **是**（协议层中间人） |
+
+运维要点：
+
+- **只有 PQ 判定通过的层才可被选中**；每层都必须带具体证据
+  （SSH `kex: algorithm:` 行 / WireGuard 混合握手日志），不会用「connected」
+  这类自由文本。
+- **没有有效路径决策就不放行新会话**（`NO_TRANSPORT`）；这是 fail-closed，
+  不是降级放行。
+- **切换抗抖动**：当前层失效立即回退；恢复要连续胜出并超过延迟滞后门限才
+  切回（与 Tailscale `magicsock` 做法一致）。
+- 控制通道只传元数据（签名报告/决策），**不承载 Shell 数据**，且强制
+  PQ-only KEX + 严格 host key 校验。
+- Node 与 delay 机的 SSH 客户端必须来自 OutboundAll 的 pinned 便携 OpenSSH，
+  并用 `ssh -Q kex` 实测确认支持 PQ 算法；**不要用 PATH 里的 `ssh.exe`**
+  （Windows System32 9.5p2 无 PQ KEX）。
+
+当前实现进度与未完成项见 `docs/V2_TRANSPORT_LADDER_STATUS.md`。
+
 ## 诊断命令
 
 - `go version -m <binary>` — 检查构建元数据（含 `DefaultGODEBUG=tlsmlkem=0` 审计）。
 - `ssh -V` / `ssh -Q kex` / `sshd -T -f <config>` / `ssh -G <alias>` — PQ KEX 能力与实际生效配置。
 - 形式化模型：`formal/README.md`（TLA+/TLC，日志 `formal/TLC-OutboundAllV2.log`）。
 - 验收状态：`docs/V2_IMPLEMENTATION_REPORT.md`（A01–A20）。
+- 三层传输进度：`docs/V2_TRANSPORT_LADDER_STATUS.md`（A21–A25 尚未 E2E）。

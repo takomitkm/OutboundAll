@@ -101,3 +101,31 @@ v2 在 v1 的三重身份之外引入 **Tailnet peer 身份**，并新增一个�
 - **凭据分离**：tsnet state / SSH host key / manager key / PreAuthKey /
   应用身份 / session ID 是不同类型、不同存储、不同轮换语义（见
   `docs/01-V2-ARCHITECTURE.md` §7 与 `internal/identity/v2`）。
+
+## v2 补充：三层传输与路径控制信任边界
+
+三层梯度引入新的信任边界（详见 `docs/01-V2-ARCHITECTURE.md` §1、§4.5）：
+
+- **delay 机是配置角色，不是固定主机**：当前部署可用 Linux `102`，换机器
+  只改配置与凭据。delay 机的身份由 ed25519 公钥绑定，不能只靠地址。
+- **三层的数据面可见性不同，必须在状态与审计中显式标注**：
+  - Tier 1（tailnet 直连/DERP）：delay 机不在路径上；
+  - Tier 2（SSH 反向隧道）：delay 机只做 L4 端口映射，**不解密**内层
+    Controller↔Node 的 Shell SSH；
+  - Tier 3（应用转发）：delay 机终止并重新封装，**是协议层中间人**，
+    PQ 只对每段被终止的 SSH 腿成立，没有穿过 delay 机的端到端 SSH。
+- **路径控制是独立的授权通道**，不承载 Shell 数据：
+  - Node 报告用 Node 自己的报告私钥签名；delay 机用 delay 私钥签发决策；
+  - 报告需验签、验新鲜度、防重放（单调 `seq`）；决策需验签、绑定 node、
+    未过期、序号不回退；
+  - 决策内嵌**所选层的 PQ 判定与证据引用**以及它依据的报告序号，
+    因此「只签了层名、没有 PQ 依据」的决策无法通过校验。
+- **PQ 断言必须是结构化证据**：`pass` 必须带具体证据引用（SSH 的
+  `kex: algorithm:` 行、WireGuard 混合握手日志/指标），`fail` /
+  `unverified` 一律不可入选。**classical-only 永不入选**，宁可
+  `NO_TRANSPORT` 也不为「保连通」降级。
+- **无有效决策 = 不放行**：Node 侧桥接在拨本地 `127.0.0.1:<sshd-port>`
+  之前必须通过 `PathAdmitter`；决策过期即视为无决策。
+- **切换要抗抖动**：失败立即回退；恢复需连续胜出且超过延迟滞后门限。
+  仲裁状态在 delay 机侧按 node 保存（对齐 Tailscale `magicsock` 的
+  `bestAddr` / `derpAddr` 与 1% 滞后做法）。

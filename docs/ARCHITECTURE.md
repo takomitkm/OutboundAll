@@ -125,13 +125,49 @@ ConPTY in the transport layer, or custom cryptography.
 v2 packages implemented on this branch:
 - `internal/config/v2` — isolated `config_version=2` schema with strict
   loopback/tailnet/PQ validation.
+- `internal/configv2` — canonical v2 schema (config + identity types + v1→v2
+  migration) and the `transport` block (delay machine role, TTLs,
+  `require_path_decision`).
 - `internal/identity/v2` — typed identities; enrollment secret never leaks.
 - `internal/tailnet/v2` — one `tsnet.Server` per Node, isolated state ACL.
-- `internal/bridge/v2` — WhoIs-gated bridge with session registry and revoke.
+- `internal/bridge/v2` — WhoIs-gated bridge with session registry, revoke, and
+  the optional `PathAdmitter` transport gate.
 - `internal/sshpolicy/v2` — PQ-only KEX policy and effective-config checks.
+- `internal/openssh` — pinned portable OpenSSH acquisition plus
+  `CheckClientPQKEX` capability probe (`ssh -Q kex`), so a PATH `ssh.exe`
+  without PQ KEX (e.g. Windows System32 9.5p2) is never selected.
+- `internal/transport/v2` — three-tier ladder types, structured PQ verdicts,
+  signed path reports/decisions, free-switch arbiter (Tailscale-style
+  hysteresis + failover), and the Node-side control-loop `Runner`.
+- `internal/transport/v2/control` — PQ-only SSH control channel (Node→delay)
+  and the delay-side report/decision handler.
 - `internal/controller/v2` — direct tailnet anchors with strict host-key pin.
 - `internal/enroll/v2` — short-lived PreAuthKey flow + application registry.
+- `internal/node/v2` — Node lifecycle; installs the path gate and supervises
+  the transport control loop.
 - `formal/` — TLA+ lifecycle/authorization model.
+
+## 7.1 v2 三层传输梯度（three-tier transport ladder）
+
+The Controller→Node path has three tiers, selected by a delay machine from
+signed Node path reports. The delay machine is a **role, not a fixed host**
+(current deployment: Linux `102`).
+
+```text
+Tier 1 (default)  Controller -> tailnet (direct WireGuard or DERP) -> Node
+Tier 2 (fallback) Controller -> delay machine (L4 map) -> Node sshd
+                           ^ delay machine does NOT terminate the Shell SSH
+Tier 3 (last)     Controller -> delay machine (terminates + relays) -> Node sshd
+                           ^ real application middlebox; per-leg PQ only
+```
+
+Selection rules (see `docs/PROTOCOL.md` "v2 三层传输与路径控制协议"):
+
+- a tier is eligible only with `pq_assertion=pass` **and** concrete evidence;
+- failure of the active tier fails over immediately;
+- recovery requires consecutive wins plus a latency hysteresis margin, so the
+  ladder does not flap (mirrors Tailscale `magicsock` `betterAddr`/`derpAddr`);
+- no valid decision ⇒ `NO_TRANSPORT` ⇒ no new Shell session.
 
 PQ guarantees are limited to data-plane confidentiality (Tailscale v1.106+
 hybrid handshake + OpenSSH PQ KEX); signatures and the Headscale control plane

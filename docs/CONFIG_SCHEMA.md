@@ -169,6 +169,15 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
     "require_pq_ssh_kex": true,
     "allowed_ssh_kex": ["mlkem768x25519-sha256", "sntrup761x25519-sha512"]
   },
+  "transport": {
+    "delay_addr": "relay@delay.example.invalid:2222",
+    "delay_identity": "<delay machine ed25519 public key reference>",
+    "node_identity": "node-1",
+    "report_ttl_seconds": 30,
+    "decision_ttl_seconds": 30,
+    "probe_interval_seconds": 5,
+    "require_path_decision": true
+  },
   "peers": [{ "stable_id": "42", "node_key": "nodekey:...", "hostname": "admin", "enabled": true }]
 }
 ```
@@ -176,6 +185,24 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
 > 策略变更（allowlist/撤销/上限）在**重启 Node** 后生效；本版本没有热加载
 > watcher，因此 `close_on_policy_change` 字段已删除（它此前从未实现，保留会
 > 误导为热生效）。
+
+### 7.1.1 三层传输配置（`transport`，v2）
+
+`transport` 描述三层梯度的运行参数与 delay 机角色。**delay 机是角色不是固定
+主机**：当前部署可以是 Linux `102`，换机器只改配置与凭据，不改代码。
+
+| 字段 | 含义 | 校验 |
+|---|---|---|
+| `delay_addr` | delay 机控制通道地址 `user@host[:port]` | 非空 |
+| `delay_identity` | delay 机身份（签名公钥引用） | 非空 |
+| `node_identity` | 本节点在路径报告里的规范身份 | 非空 |
+| `report_ttl_seconds` | 路径报告有效期 | 1..300 |
+| `decision_ttl_seconds` | 路径决策有效期 | 1..300 |
+| `probe_interval_seconds` | 探测周期 | 1..300，且必须短于上面两个 TTL |
+| `require_path_decision` | 是否强制要求有效决策才放行 | `mode=persistent` 下必须为 true |
+
+不满足上述规则时 `Validate()` 直接失败（fail-closed），不会带着半合法的
+配置启动。
 
 ### 7.2.1 应用注册表（`registry.json`，v2）
 
@@ -202,6 +229,8 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
   `mode=persistent` 下默认强制为 true；关闭需显式 `allow_insecure:true`。
 - `allowed_ssh_kex` 只允许 PQ 混合算法（mlkem768x25519-sha256、
   sntrup761x25519-sha512）；classical-only 算法拒绝。
+- `transport.require_path_decision` 在 `mode=persistent` 下必须为 true；
+  `transport` 的 TTL 与探测周期范围见 §7.1.1。
 - schema 中**不含** PreAuthKey / 私钥字段；短寿命凭据只经内存传递。
 - 原子写 + `platform.HardenFile`（0600 / NTFS ACL）。
 
