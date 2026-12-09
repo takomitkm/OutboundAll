@@ -1,0 +1,3 @@
+MAPPED label=school endpoint=183.11.219.30:52343
+PEER label=school peer=183.36.189.145:45362
+RESULT label=school success=false mapped=183.11.219.30:52343 peer=183.36.189.145:45362

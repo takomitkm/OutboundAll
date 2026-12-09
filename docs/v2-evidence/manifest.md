@@ -58,8 +58,15 @@ working.
 | E-TEST-11 | `tests/node-lifecycle-20261209.log` | real sshd start→ready→Stop→port closed (`TestStartStopReapsSSHD`) + rollback reached tailnet step | PASS (2026-12-09) |
 | E-TEST-12 | `tests/govulncheck-20261209.log` | `govulncheck ./...` on the v2 module: `No vulnerabilities found` | PASS (2026-12-09) |
 | E-LOCAL-01 | `local-headscale-e2e/` | Local isolated Headscale v0.29.8 + WSL tailscale 1.106.3 + Windows standard-user `v2 node run` full sshd→tsnet→bridge→Controller chain: pin/status/exec/shell, dual-end hybrid, `ssh -vvv` mlkem KEX | **PASS (2026-12-09, harness forwarder; see README limitations)** |
+| E-DIRECT-01 | `direct-probe-20261209/` | Non-invasive UDP/STUN direct probe local ↔ school: both mapped endpoints discovered, 0 packets received both directions in 60s → raw direct path failed; existing SSH unaffected | **FAIL (direct not available)** |
 | E-FORMAL-01 | `../formal/OutboundAllV2.tla`, `../formal/OutboundAllV2.cfg` | Stage A-aligned admission/revoke model incl. pending + LocalDial transition | PASS (model) |
 | E-FORMAL-02 | `../formal/TLC-OutboundAllV2.log` | TLC 2.16: 28450 states generated / 3501 distinct / depth 19 / exit 0 | PASS (model) |
+
+1f430e4dccc84bda2c0054fba38385601cd121af112c5e929c5af06f3930e3ee  direct-probe-20261209/README.md
+660aa13237079b0ddb103054c6e7214d9f87fb201ef60ddcf5720a227b6426eb  direct-probe-20261209/local_probe.log
+80c44825dbac9a1158d963541e8c87aa445f9ad225b1c1686020392450ec1d2c  direct-probe-20261209/run_stun_pair.sh
+39f91e18787fabc9340ed6bc666bfa3fce91e1e75da74de773530b4e6c0a2991  direct-probe-20261209/school_probe.log
+f77de18c8e45625733b35e6a3220e9691d8308b629a0758303e12f9d1dcac408  direct-probe-20261209/stun_probe.py
 
 ## Exact excerpts (line numbers refer to copies)
 

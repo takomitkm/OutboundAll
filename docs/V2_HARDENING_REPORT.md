@@ -583,3 +583,18 @@ tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现。故�
 **影响**：Windows 上 `v2 node run` 的 sshd→tsnet→bridge 成功路径已从
 “未跑通”变为 **PASS（本地隔离 E2E，测试 forwarder）**；这不再是 NO-GO 的
 主要阻断。剩余阻断见 §12。
+
+### 17.1 本机↔校机直连可行性实测（2026-12-09，非侵入）
+
+在同一时间、不修改现有 SSH/隧道的前提下，用两个临时 UDP socket + 公共 STUN
+做双向 NAT 打洞测试（脚本与原始日志见 `docs/v2-evidence/direct-probe-20261209/`）：
+
+- 本机映射：`183.36.189.145:45362`
+- 校机映射：`183.11.219.30:52343`
+- 双向互发 `PROBE` 60 秒：**双方均 0 收包，success=false**。
+
+结论：本机与校机当前网络之间的**纯 UDP 打洞不可用**（与对称 NAT/CGNAT 或 UDP
+过滤一致）；Tailscale 直连不能用这条结果担保，实际更可能回落到 DERP。若要在
+102 上部署中转，DERP 至少在用户自控的机器上；若要真正省中转，需要进一步改善
+NAT（UPnP/公网端口/IPv6）或用专门的直连方案，不能假定 tailnet 一定 direct。
+`school-guest` SSH 连接仅用于启动/读回该探测，测试后仍正常，未改动任何现有隧道。
