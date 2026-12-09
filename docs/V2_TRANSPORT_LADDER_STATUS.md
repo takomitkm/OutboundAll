@@ -103,12 +103,62 @@ Rules:
   starts the optional Tier 3 prober from `OUTBOUNDALL_TIER3_RELAY_ADDR`. All
   three probers feed the same signed report and the same arbiter.
 
-## Not yet implemented
+## Cross-machine E2E evidence (2026-12-09)
 
-- End-to-end multi-machine switching test (local ↔ `102` ↔ delay role) and
-  A21–A25 in `02-V2-AGENT-EXECUTION-PLAN.md`. Unit/CLI/relay tests are green,
-  but real network switching evidence is required before claiming the data
-  plane switches across machines.
+Environment: the local machine is the Node/report signer; the school Windows
+machine (standard user, reachable over the existing reverse tunnel) hosts the
+**delay role** with `OutboundAll.exe`, a fresh `delay-store.json`, and the
+registered Node report public key. Linux `102` was unreachable from this
+network at test time (LAN and campus paths both closed), so it was **not** used
+as the delay host; the delay role is host-agnostic by design.
+
+Commands/artifacts are under `.tmp/e2e-a21/` (not committed): `roundtrip.go`,
+`ladder.go`, `a22.go`, `a23.go`, `a25.go`, key material, and the remote helper
+scripts. The delay-side binary SHA-256 is recorded from
+`Get-FileHash ... OutboundAll.exe`.
+
+- **A21 — three-tier selection, PASS (4/4).** Real signed reports were sent
+  over the PQ-only SSH control channel to the remote `delay path-control`
+  forced command. Observed decisions:
+  - `tier1-preferred` → `selected=tailnet`, label `l4-mapper`
+  - `tier1-down-failover-t2` → `selected=ssh-reverse`, label `l4-mapper`
+  - `tier2-down-failover-t3` → `selected=delay-relay`, label `application-middlebox`
+  - `all-classical-no-transport` → rejected with `no eligible switch path`
+  All decisions were applied by a Node Manager and `Current()` returned the
+  matching active tier/label. This found and fixed a real defect: the delay
+  forced command is short-lived, so per-node seq/arbiter state is now persisted
+  in the delay store (`PathState`) and restored on each invocation.
+- **A22 — distributed path control negatives, PASS (3/3).** Expired report,
+  report signed by a different key, and decision signed by an untrusted delay
+  key were all rejected over the real control channel.
+- **A23 — Tier 2 PQ SSH, PASS (within this environment).** The reverse-tunnel
+  argv forces `KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512` and
+  strict host-key checking (no `accept-new`); `Tunnel.Start` rejects a classical
+  KEX with `ErrNoPQKEX` (compiled fake-ssh process test on Windows). The
+  earlier full-chain evidence in `docs/v2-evidence/local-headscale-e2e/`
+  records the inner Controller→Node Shell SSH negotiating
+  `mlkem768x25519-sha256`. A real cross-machine Tier 2 `-R` to the school host
+  was not established in this run because its outer SSH endpoint is the
+  existing tunnel, which uses System32 9.5p2 without PQ KEX.
+- **A24 — Tier 3 relay labelling, PASS.** The A21 Tier 3 decision reported
+  `selected=delay-relay`, label `application-middlebox`; the delay CLI also
+  prints `application middlebox` when starting `delay relay`. The relay's TCP
+  forwarding is covered by `internal/delay/relay_test.go`.
+- **A25 — pinned PQ-capable OpenSSH, PASS.** `openssh.CheckClientPQKEX` rejects
+  `C:\Windows\System32\OpenSSH\ssh.exe` (9.5p2, no PQ KEX) and accepts the Git
+  OpenSSH 10.3p1 path (`[mlkem768x25519-sha256, sntrup761x25519-sha512]`)
+  actually used by the E2E control channel. The school portable OpenSSH 10.0p2
+  also lists both PQ KEX algorithms.
+
+## Not yet implemented / limits
+
+- A real Tier 2 reverse tunnel to `102` with an outer PQ SSH session was not
+  run: `102` was unreachable and the school's existing outer tunnel uses a
+  non-PQ System32 ssh. The product gate and argv are verified; the live
+  cross-machine `-R` remains untested.
+- A live multi-machine Shell session actually switching underneath an active
+  PTY was not run; switching was validated through signed reports/decisions
+  and Node Manager state, not by interrupting an established Shell stream.
 
 ## Why this split
 
