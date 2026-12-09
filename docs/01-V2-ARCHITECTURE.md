@@ -4,8 +4,8 @@
 **Date:** 2026-12-04  
 **Target branch:** `v2` (or a new `v2-tsnet` branch if `v2` already exists)  
 **Base:** current `main`, after a fresh fetch and audit  
-**Primary goal:** replace the reverse-SSH relay topology with a userspace Tailscale/Headscale mesh, while retaining the existing OpenSSH server/client as the Shell protocol.  
-**Security goal:** preserve the ordinary-user / no-UAC / no-TUN / no-host-listener constraints, and require post-quantum (PQ) hybrid key exchange for the application data path.
+**Primary goal:** provide a three-tier transport ladder for the Controller-to-Node path — userspace Tailscale direct/DERP first, then PQ-only SSH reverse tunnel via a configurable delay machine, then delay-machine application relay — while retaining the existing OpenSSH server/client as the Shell protocol.
+**Security goal:** preserve the ordinary-user / no-UAC / no-TUN / no-host-listener constraints, and require an explicit post-quantum (PQ) confidentiality assertion on every admitted transport tier.
 
 > This document supersedes earlier v2 architecture notes where they did not specify post-quantum requirements. It does not claim that the whole system is formally verified or that every Tailscale control-plane operation is post-quantum.
 
@@ -13,7 +13,7 @@
 
 ## 1. Executive decision
 
-Build v2 as a **transport/topology migration**, not an SSH protocol rewrite.
+Build v2 as a **transport/topology migration with a three-tier fallback ladder**, not an SSH protocol rewrite.
 
 Keep the proven v1 OpenSSH data plane:
 
@@ -22,15 +22,13 @@ Keep the proven v1 OpenSSH data plane:
 - SSH remains responsible for Shell, PTY, `exec`, SSH authentication, and SSH channel encryption.
 - Do not replace SSH with gRPC, a custom Shell protocol, `ListenSSH`, or a new ConPTY implementation.
 
-Replace only how the Controller reaches the Node:
+Replace the old reverse-SSH-only access path with a **selected transport**:
 
-- Embed `tailscale.com/tsnet` in the Node process.
-- Use `tsnet.Server.Listen("tcp", ":<tailnet-port>")` to create a userspace, tailnet-only listener.
-- Accept each tailnet TCP connection in OutboundAll and check its peer identity with the Tailscale local API (`WhoIs`) before forwarding it.
-- Bridge the accepted connection to the existing loopback OpenSSH daemon.
-- Initially, the Controller uses its already-joined official Tailscale client and the existing OpenSSH client to connect directly to the Node's tailnet address. An embedded Controller-side `tsnet` proxy is a later optional phase, not an MVP requirement.
+- **Tier 1 (default): Tailscale / tsnet.** Embed `tailscale.com/tsnet` in the Node process. Use `tsnet.Server.Listen("tcp", ":<tailnet-port>")` to create a userspace, tailnet-only listener. Accept each tailnet TCP connection in OutboundAll and check its peer identity with `WhoIs` before forwarding it to loopback `sshd`. Prefer NAT traversal / direct WireGuard; DERP relay remains an accepted Tier 1 sub-path because it preserves Tailscale semantics and hybrid WireGuard PQ.
+- **Tier 2 (fallback): PQ-only SSH reverse tunnel.** If Tier 1 is unavailable or not PQ-compliant, the Node opens an outbound SSH reverse forward to the configured delay machine. The delay machine performs L4 port mapping only; it does **not** terminate the end-to-end Controller↔Node SSH session, so it is not an application relay. Both the outer tunnel SSH and the inner Shell SSH must negotiate an approved PQ KEX.
+- **Tier 3 (last resort): delay-machine application relay.** If Tier 2 is unavailable, the delay machine terminates the transport connection and forwards the SSH byte stream at the application layer. This tier has a real middlebox in the data path and must be labelled as such in status/audit output. Its PQ property comes from the SSH KEX on each terminated leg; it does not provide an end-to-end PQ SSH session through the delay machine.
 
-The intended topology is:
+The intended Tier 1 topology is:
 
 ```text
 Controller (official Tailscale client already joined to tailnet)
@@ -56,13 +54,13 @@ Node: tsnet.Server.Listen("tcp", ":<tailnet-port>")
            current OS user's Shell
 ```
 
-There are three independent access gates:
+There are three independent access gates on every tier:
 
-1. Headscale/Tailscale network policy: which tailnet devices may reach the Node and port.
-2. OutboundAll bridge authorization: which authenticated Tailscale peer identity is permitted by the application policy.
+1. Network/ACL policy: which authenticated peers may reach the Node service (Tailscale ACL on Tier 1; delay-machine tunnel identity/allowlist on Tiers 2–3).
+2. OutboundAll bridge authorization: which authenticated peer identity is permitted by the application policy.
 3. OpenSSH public-key authentication: which Controller manager key may authenticate as the OS user.
 
-None of these gates substitutes for the others.
+None of these gates substitutes for the others. Tier 1 uses an OutboundAll TCP bridge into loopback `sshd`; Tier 2 uses an SSH reverse forward into a local port bridge; Tier 3 uses a delay-machine application relay into the same loopback SSH endpoint. The delay machine is a configured role, not a hardcoded host: the current deployment uses the Linux machine called `102`, but the code must accept any host that can run the delay service.
 
 ---
 
@@ -73,14 +71,18 @@ None of these gates substitutes for the others.
 - Must run as a standard Windows user; no UAC elevation.
 - No Windows service, driver, Wintun/TUN device, system network interface, system route, system DNS change, or firewall rule is required by the Node runtime.
 - No public-IP or LAN-facing SSH listener. The only SSH daemon socket is literal loopback.
-- The tailnet listener must be provided by `tsnet` userspace networking and must not appear as a host OS TCP listener.
-- Node may make outbound control/data-plane connections to Headscale / DERP / peers.
+- The Tailscale Tier 1 listener must be provided by `tsnet` userspace networking and must not appear as a host OS TCP listener.
+- Tier 2 reverse tunnels and Tier 3 relay listeners exist only on the configured delay machine; Node-side SSH remains loopback-only and standard-user-only.
+- Node may make outbound control/data-plane connections to Headscale / DERP / peers / the configured delay machine.
+- Path selection is distributed: the Node agent probes all tiers and reports signed/authenticated health facts; the delay machine holds the path registry and selects the active tier. The Node must never infer tier selection from a local timer alone, and the delay machine must never claim a tier that the Node did not report as ready.
+- Any selected tier must have a passing PQ assertion and downgrade-negative test. A tier without a PQ assertion is ineligible for selection even if connectivity succeeds.
 - A normal Controller can use the official Tailscale client and stock OpenSSH; do not require a custom Controller network stack in phase 1.
 - Do not run project operations on the Controller machine when the task is intended for a remote Node. The Controller only opens SSH and executes the requested remote commands.
 - Only remote Shell/PTY/exec is in the v2 MVP. Do not silently reintroduce SFTP, arbitrary TCP forwarding, SOCKS, agent forwarding, or X11.
 
 ### 2.2 Explicit non-goals
 
+- Do not block Tier 2/3 merely because they reintroduce a delay-machine path; the three-tier ladder is an explicit product decision. Keep v1 reverse SSH on `main`; v2 implements Tiers 1–3 with a common authorization/PQ model.
 - Do not implement a new SSH server or SSH wire protocol.
 - Do not use Tailscale `ListenSSH`; the Windows build tag / runtime support restriction from the v1.106.3 PoC makes it unusable for the Windows Node target.
 - Do not fork Tailscale or implement a private WireGuard/Noise/ML-KEM handshake.
@@ -108,15 +110,30 @@ One OutboundAll Node process supervises:
 
 1. The existing portable OpenSSH files and per-user SSH configuration.
 2. The existing loopback-only `sshd` child process.
-3. The embedded `tsnet.Server` instance and its state directory.
-4. The tailnet listener and TCP bridge workers.
-5. The application authorization registry and active-session registry.
+3. The embedded `tsnet.Server` instance and its state directory (Tier 1).
+4. The Tier 1 tailnet listener and bridge workers.
+5. The Tier 2 PQ-only SSH reverse-forward process and its local admission bridge.
+6. The Tier 3 delay-machine application-relay client registration.
+7. The tier probe agent, local tier state, and the signed/authenticated reports sent to the delay machine.
+8. The application authorization registry and active-session registry.
+9. For Tier 2/3, acquisition and validation of the portable OpenSSH client: the v2 runtime must not trust a PATH `ssh.exe`; it must use the pinned, SHA-256-verified, PQ-capable package obtained by `internal/openssh`, with `ssh -Q kex` / `ssh -V` preflight before any tunnel or relay connection.
 
 Use the existing single-instance lock, supervisor state machine, restart/backoff behavior, logging, error model, process cleanup, Windows Job Object handling (where present), user-level autostart, data-directory handling, and file ACL hardening. Adapt these rather than creating duplicate lifecycle frameworks.
 
 `tsnet` state is per-device identity material. Store it in a protected per-user data directory, e.g. `%LOCALAPPDATA%\OutboundAll\v2\tsnet-state`. Never copy it to another Node, commit it, include it in diagnostics, or treat it as a portable config file.
 
-### 4.2 Listener and bridge
+### 4.5 Three-tier transport control plane
+
+Define a small `Transport` abstraction with lifecycle (`Probe`, `Start`, `Status`, `Close`) and a `PathSelection` state machine. It must not change the Shell protocol: every tier ultimately delivers a TCP byte stream to the same loopback `sshd` admission path.
+
+- **Path report (Node → delay machine):** for each tier, report `{tier, pq_assertion, reachability, latency, last_success, version_facts, error_category}`. `pq_assertion` is a structured verdict (`PASS`, `FAIL`, `UNVERIFIED`) plus the evidence reference; it is never a free-form “connected” string. Reports are authenticated with the Node enrollment identity and include a monotonic sequence number.
+- **Path decision (delay machine → Node):** the delay machine validates reports, refuses stale/forged data, selects the highest-priority tier whose `pq_assertion=PASS` and reachability is healthy, and returns `{selected_tier, decision_id, expires_at, reason}`. Only the delay machine selects the active tier; the Node applies the decision and re-probes continuously.
+- **Fail-closed switch:** if the selected tier loses PQ or reachability, the delay machine reselects the next eligible tier. If no tier is eligible, the service is marked `NO_TRANSPORT` and no new Shell session is admitted. The delay machine never falls back to a classical-only transport to “keep connectivity”.
+- **Tier 2 semantics:** outer reverse-forward SSH and inner Shell SSH both require approved PQ KEX. The delay machine sees only tunnel metadata and forwarded bytes; it does not terminate the inner Shell SSH.
+- **Tier 3 semantics:** the delay machine terminates each leg and relays the SSH byte stream. It is explicitly labelled as a middlebox; audit records must say which leg(s) were terminated on the delay machine. Tier 3 is eligible only when every terminated leg has a passing PQ KEX assertion.
+- **Delay machine identity:** the delay role is configured, not hardcoded. The current deployment may use Linux `102`; replacing it with another host is a config/credential change, not a code change.
+
+### 4.6 Tier 1 listener and bridge
 
 The Node creates a listener similar to:
 
@@ -126,7 +143,7 @@ ln, err := tsServer.Listen("tcp", ":2222") // example only; use config
 
 The exact port belongs to the v2 config. It is a tailnet listener, not a host OS listener.
 
-For each accepted connection:
+For each accepted Tier 1 connection:
 
 1. Apply an early connection cap and lifecycle cancellation check.
 2. Obtain the remote peer address from the accepted `net.Conn`.
@@ -152,18 +169,21 @@ The SSH daemon sees the bridge as `127.0.0.1`, not the original tailnet peer. Th
 
 The bridge is a security boundary and must be small, auditable, and covered by unit, race, fuzz, and lifecycle tests. It must not parse or rewrite SSH packets.
 
-### 4.4 Controller
+### 4.4 Controller and selected tier
 
 Initial Controller behavior:
 
-- Resolve the Node by Tailscale MagicDNS name or tailnet IP.
-- Invoke the existing system OpenSSH client through `exec.Command`.
-- Connect directly to the Node's tailnet TCP port.
+- Resolve the Node through the transport selected by the delay machine:
+  - Tier 1: Tailscale MagicDNS name or tailnet IP, then the Node's tailnet TCP port.
+  - Tier 2: delay-machine loopback port mapped to the Node's loopback `sshd`; the Controller's SSH session is end-to-end with the Node, not with the delay machine.
+  - Tier 3: delay-machine relay endpoint; the Controller terminates SSH at the delay machine for that leg.
+- Invoke the existing system OpenSSH client through `exec.Command` with the approved PQ KEX allowlist.
 - Preserve existing `shell`, `exec`, PTY, and machine alias behavior.
 - Use a dedicated OutboundAll `known_hosts` file and strict host-key pinning.
 - Do not use `StrictHostKeyChecking=accept-new` as the production enrollment/trust model.
+- Report the selected tier in `controller status`; do not hide whether the delay machine is a transport-only L4 mapper (Tier 2) or an application relay (Tier 3).
 
-A future optional Controller-side `tsnet` mode may expose a local loopback proxy so the Controller does not need the official Tailscale client. That is a distinct follow-up and must not block v2 transport migration.
+A future optional Controller-side `tsnet` mode may expose a local loopback proxy so the Controller does not need the official Tailscale client for Tier 1. That is a distinct follow-up and must not block v2 transport migration.
 
 ---
 
@@ -191,7 +211,7 @@ Tailscale exposes implementation metrics including `wireguard_handshake_hybrid_i
 
 ### 5.2 OpenSSH hybrid KEX as an independent application-layer layer
 
-The Shell data stream is also protected by SSH. OpenSSH added `mlkem768x25519-sha256` in 9.9 and made it the default in 10.0. OpenSSH 10.1 warns when a non-PQ KEX is selected. The project should make this explicit instead of depending only on defaults.
+The Shell data stream is protected by SSH on **every tier**. OpenSSH added `mlkem768x25519-sha256` in 9.9 and made it the default in 10.0. OpenSSH 10.1 warns when a non-PQ KEX is selected. The project must make this explicit instead of depending on defaults.
 
 For the OutboundAll-managed SSH client and server, configure only PQ-capable KEX algorithms, for example:
 
@@ -199,9 +219,15 @@ For the OutboundAll-managed SSH client and server, configure only PQ-capable KEX
 KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
 ```
 
-This policy deliberately excludes classical-only KEX fallbacks. Validate that the actual installed `ssh.exe` and managed `sshd.exe` both list the required algorithms. If either side lacks a mutually supported PQ algorithm, fail closed with a clear `PQCUnsupported` diagnostic; do not retry with X25519-only or a legacy KEX.
+This policy deliberately excludes classical-only KEX fallbacks. It applies to:
 
-Minimum capability: OpenSSH 9.9 for ML-KEM KEX support; recommended baseline is a current supported 10.x build. The existing Windows preview package is not an acceptable production default if a supported stable Win32-OpenSSH package with the same required algorithm is available. Update the existing fixed-version + SHA-256 package manifest only from a real upstream release asset; never invent a hash. Controller preflight must inspect the actual `ssh.exe` selected by PATH/config and report its version and KEX support.
+- Tier 1 Controller→Node Shell SSH over the tailnet.
+- Tier 2 Node→delay outer reverse-forward SSH **and** Controller→Node inner Shell SSH.
+- Tier 3 each terminated SSH leg through the delay machine.
+
+Validate that the actual installed `ssh.exe` and managed `sshd.exe` both list the required algorithms. If either side lacks a mutually supported PQ algorithm, fail closed with a clear `PQCUnsupported` diagnostic; do not retry with X25519-only or a legacy KEX.
+
+Minimum capability: OpenSSH 9.9 for ML-KEM KEX support; recommended baseline is a current supported 10.x build. The existing Windows preview package is not an acceptable production default if a supported stable Win32-OpenSSH package with the same required algorithm is available. Update the existing fixed-version + SHA-256 package manifest only from a real upstream release asset; never invent a hash. Controller preflight must inspect the actual `ssh.exe` selected by PATH/config and report its version and KEX support. For Node and delay machines, OutboundAll must use its own pinned portable OpenSSH package; it must not rely on the host PATH `ssh.exe`, because the Windows system OpenSSH 9.5p2 has no PQ KEX.
 
 Integration test requirements:
 
@@ -216,8 +242,10 @@ The SSH KEX is an independent second confidentiality layer. It remains useful ev
 
 | Layer / property | v2 target | Status and limit |
 |---|---|---|
-| Node ↔ Controller tailnet data traffic | Tailscale v1.106+ hybrid WireGuard handshake: X25519 + ephemeral ML-KEM-768 | PQ confidentiality against HNDL only when both peers support and actually negotiate hybrid mode. |
-| SSH Shell session key exchange | OpenSSH PQ hybrid KEX; no classical fallback in OutboundAll config | PQ confidentiality for Shell stream, subject to actual negotiated KEX. |
+| Tier 1 Node ↔ Controller tailnet data traffic | Tailscale v1.106+ hybrid WireGuard handshake: X25519 + ephemeral ML-KEM-768 | PQ confidentiality against HNDL only when both peers support and actually negotiate hybrid mode. Direct and DERP paths are both eligible; DERP is a packet relay, not the crypto endpoint. |
+| Tier 2 PQ SSH reverse tunnel | Approved PQ KEX on the outer reverse-forward SSH; approved PQ KEX on the inner end-to-end Controller↔Node Shell SSH | Delay machine performs L4 mapping only and cannot read Shell plaintext. Both SSH sessions must produce `kex: algorithm:` evidence; a classical outer tunnel disqualifies the tier. |
+| Tier 3 delay-machine application relay | Approved PQ KEX on every terminated SSH leg | Delay machine is a real middlebox; audit/status must label it. No end-to-end SSH through the delay machine; PQ is per-leg only. |
+| SSH Shell session key exchange (all tiers) | OpenSSH PQ hybrid KEX; no classical fallback in OutboundAll config | PQ confidentiality for Shell stream, subject to actual negotiated KEX. |
 | Headscale coordination/control plane | Current Tailscale docs describe Noise-based classical X25519 | Not PQ as of this design date. It carries coordination/identity metadata; do not claim all control-plane state is HNDL-safe. |
 | Tailscale signatures / Tailnet Lock | Ed25519 | Not PQ signatures yet. |
 | SSH host-key signature | Existing Ed25519 host key, pinned out of band at enrollment | Classical authentication. PQ KEX does not make signatures PQ. |
@@ -266,10 +294,12 @@ Create a small model covering at least:
 
 - `NodeStopped`, `Starting`, `TailnetReady`, `ListenerReady`, `Draining`, `Stopping`, `Failed` lifecycle states.
 - `UnknownPeer`, `WhoIsPending`, `AuthorizedPeer`, `DeniedPeer` connection authorization states.
-- Session creation only after successful identity resolution and allowlist authorization.
+- `Tier1Probe`, `Tier2Probe`, `Tier3Probe`, `PathReport`, `PathDecision`, and `Switching` path-selection states.
+- Session creation only after successful identity resolution, allowlist authorization, and a currently valid delay-machine path decision whose selected tier has `pq_assertion=PASS`.
+- A delay-machine decision is valid only within its `expires_at` and from the configured delay identity; stale or forged decisions fail closed.
 - Revocation preventing new sessions and closing every tracked active session according to the documented policy.
 - No connection reaches the local SSHD before authorization.
-- A WhoIs error, unknown identity, stale policy, or shutdown event fails closed.
+- A WhoIs error, unknown identity, stale policy, tier PQ failure, stale path decision, or shutdown event fails closed.
 - Every accepted connection is eventually either rejected/closed or represented in the active-session registry (within the model's fairness assumptions).
 - Listener shutdown and process restart do not leave orphaned sessions or child processes.
 
@@ -281,6 +311,9 @@ Required invariants (names are illustrative; give the model stable identifiers):
 4. `NoListenerOutsideTailnet`: the architecture exposes no public/LAN SSHD socket; verify this one primarily through runtime tests because TLA+ cannot inspect the OS socket table.
 5. `NoCredentialConfusion`: Tailscale node identity, SSH host key, Controller manager key, Headscale enrollment key, and OutboundAll app identity are distinct objects with no cross-use.
 6. `ShutdownIsTerminal`: after Node shutdown begins, no new bridge session can become active.
+7. `NoSessionWithoutValidPath`: no session is active unless the delay machine issued a currently valid decision for a tier with a passing PQ assertion.
+8. `NoClassicalFallback`: no tier with `pq_assertion != PASS` can be selected, regardless of reachability.
+9. `NoStaleDecision`: an expired or forged delay-machine path decision cannot authorize a new session.
 
 Run TLC in CI with bounded but meaningful state spaces. Keep the model, TLC configuration, checked properties, and CI log in the repository. The report must say exactly which invariants were checked and with what bounds.
 
