@@ -456,6 +456,8 @@ README must not claim that the system is PQ-secure without saying it refers to t
 | A24 | Tier 3 relay labelling | Relay path through delay machine | Status/audit marks delay machine as application middlebox; every terminated KEX shows PQ |
 | A25 | OpenSSH acquisition | Replace PATH ssh with pinned portable package | Node/delay use pinned SHA-256-verified PQ-capable `ssh.exe`; system 9.5p2 is never selected |
 
+See `docs/V2_TRANSPORT_LADDER_STATUS.md` for which of A21–A25 are implemented in the current branch state. Do not mark A21–A25 PASS from unit tests alone; E2E evidence is required.
+
 A09, A10, A23, and A24 are independent PQ gates. Passing one gate does not prove the others.
 
 ## 14. Suggested implementation order
