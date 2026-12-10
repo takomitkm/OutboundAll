@@ -537,3 +537,27 @@ privileges) and remain UNVERIFIED.
 
 Still NOT IMPLEMENTED: signed Control→Node policy push for automatic
 admission of new devices; B1 re-login UNVERIFIED.
+
+## Progress log — PQ acceptance §10.3 evidence (2026-12-11)
+
+Collected and archived in `docs/V2_PQ_ACCEPTANCE.md`:
+
+- Endpoint versions: Node tsnet 1.106.3 (repo build), controller 1.106.4
+  (cap 152), below-floor client 1.104.7 (cap 148), Headscale v0.29.7 for
+  this run (v0.29.8 separately verified for the enrollment API), OpenSSH
+  10.4p1.
+- CapabilityVersion: controller self 152, Node peer Cap 152; floor 152.
+- WireGuard hybrid logs on both ends at the same timestamp
+  (`Received handshake initiation (hybrid)` / `Sending handshake response
+  (hybrid)` on the Node; mirror lines on the controller), captured with
+  tsnet verbose logs and `tailscaled -verbose=2`.
+- SSH: `ssh -vvv` negotiated `mlkem768x25519-sha256`; `sshd -T` effective
+  KEX is exactly the PQ pair; `ssh -G` with the pinned flags shows the
+  same pair.
+- Negative: the 1.104.7 client (device registered, so only the floor
+  applies) only sends classical initiations (`Handshake did not complete`,
+  `tx 1248 rx 0`); SSH through its SOCKS fails, no session is created. The
+  cap-152 client with the same certificate succeeds.
+
+Limits recorded: DERP path only, userspace-networking clients, no 102 in
+this run.

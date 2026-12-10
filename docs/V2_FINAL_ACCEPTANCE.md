@@ -85,7 +85,7 @@ CI run 48526141196 (all jobs green), and the unit suites named below.
 | Signed path reports/decisions, arbiter with hysteresis | PASS(unit) + PASS(model) | `internal/transport/v2` tests; TLC path-gate invariants |
 | Real DERP path in this E2E | PASS | `pong ... via DERP(local)`; traffic went over DERP (direct not established) |
 | PQ-only SSH KEX on the Node leg | PASS (real E2E) | `kex: algorithm: mlkem768x25519-sha256`; sshd effective `KexAlgorithms` gated |
-| Hybrid WireGuard handshake evidence (both ends) | UNVERIFIED | `PQ-WIREGUARD evidence=""` in this run |
+| Hybrid WireGuard handshake evidence (both ends) | PASS (DERP path) | `docs/V2_PQ_ACCEPTANCE.md`: Node log `Received handshake initiation (hybrid)` / `Sending handshake response (hybrid)` and controller log `Sending handshake initiation (hybrid)` / `Received handshake response (hybrid)` at the same timestamp; both peers `Cap 152`; `ssh -vvv` `kex: mlkem768x25519-sha256`; `sshd -T` and `ssh -G` both show the PQ-only pair; below-floor client (1.104.7, cap 148) cannot complete a hybrid handshake (`tx 1248 rx 0`, no session) while the cap-152 client succeeds |
 | Below-capability negative test | PASS(unit) | `ErrCapTooOld` paths |
 | Headscale/DERP outage recovery E2E | UNVERIFIED | not run |
 
@@ -148,8 +148,11 @@ not reset promptly (robustness gap; no session, fail closed).
    computer UNVERIFIED; prompt client teardown with TUN clients
    UNVERIFIED.
 5. Headscale/DERP outage and recovery E2E — UNVERIFIED.
-6. Dual-end hybrid WireGuard handshake evidence (PQ acceptance §10.3) —
-   UNVERIFIED.
+6. PQ acceptance evidence is collected (`docs/V2_PQ_ACCEPTANCE.md`) for
+   the DERP path with userspace-networking clients. Still UNVERIFIED:
+   a TUN-mode client, a direct (non-DERP) path, and 102 in the PQ run
+   (the Headscale in that run was v0.29.7; v0.29.8 is verified for the
+   enrollment API only).
 7. Headscale version floor v0.29.8+ — the PreAuthKey API path is now verified
    against real v0.29.8; the full single-Node E2E still has v0.29.7 evidence
    only (not re-run on 0.29.8).
