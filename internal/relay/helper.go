@@ -230,6 +230,18 @@ func ServiceKeyLine(helperPath string, pub crypto.AuthorizedKey) string {
 		pub.Type+" "+b64Body(pub))
 }
 
+// ClassmateKeyLine renders the jump-only identity a classmate uses. It can
+// open TCP forwards (ProxyJump) to the relay loopback node ports, but the
+// forced command denies any shell: `restrict` alone does NOT stop command
+// execution (real-E2E finding), so command= is mandatory here.
+func ClassmateKeyLine(helperPath string, permitPorts []int, pub crypto.AuthorizedKey) string {
+	opts := "restrict,port-forwarding,command=" + AKOptionValue(ShellQuote(helperPath)+" relay-helper deny") + ",no-pty,no-user-rc,no-agent-forwarding,no-X11-forwarding"
+	for _, p := range permitPorts {
+		opts += fmt.Sprintf(",permitopen=\"127.0.0.1:%d\"", p)
+	}
+	return opts + " " + pub.Type + " " + b64Body(pub) + " OutboundAll-classmate"
+}
+
 func InviteKeyLine(helperPath, inviteID string, pub crypto.AuthorizedKey) string {
 	return fmt.Sprintf("restrict,command=%s,no-port-forwarding,no-pty,no-user-rc %s OutboundAll-invite-%s",
 		AKOptionValue(ShellQuote(helperPath)+" relay-helper --invite "+inviteID+" redeem"),

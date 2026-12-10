@@ -87,6 +87,9 @@ func runRelayImpl(args []string) error {
 	case "service-key":
 		return relayServiceKey(akPath, helperBin, args[1:])
 
+	case "classmate-key":
+		return relayClassmateKey(store, akPath, helperBin, args[1:])
+
 	case "invite":
 		return runRelayInvite(store, akPath, helperBin, auditPath, args[1:])
 
@@ -281,6 +284,65 @@ func relayServiceKey(akPath, helperBin string, args []string) error {
 	fmt.Println("SERVICE-KEY-PRIV = " + privPath)
 	fmt.Println("SERVICE-KEY-PUB  = " + pubPath)
 	fmt.Println("This key has NO shell: restrict + forced relay-helper service only.")
+	return nil
+}
+
+// relayClassmateKey creates a jump-only key for a classmate: it can ProxyJump
+// to the relay's node loopback ports but cannot obtain a relay shell.
+func relayClassmateKey(store *relay.Store, akPath, helperBin string, args []string) error {
+	if len(args) == 0 || args[0] != "init" {
+		return fmt.Errorf("%w: relay classmate-key init [--out DIR] [--append]", errs.ErrUsage)
+	}
+	fs := flag.NewFlagSet("classmate-key init", flag.ContinueOnError)
+	outDir := fs.String("out", "", "directory for classmate.key / classmate.pub")
+	appendAK := fs.Bool("append", true, "append the jump-only line to the relay authorized_keys")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	dir := *outDir
+	if dir == "" {
+		dir = relayDataDir()
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	kp, err := crypto.Generate("OutboundAll-classmate")
+	if err != nil {
+		return err
+	}
+	priv := filepath.Join(dir, "classmate.key")
+	pub := filepath.Join(dir, "classmate.pub")
+	if err := os.WriteFile(priv, []byte(kp.Private), 0o600); err != nil {
+		return err
+	}
+	if err := platform.HardenFile(priv); err != nil {
+		return err
+	}
+	if err := os.WriteFile(pub, []byte(kp.Public.Line()+"\n"), 0o644); err != nil {
+		return err
+	}
+	var ports []int
+	r, lerr := store.Load()
+	if lerr == nil {
+		for _, n := range r.Nodes {
+			if n.State == "active" {
+				ports = append(ports, n.Ports.SSH)
+			}
+		}
+	}
+	line := relay.ClassmateKeyLine(helperBin, ports, kp.Public)
+	if *appendAK {
+		if err := appendAKLine(akPath, line); err != nil {
+			return err
+		}
+		fmt.Println("CLASSMATE AK appended (jump-only; shell denied)")
+	} else {
+		fmt.Println("Append this line to the relay authorized_keys:")
+		fmt.Println(line)
+	}
+	fmt.Println("CLASSMATE-KEY-PRIV = " + priv)
+	fmt.Println("CLASSMATE-KEY-PUB  = " + pub)
+	fmt.Println("Permits ProxyJump to node ports only; `relay-helper deny` blocks shell.")
 	return nil
 }
 
@@ -742,8 +804,12 @@ func runRelayHelperImpl(args []string) error {
 		if code != 0 {
 			os.Exit(code)
 		}
+	case verb == "deny":
+		// forced command for jump-only classmate keys: never give a shell
+		fmt.Println("DENY: this key is jump-only (no shell)")
+		os.Exit(1)
 	default:
-		return fmt.Errorf("%w: relay-helper needs enroll --credential <id> | tunnel --port <p> | redeem --invite <id> | service", errs.ErrUsage)
+		return fmt.Errorf("%w: relay-helper needs enroll --credential <id> | tunnel --port <p> | redeem --invite <id> | service | deny", errs.ErrUsage)
 	}
 	return nil
 }
