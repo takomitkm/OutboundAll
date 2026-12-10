@@ -277,3 +277,18 @@ invariant names are covered at the implementation level, not modeled
 Still open in Phase 10: CI hardening gates (gofmt/vet/race/govulncheck are
 already in ci.yml but the named-test wiring for new v3/IPC/installer suites
 needs review), real Windows/102 E2E, and the Production Acceptance Report.
+
+## Progress log — Phase 10 CI gate repair (2026-12-10)
+
+The task-book push (run 48492563324) had already failed `go test -race`
+in `v2 hardening gates`: `TestRuntimePathGateFailsClosedOnChannelError`
+wrote `stubChannel.failAll` after `startPathRunner` spawned the runner
+goroutine, racing with the runner's concurrent `Submit`. Reproduced
+locally with `-race` (WSL, go1.27), fixed by setting `failAll` before the
+runner starts (same fail-closed intent, strictly stronger: the first
+cycle fails). Full `go test -race ./...` green locally.
+
+CI gates now: gofmt + vet + test (ubuntu/windows) → race + govulncheck
+(newly added, @latest) + fuzz smoke + named v2 suites + TLC model check
+(download of pinned tla2tools v1.8.0). Workflow prechecked with
+`scripts/precheck_workflows.py` (21 run blocks PASS).
