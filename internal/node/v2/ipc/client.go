@@ -3,12 +3,15 @@ package ipc
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -30,11 +33,34 @@ func NewClient(dataDir string) (*Client, error) {
 	}
 	c := &Client{caller: u, timeout: 3 * time.Second}
 	if runtime.GOOS == "windows" {
-		c.addr = fmt.Sprintf(`\\.\pipe\OutboundAll-v2-%s`, safePipePart(u.SID+u.UID))
+		name, err := NodePipeName(dataDir)
+		if err != nil {
+			return nil, err
+		}
+		c.addr = fmt.Sprintf(`\\.\pipe\%s`, name)
 	} else {
 		c.addr = filepath.Join(dataDir, "v2-node.ipc")
 	}
 	return c, nil
+}
+
+// NodePipeName is the Node IPC pipe name (without the \\.\pipe\ prefix). It is
+// scoped to BOTH the current OS identity and the data dir: two Windows users
+// never share a pipe, and two node instances (stale + new, or two installs)
+// never answer on each other's endpoint. The E2E found a stale node answering
+// "stop" for a newer one when the name was per-user only.
+func NodePipeName(dataDir string) (string, error) {
+	return nodeIPCName(dataDir)
+}
+
+func nodeIPCName(dataDir string) (string, error) {
+	u, err := currentIdentity()
+	if err != nil {
+		return "", err
+	}
+	norm := strings.ToLower(filepath.Clean(dataDir))
+	sum := sha256.Sum256([]byte(norm))
+	return "OutboundAll-v2-" + safePipePart(u.SID+u.UID) + "-" + hex.EncodeToString(sum[:4]), nil
 }
 
 func safePipePart(s string) string {

@@ -678,6 +678,14 @@ func canonicalTo(c *canonical.Config) *cfgv2.NodeConfig {
 			RequirePQSSHKEX:             c.Node.Security.RequirePQSSHKEX,
 			AllowedSSHKEX:               c.Node.Security.AllowedSSHKEX,
 		},
+		Transport: cfgv2.Transport{
+			DelayAddr: c.Node.Transport.DelayAddr, DelayIdentity: c.Node.Transport.DelayIdentity,
+			NodeIdentity:        c.Node.Transport.NodeIdentity,
+			ReportTTLSeconds:    c.Node.Transport.ReportTTLSeconds,
+			DecisionTTLSeconds:  c.Node.Transport.DecisionTTLSeconds,
+			ProbeIntervalSecs:   c.Node.Transport.ProbeIntervalSecs,
+			RequirePathDecision: c.Node.Transport.RequirePathDecision,
+		},
 	}
 }
 

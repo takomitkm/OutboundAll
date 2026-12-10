@@ -88,14 +88,23 @@ type SSHDConfigParams struct {
 	AuthorizedPrincipalsFile string
 }
 
+// slashPath renders a filesystem path in the forward-slash form sshd_config
+// requires: Win32-OpenSSH treats backslashes in config values as escapes, so
+// "S:\data\ca.pub" would be mangled and the file not found at runtime.
+// Forward slashes are accepted on Windows by OpenSSH and are the native form
+// on POSIX, so this is safe on every platform.
+func slashPath(p string) string {
+	return strings.ReplaceAll(p, string(rune(92)), "/")
+}
+
 // GenerateSSHDConfig builds a strict, loopback-only, key-only, PQ-KEX config.
 func GenerateSSHDConfig(p SSHDConfigParams) string {
 	lines := []string{
 		"Port " + p.Port,
 		"ListenAddress 127.0.0.1",
-		"HostKey " + p.HostKey,
-		"PidFile " + p.PidFile,
-		"AuthorizedKeysFile " + p.AuthorizedKeys,
+		"HostKey " + slashPath(p.HostKey),
+		"PidFile " + slashPath(p.PidFile),
+		"AuthorizedKeysFile " + slashPath(p.AuthorizedKeys),
 		"PubkeyAuthentication yes",
 		"PasswordAuthentication no",
 		"KbdInteractiveAuthentication no",
@@ -114,10 +123,10 @@ func GenerateSSHDConfig(p SSHDConfigParams) string {
 		"LogLevel INFO",
 	}
 	if p.TrustedUserCAKeys != "" {
-		lines = append(lines, "TrustedUserCAKeys "+p.TrustedUserCAKeys)
+		lines = append(lines, "TrustedUserCAKeys "+slashPath(p.TrustedUserCAKeys))
 	}
 	if p.AuthorizedPrincipalsFile != "" {
-		lines = append(lines, "AuthorizedPrincipalsFile "+p.AuthorizedPrincipalsFile)
+		lines = append(lines, "AuthorizedPrincipalsFile "+slashPath(p.AuthorizedPrincipalsFile))
 	}
 	if p.AllowUsers != "" {
 		lines = append(lines, "AllowUsers "+p.AllowUsers)

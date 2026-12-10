@@ -115,3 +115,35 @@ func TestHardenCAFilesRejectsMissingAndAppliesACL(t *testing.T) {
 		t.Fatal("missing CA file accepted")
 	}
 }
+
+// Win32-OpenSSH parses backslashes in sshd_config values as escapes; a
+// "S:\data\ca.pub" value is mangled and the file is not found at runtime
+// (found in the Phase 10.2 Windows E2E: AuthorizedPrincipalsFile silently
+// unreadable -> "Certificate does not contain an authorized principal").
+// Generated configs must use forward slashes on Windows paths.
+func TestGenerateSSHDConfigNormalizesWindowsPaths(t *testing.T) {
+	cfg := GenerateSSHDConfig(SSHDConfigParams{
+		Port: "19022",
+		HostKey: `S:\data\keys\host_ed25519`,
+		AuthorizedKeys: `S:\data\keys\authorized_keys`,
+		PidFile: `S:\data\state\sshd.pid`,
+		TrustedUserCAKeys: `S:\data\ca\trusted_user_ca.pub`,
+		AuthorizedPrincipalsFile: `S:\data\ca\principals`,
+	})
+	for _, bad := range []string{`\data\`, `\keys\`, `\ca\`} {
+		if strings.Contains(cfg, bad) {
+			t.Fatalf("backslash path leaked into sshd_config (%q):\n%s", bad, cfg)
+		}
+	}
+	for _, want := range []string{
+		"HostKey S:/data/keys/host_ed25519",
+		"AuthorizedKeysFile S:/data/keys/authorized_keys",
+		"PidFile S:/data/state/sshd.pid",
+		"TrustedUserCAKeys S:/data/ca/trusted_user_ca.pub",
+		"AuthorizedPrincipalsFile S:/data/ca/principals",
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Fatalf("missing normalized path %q in config:\n%s", want, cfg)
+		}
+	}
+}

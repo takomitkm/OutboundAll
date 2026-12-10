@@ -261,7 +261,12 @@ func runV2Node(args []string) error {
 	defer ipcTransport.Close()
 	fmt.Printf("V2 NODE READY hostname=%s tailnet_listen=%s sshd=%s state=%s ipc=%s\n",
 		cfg.Node.Tailnet.Hostname, cfg.Node.Tailnet.ListenAddr, cfg.Node.SSHD.Listen, rt.State(), ipcTransport.Addr())
-	<-ctx.Done()
+	// A successful 'v2 node stop' via IPC must terminate the process, not only
+	// the runtime: without this the node lingered after stop (E2E finding).
+	select {
+	case <-ctx.Done():
+	case <-ipcServer.Stopped():
+	}
 	if err := rt.Stop(); err != nil {
 		return fmt.Errorf("v2 node: stop: %w", err)
 	}

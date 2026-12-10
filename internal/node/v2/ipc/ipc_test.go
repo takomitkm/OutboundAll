@@ -6,7 +6,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
+
+type allowAll struct{}
+
+func (allowAll) Allow(Identity, string) bool { return true }
 
 type stubBackend struct {
 	mu             sync.Mutex
@@ -190,5 +195,52 @@ func TestPolicyReloadAndStopAreSerialized(t *testing.T) {
 	wg.Wait()
 	if b.reloads != 10 {
 		t.Fatalf("reloads=%d want 10", b.reloads)
+	}
+}
+
+// A successful OpStop must signal process exit: without this the runtime stops
+// but the node process lingers (observed in the Phase 10.2 Windows E2E: three
+// stopped nodes stayed alive holding their sshd/data dirs).
+func TestStopOpSignalsProcessExit(t *testing.T) {
+	s, err := NewServer(&stubBackend{}, allowAll{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Stopped():
+		t.Fatal("Stopped fired before any stop")
+	default:
+	}
+	resp := s.Handle(Identity{UID: "u", SID: "s"}, Request{Version: 1, Op: OpStop})
+	if !resp.OK {
+		t.Fatalf("stop rejected: %+v", resp)
+	}
+	select {
+	case <-s.Stopped():
+	case <-time.After(time.Second):
+		t.Fatal("Stopped did not fire after successful stop")
+	}
+}
+
+// The Node IPC pipe/socket name must be scoped to the data dir: two local
+// nodes (stale + new, or two users' installs) must never share one endpoint.
+func TestNodeIPCNameIsPerDataDir(t *testing.T) {
+	a, err := nodeIPCName(`C:\data\a`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := nodeIPCName(`C:\data\b`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatalf("same IPC name for different data dirs: %q", a)
+	}
+	a2, err := nodeIPCName(`C:\data\a`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != a2 {
+		t.Fatalf("IPC name not stable: %q vs %q", a, a2)
 	}
 }

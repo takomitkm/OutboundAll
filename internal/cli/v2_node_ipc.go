@@ -30,7 +30,11 @@ func (a currentUserAuthorizer) Allow(c ipc.Identity, op string) bool {
 
 func newV2NodeIPC(cfg *canonical.Config, s *ipc.Server) (*ipc.Transport, error) {
 	if runtime.GOOS == "windows" {
-		return ipc.NewNamedPipe("OutboundAll-v2-node", s)
+		name, err := ipc.NodePipeName(cfg.DataDir)
+		if err != nil {
+			return nil, err
+		}
+		return ipc.NewNamedPipe(name, s)
 	}
 	return ipc.NewUnix(fmt.Sprintf("%s/v2-node.ipc", cfg.DataDir), s)
 }

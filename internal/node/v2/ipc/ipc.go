@@ -96,10 +96,16 @@ type Identity struct {
 
 // Server dispatches authorized requests to a Backend.
 type Server struct {
-	backend Backend
-	auth    Authorizer
-	mu      sync.Mutex // serializes mutating operations with stop/reload
+	backend  Backend
+	auth     Authorizer
+	mu       sync.Mutex    // serializes mutating operations with stop/reload
+	stopped  chan struct{} // closed after a successful OpStop
+	stopOnce sync.Once
 }
+
+// Stopped is closed once a successful OpStop has stopped the runtime, so the
+// process entrypoint can exit instead of lingering after 'v2 node stop'.
+func (s *Server) Stopped() <-chan struct{} { return s.stopped }
 
 func NewServer(backend Backend, auth Authorizer) (*Server, error) {
 	if backend == nil {
@@ -108,7 +114,8 @@ func NewServer(backend Backend, auth Authorizer) (*Server, error) {
 	if auth == nil {
 		return nil, ErrNoAuthorizer
 	}
-	return &Server{backend: backend, auth: auth}, nil
+	return &Server{
+		backend: backend, auth: auth, stopped: make(chan struct{})}, nil
 }
 
 // Handle is the in-process entry point used by both real transports (named
@@ -157,6 +164,9 @@ func (s *Server) Handle(caller Identity, req Request) Response {
 			err = s.backend.UninstallNode(req.Args["node_id"], req.Args["keep_data"] == "true")
 		case OpStop:
 			err = s.backend.GracefulStop()
+			if err == nil {
+				s.stopOnce.Do(func() { close(s.stopped) })
+			}
 		case OpPolicyReload:
 			err = s.backend.PolicyReload()
 		}
