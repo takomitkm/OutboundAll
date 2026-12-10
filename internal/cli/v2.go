@@ -49,8 +49,10 @@ func runV2Impl(args []string) error {
 		return runV2Access(args[1:])
 	case "admin":
 		return runV2Admin(args[1:])
+	case "control":
+		return runV2Control(args[1:])
 	default:
-		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller|delay|access|admin)", errs.ErrUsage, args[0])
+		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller|delay|access|admin|control)", errs.ErrUsage, args[0])
 	}
 }
 
@@ -74,6 +76,9 @@ func v2Usage() error {
   OutboundAll v2 access uninstall <node-id> [--keep-data]
 
   OutboundAll v2 delay relay     --listen 127.0.0.1:PORT --target 127.0.0.1:PORT
+
+  OutboundAll v2 admin invite create --user <headscale-user> --control-dir DIR
+  OutboundAll v2 control serve --listen ADDR --store FILE --headscale-url URL       --api-key-env ENV --tls-cert FILE --tls-key FILE
 
 v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).
 Host keys are pinned in <controller data dir>/known_hosts-v2 with a dedicated

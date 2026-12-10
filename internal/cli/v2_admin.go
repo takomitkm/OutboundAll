@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	controlv2 "github.com/takomitkm/outboundall/internal/control/v2"
 	"github.com/takomitkm/outboundall/internal/errs"
 	"github.com/takomitkm/outboundall/internal/node/v2/ipc"
 )
@@ -37,9 +36,7 @@ func runV2AdminInvite(args []string) error {
 	if *user == "" || *controlDir == "" {
 		return fmt.Errorf("%w: --user and --control-dir are required", errs.ErrUsage)
 	}
-	_ = os.MkdirAll(*controlDir, 0o700)
-	svc := controlv2.NewService()
-	inv, err := svc.CreateInvite(*user)
+	inv, err := createPersistedInvite(*controlDir, *user)
 	if err != nil {
 		return err
 	}

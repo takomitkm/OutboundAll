@@ -55,3 +55,32 @@ func validateEnrollmentInput(token, verifiedUserID string) error {
 	}
 	return nil
 }
+
+// EnrollNodePersisted is the durable variant: it redeems the invite, saves the
+// used state (so a restart cannot replay it), and only then mints the key.
+// A store failure aborts before any credential is handed out.
+func EnrollNodePersisted(s *Service, issuer KeyIssuer, token, verifiedUserID, persistPath string) (EnrollmentResult, error) {
+	if err := validateEnrollmentInput(token, verifiedUserID); err != nil {
+		return EnrollmentResult{}, err
+	}
+	if s == nil || issuer == nil {
+		return EnrollmentResult{}, errors.New("control: enrollment service and key issuer are required")
+	}
+	entry, err := s.Redeem(token, verifiedUserID)
+	if err != nil {
+		return EnrollmentResult{}, err
+	}
+	if persistPath != "" {
+		if err := s.Save(persistPath); err != nil {
+			return EnrollmentResult{}, fmt.Errorf("%w: store: %v", ErrKeyIssue, err)
+		}
+	}
+	key, err := issuer.IssuePreAuthKey(verifiedUserID)
+	if err != nil {
+		return EnrollmentResult{}, fmt.Errorf("%w: %v", ErrKeyIssue, err)
+	}
+	return EnrollmentResult{
+		NodeID: entry.NodeID, UserID: verifiedUserID, PreAuthKey: key,
+		ExpiresAt: entry.ExpiresAt.UTC().Format(time.RFC3339),
+	}, nil
+}

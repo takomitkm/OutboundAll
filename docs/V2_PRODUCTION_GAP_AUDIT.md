@@ -411,3 +411,31 @@ created a real PreAuthKey through `POST /api/v1/preauthkey` on **v0.29.8**
 (`--- PASS, 0.50s`), closing the "used v0.29.7" deviation for the
 enrollment API path. The full single-Node E2E was not re-run on 0.29.8;
 its evidence remains v0.29.7 and is labelled as such.
+
+## Progress log — 102 enrollment endpoint (2026-12-10)
+
+Implemented the 102-side enrollment HTTP endpoint with red-first tests:
+
+- `control.UserForToken` derives the invite's bound user server-side; the
+  `X-Verified-User` header is only a consistency check (403 on mismatch).
+- `control.NewEnrollHandler`: GET-only, token required, 401 for unknown/
+  expired/used/revoked, 502 when issuance fails, JSON reply
+  `{node_id, pre_auth_key, expires_at}`, no-store cache header, no secret
+  echo. Expiry needed both the lookup and Redeem checks disabled for a
+  revert red (dual defense recorded honestly).
+- `control.EnrollNodePersisted`: redeem → save used state → mint key; a
+  store failure aborts before any credential is issued, so a restart
+  cannot replay an invite whose used state wasn't saved.
+- CLI: `v2 admin invite create` now persists the invite (hash only) to the
+  control store; `v2 control serve --listen --store --headscale-url
+  --api-key-env --tls-cert --tls-key` validates config (TLS, HTTPS
+  Headscale, env-only API key) before binding and serves the handler.
+- Installer chain: `HTTPEnroller` ↔ handler wire test (200 + replay 401);
+  the route-rename revert produced `enrollment rejected with status 404`.
+
+Live run: TLS `v2 control serve` against real Headscale v0.29.8 returned a
+real `hskey-auth-...` for a persisted invite, replay 401, and the store
+contained used state with no key material.
+
+Still NOT IMPLEMENTED: 102 systemd deployment, tailnet-only exposure, and
+admin-surface authentication.

@@ -177,3 +177,24 @@ func (s *Service) SetNow(f func() time.Time) {
 	s.now = f
 	s.mu.Unlock()
 }
+
+// UserForToken resolves the user bound to a live one-time invite without
+// consuming it. Used by the enrollment endpoint to keep the bound user
+// server-side instead of trusting a request header.
+func (s *Service) UserForToken(token string) (string, error) {
+	if token == "" {
+		return "", ErrInvalidToken
+	}
+	h := hashToken(token)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.byHash[h]
+	if !ok {
+		return "", ErrInvalidToken
+	}
+	inv := s.invites[id]
+	if inv == nil || inv.Revoked || inv.UsedAt != nil || s.now().After(inv.ExpiresAt) {
+		return "", ErrInvalidToken
+	}
+	return inv.UserID, nil
+}

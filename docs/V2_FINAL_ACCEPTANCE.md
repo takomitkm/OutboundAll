@@ -45,7 +45,8 @@ CI run 48526141196 (all jobs green), and the unit suites named below.
 | Node catalog separated from the Headscale DB, strict host-key pins | PASS(unit) | same |
 | Controller discovery filtered by verified user, PQ policy copied | PASS(unit) | same |
 | Durable control store (invites hash-only, revocation/used state, catalog pins) | PASS(unit) | `control.Save`/`LoadService`; tests for hash-only file, replay-after-reload, revoked-after-reload, pin survival; revert checks red |
-| Headscale HTTP PreAuthKey issuance (`HeadscaleIssuer`) | PASS(unit) + PASS(live) | httptest matrix (auth header, single-use/non-ephemeral/expiry/user binding, fail closed) plus env-gated live test creating a real key on Headscale v0.29.7; the 102 enrollment endpoint that wires it is still NOT IMPLEMENTED |
+| Headscale HTTP PreAuthKey issuance (`HeadscaleIssuer`) | PASS(unit) + PASS(live) | httptest matrix (auth header, single-use/non-ephemeral/expiry/user binding, fail closed) plus env-gated live test creating a real key on Headscale v0.29.7 and v0.29.8 |
+| 102 enrollment HTTP endpoint (`/enroll` + `v2 control serve`) | PASS(unit) + PASS(live endpoint) | handler tests (user derived from invite, header mismatch 403, replay 401, expiry, method, no secret echo, persisted used state) and a live TLS run against real Headscale v0.29.8 returning a real `hskey-auth-...`; replay 401; store had used state and no key material |
 | Node catalog auto-report | NOT IMPLEMENTED | |
 | `--discover` writing/refreshing the machine cache | NOT IMPLEMENTED | |
 | Short-lived manual enrollment | PASS (real E2E) | one-time 24 h key, env var only |
@@ -122,9 +123,12 @@ not reset promptly (robustness gap; no session, fail closed).
    automation behind the KeyIssuer interface.
 2. Durable Control API store and Headscale HTTP automation — the store is
    PASS(unit) (hash-only persistence, state across reload, catalog pins) and
-   `HeadscaleIssuer` is PASS(unit)+PASS(live) against a real Headscale
-   v0.29.7. Still NOT IMPLEMENTED: the 102-side enrollment HTTP endpoint and
-   Control API deployment that combine store + issuer + hosts.
+   `HeadscaleIssuer` is PASS(unit)+PASS(live) against real Headscale
+   v0.29.7/v0.29.8, and the 102 enrollment HTTP endpoint is PASS(unit) +
+   PASS(live endpoint) (`v2 control serve` over TLS → real PreAuthKey,
+   replay rejected, store hash-only). Still NOT IMPLEMENTED: the 102
+   deployment itself (systemd unit, tailnet-only exposure) and
+   authentication of the admin invite-creation surface.
 3. Two-distinct-Windows-logon isolation E2E — UNVERIFIED (two independent
    Node instances on one host: PASS in `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`;
    `tkmta` is an admin with no logon and no available credentials).

@@ -95,3 +95,31 @@ PreAuthKey through Headscale v0.29.7's `POST /api/v1/preauthkey` with an
 API key — `--- PASS ... (0.33s)` — in addition to the httptest matrix.
 The store tests cover hash-only persistence, single-use survival across
 reload, revocation survival, and catalog host-pin survival.
+
+## Enrollment HTTP endpoint (102 side), 2026-12-10
+
+`control.NewEnrollHandler` + `v2 control serve` serve the one-line
+installer's `GET /enroll?token=...`:
+
+| ID | Failure mode | Result class | Injection | Observation |
+|---|---|---|---|---|
+| H18 | Spoofed user header grants another user's invite | identity confusion | `X-Verified-User: other-user` | 403, no key minted; the bound user is derived from the invite server-side, the header is only a consistency check |
+| H19 | Replay after a process restart | privilege escalation | enroll, reload store, enroll again | 401; used state is saved **before** the key is minted (save failure aborts with 502 and no credential) |
+| H20 | Endpoint echo of token/API key in errors | secret leak | issuer failure path | error bodies contain neither the invite token nor key material |
+| H21 | Endpoint served over plain HTTP or with a plain-HTTP Headscale | MITM | missing TLS flags / `http://` Headscale | config validation rejects before binding; HeadscaleIssuer also enforces HTTPS |
+
+Red-green evidence: handler stubs first (assertion red for status
+mismatches), then reverts — expiry checks needed BOTH layers disabled to
+go red (`expired invite status 200`), persistence disabled (`replay
+accepted after reload`), header check disabled (`status 200 want 403`).
+The installer client ↔ handler wire test went red with a renamed route
+(`enrollment rejected with status 404`) and green after restore.
+
+Live 102-side run (2026-12-10): `v2 control serve` over TLS against the
+real Headscale v0.29.8 — a persisted invite produced
+`{"node_id":"A-1-c6cbdd","pre_auth_key":"hskey-auth-...","expires_at":...}`
+(HTTP 200), replay returned 401, and the store held `used_at` with zero
+occurrences of `hskey` (the key never touches disk).
+
+Not covered here: 102 systemd deployment, exposure restriction (tailnet
+only), and authentication of the admin invite-creation surface.
