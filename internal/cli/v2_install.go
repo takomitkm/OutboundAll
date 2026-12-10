@@ -29,7 +29,12 @@ func runV2NodeInstall(args []string) error {
 	if *dataDir == "" {
 		*dataDir = platform.DataDir("node")
 	}
-	plan, err := installer.BuildPlan(*dataDir, *token, *reuse)
+	build := installer.BuildPlan
+	if *dryRun {
+		// A dry-run is a preview: it must not reserve the port or create dirs.
+		build = installer.BuildPlanPreview
+	}
+	plan, err := build(*dataDir, *token, *reuse)
 	if err != nil {
 		return err
 	}

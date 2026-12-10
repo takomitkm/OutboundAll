@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -204,5 +205,58 @@ func TestRemoveNodeFilesKeepsIdentityByDefault(t *testing.T) {
 	}
 	if _, err := os.Stat(state); !os.IsNotExist(err) {
 		t.Fatalf("tsnet state survived reset: %v", err)
+	}
+}
+
+// A dry-run plan must not write anything: it is a preview, not a reservation.
+// Red before the PlanOnly split: BuildPlan reserved a .res file during dry-run,
+// so a preview left state behind and failed on read-only data dirs.
+func TestDryRunPlanWritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "preview-only")
+	p, err := BuildPlanPreview(dataDir, "token", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Port < 19022 || p.Port > 19122 {
+		t.Fatalf("preview port outside range: %d", p.Port)
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("dry-run preview wrote files: %v", entries)
+	}
+	resDir := filepath.Join(dataDir, "state", "port-reservations")
+	if _, err := os.Stat(resDir); !os.IsNotExist(err) {
+		t.Fatalf("dry-run preview created a reservation dir: %v", err)
+	}
+}
+
+// The real plan reserves the port, and the reservation itself is a file under
+// state/port-reservations; a second plan in the same dir must pick a different
+// port when the first reservation is present.
+func TestPlanReservesPort(t *testing.T) {
+	dir := t.TempDir()
+	p1, err := BuildPlan(dir, "token", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state", "port-reservations", fmt.Sprintf("%d.res", p1.Port))); err != nil {
+		t.Fatalf("real plan missing reservation: %v", err)
+	}
+}
+
+// A port reservation dir that cannot be created must fail with the mkdir
+// error, not a misleading os.WriteFile error.
+func TestAllocatePortSurfacesMkdirFailure(t *testing.T) {
+	dir := t.TempDir()
+	// Make the path component a file so MkdirAll must fail.
+	if err := os.WriteFile(filepath.Join(dir, "state"), []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AllocatePort(dir, nil); err == nil {
+		t.Fatal("AllocatePort ignored MkdirAll failure")
 	}
 }

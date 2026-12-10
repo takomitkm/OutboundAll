@@ -37,7 +37,32 @@ func tokenHash(token string) string {
 
 // AllocatePort reserves the first free port in [19022,19122] using both
 // in-use sockets (best effort via config files) and cross-user reservations.
+// It writes a reservation file; use peekPort for a read-only preview.
 func AllocatePort(dataDir string, otherUsers []int) (int, error) {
+	if dataDir == "" {
+		return 0, errors.New("installer: data dir required")
+	}
+	resDir := filepath.Join(dataDir, "state", "port-reservations")
+	if err := os.MkdirAll(resDir, 0o700); err != nil {
+		return 0, err
+	}
+	port, err := peekPort(dataDir, otherUsers)
+	if err != nil {
+		return 0, err
+	}
+	if port == 0 {
+		return 0, errors.New("installer: no free SSHD port in range")
+	}
+	res := filepath.Join(resDir, fmt.Sprintf("%d.res", port))
+	if err := os.WriteFile(res, []byte("reserved\n"), 0o600); err != nil {
+		return 0, err
+	}
+	return port, nil
+}
+
+// peekPort picks the first port whose reservation file is absent, without
+// writing anything (read-only preview). Returns 0 when the range is exhausted.
+func peekPort(dataDir string, otherUsers []int) (int, error) {
 	if dataDir == "" {
 		return 0, errors.New("installer: data dir required")
 	}
@@ -46,8 +71,10 @@ func AllocatePort(dataDir string, otherUsers []int) (int, error) {
 		used[p] = true
 	}
 	resDir := filepath.Join(dataDir, "state", "port-reservations")
-	_ = os.MkdirAll(resDir, 0o700)
-	entries, _ := os.ReadDir(resDir)
+	entries, err := os.ReadDir(resDir)
+	if err != nil && !os.IsNotExist(err) {
+		return 0, err
+	}
 	for _, e := range entries {
 		if n, err := strconv.Atoi(strings.TrimSuffix(e.Name(), ".res")); err == nil {
 			used[n] = true
@@ -57,33 +84,47 @@ func AllocatePort(dataDir string, otherUsers []int) (int, error) {
 		if used[p] {
 			continue
 		}
-		res := filepath.Join(resDir, fmt.Sprintf("%d.res", p))
-		if err := os.WriteFile(res, []byte("reserved\n"), 0o600); err != nil {
-			return 0, err
-		}
 		return p, nil
 	}
-	return 0, errors.New("installer: no free SSHD port in range")
+	return 0, nil
 }
 
-// BuildPlan resolves an idempotent installation plan. Raw enrollment tokens
-// are hashed immediately; the only secret shown to the user is the one-time
-// token itself during invite creation.
+// BuildPlan resolves an idempotent installation plan and reserves the port.
+// Raw enrollment tokens are hashed immediately; the only secret shown to the
+// user is the one-time token itself during invite creation.
 func BuildPlan(dataDir, token string, reuse bool) (Plan, error) {
+	return buildPlan(dataDir, token, reuse, true)
+}
+
+// BuildPlanPreview resolves the same plan without writing anything: dry-run
+// must not reserve ports or create directories. The preview may race with a
+// concurrent installer for the same port; real installs re-reserve in
+// AllocatePort.
+func BuildPlanPreview(dataDir, token string, reuse bool) (Plan, error) {
+	return buildPlan(dataDir, token, reuse, false)
+}
+
+func buildPlan(dataDir, token string, reuse, reserve bool) (Plan, error) {
 	if dataDir == "" || token == "" {
 		return Plan{}, errors.New("installer: data dir and token required")
 	}
 	statePath := filepath.Join(dataDir, "v2", "tsnet-state")
 	_, statErr := os.Stat(statePath)
 	reuseState := reuse && statErr == nil
-	port, err := AllocatePort(dataDir, nil)
+	var port int
+	var err error
+	if reserve {
+		port, err = AllocatePort(dataDir, nil)
+	} else {
+		port, err = peekPort(dataDir, nil)
+	}
 	if err != nil {
 		return Plan{}, err
+	}
+	if port == 0 {
+		return Plan{}, errors.New("installer: no free SSHD port in range")
 	}
 	exe, _ := os.Executable()
-	if err != nil {
-		return Plan{}, err
-	}
 	p := Plan{
 		DataDir: dataDir, Port: port,
 		NodeName:  fmt.Sprintf("A-%s", filepath.Base(dataDir)),
