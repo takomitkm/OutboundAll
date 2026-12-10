@@ -83,9 +83,15 @@ func (s *HTTPServer) handleInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	// `irm <url> | iex` gives the script no access to its own URL, so the
 	// server injects the token/invite/base URL into the script it serves.
+	// TLS is normally terminated by a reverse proxy, so r.TLS is nil even for
+	// an https:// public URL. Honour X-Forwarded-Proto (set by the proxy) and
+	// default to https so a one-time token is never sent over plaintext. Only
+	// a direct loopback request without the header is allowed to use http.
 	script := string(s.InstallPS1)
 	scheme := "https"
-	if r.TLS == nil {
+	if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); fwd == "http" || fwd == "https" {
+		scheme = fwd
+	} else if r.TLS == nil && isLoopbackHost(r.Host) {
 		scheme = "http"
 	}
 	base := scheme + "://" + r.Host
@@ -95,6 +101,14 @@ func (s *HTTPServer) handleInstall(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	io.WriteString(w, script)
+}
+
+func isLoopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 func (s *HTTPServer) inviteUsable(inviteID, token string) bool {
