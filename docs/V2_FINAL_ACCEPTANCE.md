@@ -58,7 +58,7 @@ CI run 48526141196 (all jobs green), and the unit suites named below.
 | Windows named pipe: create, round trip, per-data-dir scoping | PASS (real E2E) + Windows round-trip test | status/stop/revoke over the pipe; `TestNamedPipeRoundTrip`, `TestNodeIPCNameIsPerDataDir` |
 | `v2 node status/logs/stop/uninstall` CLI | PASS (real E2E for status/stop; unit for logs/uninstall) | E2E: stop acked in 0.36 s, process exited, port freed, no sshd orphan |
 | `v2 access revoke-user` over IPC | PASS (real E2E) | `closed_sessions=1`, audit, persisted |
-| Second Windows user isolation on one machine | UNVERIFIED | not run (needs a second interactive logon); pipe name is per-user + per-data-dir by construction and unit-tested |
+| Second Windows user isolation on one machine | UNVERIFIED (two independent Node instances: PASS) | `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`: two Nodes on one host with separate data dirs / ports / pipes / identities / grants, mutual authorization denial, stop isolation and revoke isolation all PASS. The two-distinct-Windows-logon variant was not run: `tkmta` is an admin, never logged on, password unknown; no guessing (lockout threshold 10). |
 
 ## 5. Installer and autostart
 
@@ -102,7 +102,9 @@ dry-run purity.
 Not PASS in this run: one-line installer + enrollment integration
 (NOT IMPLEMENTED), OutboundAll controller CLI as the data path (UNVERIFIED;
 official Tailscale client used), hybrid WireGuard evidence (UNVERIFIED),
-multi-user / multi-B / outage scenarios (UNVERIFIED), denied-reconnect TCP is
+two-distinct-Windows-logon / multi-B / outage scenarios (UNVERIFIED;
+two independent Node instances on one host are PASS — see
+`docs/V2_E2E_DUAL_NODE_SAME_HOST.md`), denied-reconnect TCP is
 not reset promptly (robustness gap; no session, fail closed).
 
 ## Production NO-GO list
@@ -110,7 +112,9 @@ not reset promptly (robustness gap; no session, fail closed).
 1. One-line installer with hosted, signature-verified bootstrap and automatic
    Control API enrollment — NOT IMPLEMENTED.
 2. Durable Control API store and Headscale HTTP automation — NOT IMPLEMENTED.
-3. Multi-user same-host isolation E2E — UNVERIFIED.
+3. Two-distinct-Windows-logon isolation E2E — UNVERIFIED (two independent
+   Node instances on one host: PASS in `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`;
+   `tkmta` is an admin with no logon and no available credentials).
 4. Multi-B device E2E (B2/B3, re-login, partial revocation) — UNVERIFIED.
 5. Headscale/DERP outage and recovery E2E — UNVERIFIED.
 6. Dual-end hybrid WireGuard handshake evidence (PQ acceptance §10.3) —

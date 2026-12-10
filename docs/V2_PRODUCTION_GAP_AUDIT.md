@@ -330,3 +330,29 @@ required v0.29.8+.
 `docs/V2_FINAL_ACCEPTANCE.md` now carries the Phase 10.4 acceptance
 report: status stays Production NO-GO with an explicit list of the eight
 open NO-GO items.
+
+## Progress log — two independent Nodes on one host (2026-12-10)
+
+Ran the same-host isolation E2E (full record:
+`docs/V2_E2E_DUAL_NODE_SAME_HOST.md`). Two Nodes with independent data
+dirs / sshd ports (19022/19023) / tailnet listens (:2222/:2223) / IPC
+pipe names (data-dir hash suffix) / Headscale users (e2e-alice, bob) /
+v3 grants were READY simultaneously on one Windows host.
+
+PASS: four-case authorization matrix (alice→A and bob→B granted;
+both cross-user attempts denied with zero sessions); A stop leaves B
+ready and usable (`B_SURVIVES`); `revoke-user 1` on A denies alice and
+leaves B's registry active and bob's shell working
+(`B_OK_AFTER_A_REVOKE`).
+
+Limitation: the two-distinct-Windows-logon variant was not run — `tkmta`
+is an administrator, has never logged on, and its password is unknown;
+no password guessing was attempted. Acceptance report updated: the
+NO-GO item is now specifically the two-logon variant.
+
+Operational notes: WSL /tmp was cleared between sessions (Headscale TLS
+cert/client keys regenerated); a fresh Headscale needs an ACL policy or
+the tailnet itself blocks traffic (allow-all ACL installed so the
+application-layer isolation is what is tested); batch-style restarts
+can leave duplicate Node processes, cleared with `taskkill /T /F`
+before the clean final run.
