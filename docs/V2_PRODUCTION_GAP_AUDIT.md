@@ -561,3 +561,15 @@ Collected and archived in `docs/V2_PQ_ACCEPTANCE.md`:
 
 Limits recorded: DERP path only, userspace-networking clients, no 102 in
 this run.
+
+## Progress log — Headscale/DERP outage + recovery E2E (2026-12-11)
+
+`docs/V2_E2E_OUTAGE.md`: baseline SSH + a long session; `SIGKILL` on
+Headscale (control + embedded DERP) → health 000, session output frozen
+for 10 s, a new SSH attempt runs no command and creates no session (fail
+closed), Node stays `RUNTIME=ready` with cached netmap; restart → health
+200 in 2 s, a new SSH succeeds in 2 s, reconnect logs appear on both ends
+(`mapRoutine: netmap received`, `successful lite map update`, `new
+contact ... via=derp`), and the pre-outage session resumes (11 → 38
+lines). Limits: same host, DERP-only path; remote 102 outage/
+partition UNVERIFIED.

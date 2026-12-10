@@ -87,7 +87,7 @@ CI run 48526141196 (all jobs green), and the unit suites named below.
 | PQ-only SSH KEX on the Node leg | PASS (real E2E) | `kex: algorithm: mlkem768x25519-sha256`; sshd effective `KexAlgorithms` gated |
 | Hybrid WireGuard handshake evidence (both ends) | PASS (DERP path) | `docs/V2_PQ_ACCEPTANCE.md`: Node log `Received handshake initiation (hybrid)` / `Sending handshake response (hybrid)` and controller log `Sending handshake initiation (hybrid)` / `Received handshake response (hybrid)` at the same timestamp; both peers `Cap 152`; `ssh -vvv` `kex: mlkem768x25519-sha256`; `sshd -T` and `ssh -G` both show the PQ-only pair; below-floor client (1.104.7, cap 148) cannot complete a hybrid handshake (`tx 1248 rx 0`, no session) while the cap-152 client succeeds |
 | Below-capability negative test | PASS(unit) | `ErrCapTooOld` paths |
-| Headscale/DERP outage recovery E2E | UNVERIFIED | not run |
+| Headscale/DERP outage recovery E2E | PASS (local, DERP path) | `docs/V2_E2E_OUTAGE.md`: Headscale+DERP killed → `/health` 000, session output frozen (11 lines over 10 s), new connection runs no command and creates no session; restart → health 200 in 2 s, new SSH works in 2 s, reconnect logs both ends (`netmap received` / `lite map update` / `new contact via derp`), and the pre-outage session resumes (11 → 38 lines). Remote 102 outage and direct-path outage UNVERIFIED |
 
 ## 7. Formal model and CI
 
@@ -147,7 +147,9 @@ not reset promptly (robustness gap; no session, fail closed).
    Control→Node policy push, NOT IMPLEMENTED); B1 re-login on a new
    computer UNVERIFIED; prompt client teardown with TUN clients
    UNVERIFIED.
-5. Headscale/DERP outage and recovery E2E — UNVERIFIED.
+5. Headscale/DERP outage and recovery E2E — PASS on the local harness
+   (`docs/V2_E2E_OUTAGE.md`). Still UNVERIFIED: a remote 102 outage/real
+   network partition, and a direct-path (non-DERP) outage.
 6. PQ acceptance evidence is collected (`docs/V2_PQ_ACCEPTANCE.md`) for
    the DERP path with userspace-networking clients. Still UNVERIFIED:
    a TUN-mode client, a direct (non-DERP) path, and 102 in the PQ run
