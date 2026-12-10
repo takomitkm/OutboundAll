@@ -231,3 +231,49 @@ check was disabled. Restored tests pass.
 
 `go test ./... -count=1`, `GOOS=windows go build ./...`, and
 `GOOS=linux go build ./...` pass.
+
+## Progress log — Phase 10 TLA+ user-level authorization model (2026-12-10)
+
+Extended `formal/OutboundAllV2.tla` with user-level authorization and
+revocation:
+
+- New constants `UserIds`, `NodeIds`, `LocalNode`; new variables
+  `userRegistry` (user → node grants), `userRevoked`, `deviceOwner`
+  (verified device→user records; no record = fail closed).
+- New actions: `BindDevice` (verified ownership binding), `GrantUser`
+  (explicit grant for `LocalNode`, idempotent), `RevokeUser` (user
+  revocation linearization point — atomically marks the user revoked and
+  closes every pending lease and active session whose device belongs to
+  that user).
+- `Authorize` now includes the user-level check (`PeerUserGranted`) in the
+  same atomic step as device checks; ownership records are retained across
+  revocation and admission fails closed, matching the v3 registry
+  implementation.
+- New invariants: `NoUnauthorizedUserAccess`,
+  `NoNewSessionAfterUserRevocation`, `UserRevocationClosesAllUserSessions`,
+  `NoDeviceIdentityConfusion`.
+
+TLC PASS(model) evidence (real run, `formal/TLC-OutboundAllV2.log`):
+
+```text
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Model checking completed. No error has been found.
+2201137 states generated, 212976 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 23.
+exit=0
+```
+
+State space grew from 28K (device-only model, 2026-12-05) to ~2.1M
+generated / 213K distinct states; fingerprint collision estimate 3.1E-9.
+Coverage boundary documented in `formal/README.md`: three task-book
+invariant names are covered at the implementation level, not modeled
+(`OneUserMayHaveMultipleDevices` is a transition property — covered by
+`TestOneUserMultipleDevices` / `TestDeviceRevokeDoesNotAffectSibling`;
+`OneDeviceCannotImpersonateAnotherUser` is subsumed by
+`NoDeviceIdentityConfusion` + `TestNoCrossUserAccess`;
+`NoCertificateForUnauthorizedPrincipal` is SSH CA scope — covered by
+`internal/sshca` tests).
+
+Still open in Phase 10: CI hardening gates (gofmt/vet/race/govulncheck are
+already in ci.yml but the named-test wiring for new v3/IPC/installer suites
+needs review), real Windows/102 E2E, and the Production Acceptance Report.

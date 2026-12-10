@@ -1,5 +1,5 @@
-TLC2 Version 2.16 of 31 December 2020 (rev: cdddf55)
-Running breadth-first search Model-Checking with fp 122 and seed 8478196935840768644 with 1 worker on 16 cores with 227MB heap and 64MB offheap memory (Windows 11 10.0 x86, Oracle Corporation 1.8.0_513 x86, MSBDiskFPSet, DiskStateQueue).
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 51 and seed 4913074703752457331 with 1 worker on 16 cores with 227MB heap and 64MB offheap memory (Windows 11 10.0 x86, Oracle Corporation 1.8.0_513 x86, MSBDiskFPSet, DiskStateQueue).
 Parsing file S:\apps\llm\agentwork\dialhome\formal\OutboundAllV2.tla
 Parsing file C:\Users\takomi\AppData\Local\Temp\Naturals.tla
 Parsing file C:\Users\takomi\AppData\Local\Temp\FiniteSets.tla
@@ -8,14 +8,16 @@ Semantic processing of module Naturals
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module OutboundAllV2
-Starting... (2026-12-05 02:54:56)
+Starting... (2026-12-10 17:54:29)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-05 02:54:57.
+Finished computing initial states: 1 distinct state generated at 2026-12-10 17:54:30.
+Progress(11) at 2026-12-10 17:54:33: 247,160 states generated (247,160 s/min), 42,125 distinct states found (42,125 ds/min), 19,943 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 4.7E-12
-28450 states generated, 3501 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 19.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 4).
-Finished in 01s at (2026-12-05 02:54:58)
+  calculated (optimistic):  val = 2.3E-8
+  based on the actual fingerprints:  val = 3.1E-9
+2201137 states generated, 212976 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 23.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 16 and the 95th percentile is 4).
+Finished in 28s at (2026-12-10 17:54:57)
