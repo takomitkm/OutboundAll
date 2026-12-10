@@ -74,6 +74,14 @@ jobs:
           grep -q 'MinTailnetClientVersion = "1.106.0"' internal/configv2/config.go
       - name: go test -race
         run: go test -race ./... -count=1
+      - name: govulncheck
+        # @latest (not a pin) so govulncheck tracks the Go toolchain version
+        # used here (1.27); setup-go installs a native toolchain, so the
+        # GOTOOLCHAIN module-layout problem seen on the local WSL host does
+        # not apply to CI.
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...
       - name: fuzz smoke (bounded)
         run: |
           go test ./internal/bridge/v2 -run '^$' -fuzz '^FuzzValidateLocalAddr$' -fuzztime 20s
