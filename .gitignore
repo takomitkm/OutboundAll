@@ -15,3 +15,4 @@ dist/
 
 # TLC runtime metadata (regenerated on each model-check run)
 formal/states/
+.e2e-deps/
