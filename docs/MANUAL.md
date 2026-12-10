@@ -104,6 +104,22 @@ Node 的私有材料**不进配置 JSON**，通过环境变量提供（值本身
 
 当前实现进度与未完成项见 `docs/V2_TRANSPORT_LADDER_STATUS.md`。
 
+## v2 Node 安装与自启动
+
+```powershell
+OutboundAll v2 node install --token <one-time-token> [--data-dir <dir>] [--dry-run]
+OutboundAll v2 node start [--data-dir <dir>]
+OutboundAll v2 node status
+OutboundAll v2 node logs [-n 50]
+OutboundAll v2 node stop
+OutboundAll v2 node uninstall [--reset]
+```
+
+安装器：SHA-256 bootstrap 校验、端口从 19022 起分配并写当前用户预留文件、
+token 只保存哈希、默认复用已有 tsnet state/host key；`READY` 只在运行时
+验证（IPC/SSHD/tailnet）通过后输出。自启动为用户级 HKCU Run（Windows）
+或 systemd --user（Linux），不要求 UAC/管理员，且只在用户登录后运行。
+
 ## v2 授权撤销（四类操作，互不混用）
 
 ```bash

@@ -11,6 +11,7 @@ import (
 
 	configv2 "github.com/takomitkm/outboundall/internal/configv2"
 	"github.com/takomitkm/outboundall/internal/errs"
+	installerv2 "github.com/takomitkm/outboundall/internal/installer/v2"
 	"github.com/takomitkm/outboundall/internal/node/v2/ipc"
 	"github.com/takomitkm/outboundall/internal/platform"
 )
@@ -119,14 +120,53 @@ func runV2NodeStop(args []string) error {
 }
 
 func runV2NodeStart(args []string) error {
-	// Starting a persistent background Node is delivered by the installer /
-	// user-level autostart in later phases. This command gives an exact
-	// foreground command instead of silently starting a second daemon.
-	return fmt.Errorf("%w: v2 node start is not implemented in this build; use the user-level autostart or run `v2 node run --config ... --registry ...` in the foreground", errs.ErrGeneric)
+	fs := flag.NewFlagSet("v2 node start", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "", "v2 Node data directory")
+	timeout := fs.Duration("timeout", 10*time.Second, "wait for IPC to become ready")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dir, err := v2NodeDataDir(*dataDir)
+	if err != nil {
+		return err
+	}
+	cfgPath := filepath.Join(dir, "config-v2.json")
+	if _, err := os.Stat(cfgPath); err != nil {
+		return fmt.Errorf("%w: v2 node start requires a config at %s; run `v2 node install` first", errs.ErrGeneric, cfgPath)
+	}
+	registryPath := filepath.Join(dir, "authorize-v3.json")
+	if err := startV2NodeDetached(cfgPath, registryPath); err != nil {
+		return err
+	}
+	// Wait for the IPC endpoint to become available.
+	if err := waitIPCReady(dir, *timeout); err != nil {
+		return err
+	}
+	fmt.Println("V2 NODE STARTED detached (user-level; requires logon)")
+	return nil
 }
 
 func runV2NodeUninstall(args []string) error {
-	return fmt.Errorf("%w: v2 node uninstall is not implemented in this build; it will be added with the one-line installer", errs.ErrGeneric)
+	fs := flag.NewFlagSet("v2 node uninstall", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "", "v2 Node data directory")
+	reset := fs.Bool("reset", false, "also delete tsnet state and host key (default: keep identity for reinstall)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dir, err := v2NodeDataDir(*dataDir)
+	if err != nil {
+		return err
+	}
+	// First stop any running instance via IPC.
+	if err := stopV2Node(dir); err != nil {
+		return err
+	}
+	// Delete the current user's Node files. Never touch other users' dirs.
+	if err := installerv2.RemoveNodeFiles(dir, *reset); err != nil {
+		return fmt.Errorf("%w: remove data dir: %v", errs.ErrGeneric, err)
+	}
+	fmt.Printf("V2 NODE UNINSTALLED data-dir=%s reset=%t\n", dir, *reset)
+	return nil
 }
 
 // formatNodeStatus renders exactly the status fields from the production task
@@ -160,3 +200,37 @@ func valueOr(v, fallback string) string {
 }
 
 var _ = filepath.Join
+
+// waitIPCReady polls the Node IPC endpoint until it answers or times out.
+func waitIPCReady(dataDir string, timeout time.Duration) error {
+	c, err := newV2IPCClient(dataDir)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, err := c.Status(ctx)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return fmt.Errorf("%w: v2 node did not become ready within %s", errs.ErrGeneric, timeout)
+}
+
+func stopV2Node(dataDir string) error {
+	c, err := newV2IPCClient(dataDir)
+	if err != nil {
+		// No running instance is not an error for uninstall.
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := c.Call(ctx, ipc.Request{Version: 1, Op: ipc.OpStop})
+	if err == nil && resp.OK {
+		return nil
+	}
+	return nil
+}

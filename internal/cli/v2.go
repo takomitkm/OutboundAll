@@ -148,6 +148,8 @@ func runV2Node(args []string) error {
 		return runV2NodeStart(args[1:])
 	case "uninstall":
 		return runV2NodeUninstall(args[1:])
+	case "install":
+		return runV2NodeInstall(args[1:])
 	case "run":
 		// fall through to the existing foreground runner
 	default:

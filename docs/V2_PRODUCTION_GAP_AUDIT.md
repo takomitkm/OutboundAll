@@ -177,3 +177,29 @@ the CLI validation was disabled. Restored tests pass.
 Still NOT IMPLEMENTED: Headscale HTTP enrollment automation, persistent Control
 store, Node auto-report/update of the catalog, and `--discover` writing/refeshing
 the machine cache.
+
+## Progress log — Phase 5/8 installer and autostart foundation (2026-12-10)
+
+Added `internal/installer/v2`: bootstrap SHA-256 gate, port allocation with
+per-user reservation files, idempotent plan that hashes the enrollment token
+and reuses existing tsnet state, `ApplyWithOptions` with an injected runtime
+verification hook (READY is never returned without it), scoped rollback, and
+user-level autostart command generation/validation. CLI now has
+`v2 node install --token ... [--dry-run]`, detached `v2 node start`, and
+`v2 node uninstall [--reset]` that keeps tsnet state and host keys by default.
+
+Failure-mode register: `docs/V2_INSTALLER_FAILURE_MODES.md`. Red-green evidence:
+- all installer tests were red against the stub (`installer: not implemented`);
+- bootstrap hash test failed with `tampered bootstrap accepted` when the hash
+  gate was disabled;
+- `TestAutostartRejectsLegacyCommand` failed with `legacy autostart accepted`
+  when command validation was disabled;
+- `TestApplyWithVerifierFailureNeverReportsReady` enforces that a missing/failed
+  verifier never yields READY.
+
+`go test ./... -count=1`, `GOOS=windows go build ./...`, and
+`GOOS=linux go build ./...` pass.
+
+Still NOT IMPLEMENTED: real HTTPS installer hosting and signature
+verification, Control API-driven enrollment during install, persisted Control
+store, and real one-line install/autostart E2E on Windows and 102.
