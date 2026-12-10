@@ -146,3 +146,20 @@ func TestUsersForDevicesDistinct(t *testing.T) {
 		t.Fatalf("UsersForDevices = %v", got)
 	}
 }
+
+// A new device of an already-granted user is NOT admitted until it is
+// explicitly enrolled in the v3 registry. The task book's B2/B3 scenario
+// ("new device joins the same user and connects without touching A")
+// requires a signed policy-push channel from the Control API; until that
+// channel exists, fail closed is the only safe behavior. This test pins the
+// boundary so an accidental widening is caught.
+func TestUnenrolledSiblingDeviceFailsClosed(t *testing.T) {
+	r := testRegistry(t)
+	ok, err := r.Authorize("A-alice", peer("dev-new", "nodekey:new", "u-alice"))
+	if ok || err != nil {
+		t.Fatalf("unregistered device admitted: ok=%v err=%v", ok, err)
+	}
+	if len(r.UserDeviceIDs("u-alice")) != 2 {
+		t.Fatal("unregistered device silently added to the registry")
+	}
+}
