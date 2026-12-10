@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -236,7 +237,7 @@ func tunnelUp(sshExe, knownHosts string, cfg *config.NodeConfig, timeout time.Du
 			cfg.Node.Relay.User+"@"+cfg.Node.Relay.Address,
 			"check",
 		)
-		if out, err := cmd.Output(); err == nil && strings.Contains(string(out), `"ok":true`) {
+		if out, err := outputWithTimeout(cmd, 6*time.Second); err == nil && strings.Contains(string(out), `"ok":true`) {
 			return true
 		}
 		time.Sleep(2 * time.Second)
@@ -257,7 +258,7 @@ func waitTunnel(sshExe, knownHosts string, cfg *config.NodeConfig, timeout time.
 			cfg.Node.Relay.User+"@"+cfg.Node.Relay.Address,
 			"check",
 		)
-		out, err := cmd.Output()
+		out, err := outputWithTimeout(cmd, 12*time.Second)
 		if err == nil && strings.Contains(string(out), `"ok":true`) {
 			return nil
 		}
@@ -270,6 +271,28 @@ func waitTunnel(sshExe, knownHosts string, cfg *config.NodeConfig, timeout time.
 
 func tunnelKeyPath(np nodePaths) string { return filepath.Join(np.Keys, "tunnel.key") }
 
+// outputWithTimeout runs cmd and returns its stdout, killing it if it has not
+// finished by timeout. A Windows ssh client can sit in key exchange forever
+// when a NAT path drops a handshake packet; without this, `node up` would hang
+// instead of reporting that the tunnel could not be verified.
+func outputWithTimeout(cmd *exec.Cmd, timeout time.Duration) ([]byte, error) {
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return buf.Bytes(), err
+	case <-time.After(timeout):
+		_ = cmd.Process.Kill()
+		<-done
+		return buf.Bytes(), fmt.Errorf("ssh did not answer within %s", timeout)
+	}
+}
+
 func fetchBridgeInfo(sshExe, knownHosts string, cfg *config.NodeConfig) (relay.BridgeInfo, error) {
 	np := nodeLayout()
 	cmd := exec.Command(sshExe,
@@ -281,7 +304,7 @@ func fetchBridgeInfo(sshExe, knownHosts string, cfg *config.NodeConfig) (relay.B
 		cfg.Node.Relay.User+"@"+cfg.Node.Relay.Address,
 		"bridge-info",
 	)
-	out, err := cmd.Output()
+	out, err := outputWithTimeout(cmd, 15*time.Second)
 	if err != nil {
 		return relay.BridgeInfo{}, fmt.Errorf("bridge-info: %w", err)
 	}
