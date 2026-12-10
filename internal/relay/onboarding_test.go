@@ -134,3 +134,23 @@ func TestServiceKeyLineHasNoShell(t *testing.T) {
 		t.Fatal("service key must not be a unrestricted login key")
 	}
 }
+
+// TestClassmateKeyIsJumpOnly locks the real-E2E security finding: `restrict`
+// alone does not stop command execution, so a classmate key MUST carry
+// command= (deny) while still allowing permitopen for ProxyJump.
+func TestClassmateKeyIsJumpOnly(t *testing.T) {
+	kp, _ := crypto.Generate("classmate")
+	line := ClassmateKeyLine("/bin/OutboundAll", []int{13441, 13445}, kp.Public)
+	for _, want := range []string{
+		"command=", "relay-helper deny", "port-forwarding",
+		`permitopen="127.0.0.1:13441"`, `permitopen="127.0.0.1:13445"`,
+		"OutboundAll-classmate",
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("classmate line missing %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "no-port-forwarding") {
+		t.Fatal("classmate key must keep port-forwarding for ProxyJump")
+	}
+}
