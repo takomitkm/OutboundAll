@@ -29,3 +29,24 @@ func AnchorFromCatalog(entry NodeCatalogEntry) (controllerv2.Anchor, error) {
 		AllowedKEX: append([]string(nil), sshpolicy.AllowedKEX...),
 	}, nil
 }
+
+// DiscoveryRegistry builds the controller registry from the verified user's
+// catalog view. It is intentionally exported for CLI use and tests.
+func DiscoveryRegistry(s *Service, userID string) (*controllerv2.Registry, error) {
+	if s == nil {
+		return nil, errors.New("control: nil service")
+	}
+	entries, err := s.NodesForUser(userID)
+	if err != nil {
+		return nil, err
+	}
+	reg := &controllerv2.Registry{ConfigVersion: controllerv2.RegistryVersion, Machines: map[string]controllerv2.Machine{}}
+	for _, e := range entries {
+		a, err := AnchorFromCatalog(e)
+		if err != nil {
+			return nil, err
+		}
+		reg.Machines[e.NodeID] = controllerv2.Machine{Anchors: []controllerv2.Anchor{a}, Display: e.NodeID}
+	}
+	return reg, nil
+}

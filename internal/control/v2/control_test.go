@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +146,48 @@ func TestAnchorFromCatalogRequiresPinAndCopiesPQPolicy(t *testing.T) {
 	entry.SSHHostFingerprint = ""
 	if _, err := AnchorFromCatalog(entry); err == nil {
 		t.Fatal("catalog entry without pin accepted")
+	}
+}
+
+func TestDiscoveryRegistryFiltersUserAndKeepsPins(t *testing.T) {
+	s := NewService()
+	invA, err := s.CreateInvite("u-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invB, err := s.CreateInvite("u-bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, inv := range []Invite{invA, invB} {
+		e, err := s.Redeem(inv.Token, inv.UserID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.TailnetPort = 2222
+		e.SSHHostKey = "ssh-ed25519 AAAAATEST"
+		e.SSHHostFingerprint = "SHA256:test-" + inv.UserID
+		e.Seq++
+		if err := s.UpdateNodeCatalog(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg, err := DiscoveryRegistry(s, "u-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Machines) != 1 {
+		t.Fatalf("alice sees %d machines, want 1", len(reg.Machines))
+	}
+	raw, err := json.Marshal(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "SHA256:test-u-alice") {
+		t.Fatalf("missing strict pin: %s", text)
+	}
+	if strings.Contains(text, "SHA256:test-u-bob") {
+		t.Fatalf("bob's node leaked to alice: %s", text)
 	}
 }

@@ -159,3 +159,21 @@ All restored tests pass.
 Remaining (not claimed): Headscale HTTP API wiring, persistent Control store,
 Node auto-report/update of catalog, Controller list/status consuming the
 catalog, installer, and production 102 E2E.
+
+### Phase 4–6: Controller discovery foundation (2026-12-10)
+
+`v2 controller list --discover --user <verified-user-id>` now builds its view
+from the Control API Node Catalog through `DiscoveryRegistry`, filters by the
+verified Headscale User ID, and keeps strict host-key fingerprints plus the
+PQ-only KEX allowlist in each generated Anchor. It does not modify the local
+`machines-v2.json` cache in this minimal implementation and does not bypass
+strict pin verification.
+
+Red-green evidence: `TestDiscoveryRegistryFiltersUserAndKeepsPins` failed with
+`missing strict pin` when the user filter was pointed at the wrong account, and
+`TestV2ControllerDiscoverRequiresUser` failed with a usage-error assertion when
+the CLI validation was disabled. Restored tests pass.
+
+Still NOT IMPLEMENTED: Headscale HTTP enrollment automation, persistent Control
+store, Node auto-report/update of the catalog, and `--discover` writing/refeshing
+the machine cache.

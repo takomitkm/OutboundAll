@@ -16,6 +16,7 @@ import (
 	"time"
 
 	configv2 "github.com/takomitkm/outboundall/internal/configv2"
+	controlv2 "github.com/takomitkm/outboundall/internal/control/v2"
 	controllerv2 "github.com/takomitkm/outboundall/internal/controller/v2"
 	enrollv2 "github.com/takomitkm/outboundall/internal/enroll/v2"
 	"github.com/takomitkm/outboundall/internal/errs"
@@ -319,8 +320,34 @@ func runV2ControllerList(args []string) error {
 	fs := flag.NewFlagSet("v2 controller list", flag.ContinueOnError)
 	var o v2Options
 	addV2Flags(fs, &o)
+	discover := fs.Bool("discover", false, "discover Nodes from the Control API catalog")
+	discoverUser := fs.String("user", "", "verified Headscale User ID for --discover")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *discover {
+		if *discoverUser == "" {
+			return fmt.Errorf("%w: --discover requires --user", errs.ErrUsage)
+		}
+		svc := controlv2.NewService()
+		reg, err := controlv2.DiscoveryRegistry(svc, *discoverUser)
+		if err != nil {
+			return err
+		}
+		if len(reg.Machines) == 0 {
+			fmt.Println("(no authorized nodes discovered)")
+			return nil
+		}
+		fmt.Printf("%-24s %-34s %-14s %s\n", "NAME", "TARGET", "OS-USER", "HOST-KEY-PIN")
+		for name, m := range reg.Machines {
+			if len(m.Anchors) == 0 {
+				continue
+			}
+			a := m.Anchors[0]
+			target, _ := a.SSHTarget()
+			fmt.Printf("%-24s %-34s %-14s %s\n", name, target, a.OSUser, a.HostKeyFP)
+		}
+		return nil
 	}
 	if err := o.resolve(); err != nil {
 		return err

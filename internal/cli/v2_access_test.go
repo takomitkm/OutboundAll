@@ -41,3 +41,10 @@ func TestV2AdminInviteRequiresArgs(t *testing.T) {
 		t.Fatalf("invite without --user should be a usage error, got %v", err)
 	}
 }
+
+func TestV2ControllerDiscoverRequiresUser(t *testing.T) {
+	err := runV2Controller([]string{"list", "--discover"})
+	if err == nil || !strings.Contains(err.Error(), errs.ErrUsage.Error()) {
+		t.Fatalf("discover without user: %v", err)
+	}
+}
