@@ -121,9 +121,11 @@ func nodeUp(np nodePaths, args []string) error {
 	}
 	knownHosts := filepath.Join(np.Data, "known_hosts")
 
-	// 2) start the node in the background (idempotent: if already running, the
-	//    instance lock makes the child exit; the tunnel check below still runs)
-	if !nodeAppearsRunning(np) {
+	// 2) if the tunnel is already up, do not spawn a second supervisor (a
+	//    detached child can keep an SSH session's handles open and hang the
+	//    caller when `node up` is invoked remotely).
+	tunnelAlreadyUp := tunnelUp(sshExe, knownHosts, cfgDoc, 8*time.Second)
+	if !tunnelAlreadyUp && !nodeAppearsRunning(np) {
 		exe, err := os.Executable()
 		if err != nil {
 			return err
@@ -146,8 +148,10 @@ func nodeUp(np nodePaths, args []string) error {
 	}
 
 	// 3) wait for the tunnel
-	if err := waitTunnel(sshExe, knownHosts, cfgDoc, 90*time.Second); err != nil {
-		return err
+	if !tunnelAlreadyUp {
+		if err := waitTunnel(sshExe, knownHosts, cfgDoc, 90*time.Second); err != nil {
+			return err
+		}
 	}
 
 	// 4) authorize the relay bridge key on this node, then print the command
@@ -185,6 +189,28 @@ func nodeAppearsRunning(np nodePaths) bool {
 		return true
 	}
 	_ = lk.Release()
+	return false
+}
+
+// tunnelUp is a short read-only probe used to keep `node up` idempotent.
+func tunnelUp(sshExe, knownHosts string, cfg *config.NodeConfig, timeout time.Duration) bool {
+	_deadline := time.Now().Add(timeout)
+	for time.Now().Before(_deadline) {
+		np := nodeLayout()
+		cmd := exec.Command(sshExe,
+			"-p", itoaPort(cfg.Node.Relay.Port),
+			"-i", tunnelKeyPath(np),
+			"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+			"-o", "UserKnownHostsFile="+knownHosts,
+			"-o", "ConnectTimeout=3",
+			cfg.Node.Relay.User+"@"+cfg.Node.Relay.Address,
+			"check",
+		)
+		if out, err := cmd.Output(); err == nil && strings.Contains(string(out), `"ok":true`) {
+			return true
+		}
+		time.Sleep(2 * time.Second)
+	}
 	return false
 }
 
