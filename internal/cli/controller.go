@@ -41,14 +41,14 @@ func runControllerImpl(args []string) error {
 
 	// Pull out global flags regardless of position. Positional form is kept for
 	// backward compatibility with existing scripts/docs.
-	userOverride, relaySpec, args := extractControllerFlags(args)
+	userOverride, relaySpec, identityFile, args := extractControllerFlags(args)
 
 	// Auto-discovery: --relay USER@HOST:PORT makes the controller query the
 	// Relay's node registry through the caller's normal SSH identity (102 is the
 	// single trust source). Discovered nodes are merged into the local cache.
 	if relaySpec != "" {
 		relayUser, relayAddr, relayPort := parseControllerRelay(relaySpec)
-		if err := discoverAndMerge(reg, machinesPath, sshExe, relayUser, relayAddr, relayPort); err != nil {
+		if err := discoverAndMerge(reg, machinesPath, sshExe, identityFile, relayUser, relayAddr, relayPort); err != nil {
 			return err
 		}
 	}
@@ -266,7 +266,9 @@ func anchorArgs(a controller.Anchor) []string {
 		// The node tunnel is loopback-only and manager-key authenticated, so a fresh
 		// per-install host key is accepted into a controller-owned known_hosts file
 		// (evidence: 2026-11-15 E2E -- node regenerates its host key each install).
-		args := []string{"-i", managerKeyPath(), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + controllerKnownHosts()}
+		args := []string{}
+		args = managerKeyArgs(args)
+		args = append(args, "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile="+controllerKnownHosts())
 		if jump != "" {
 			args = append(args, "-J", jump)
 		}
@@ -295,7 +297,9 @@ func sftpArgs(a controller.Anchor) []string {
 		if strings.HasPrefix(a.RelayAddr, "127.0.0.1") {
 			jump = ""
 		}
-		args := []string{"-i", managerKeyPath(), "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + controllerKnownHosts()}
+		args := []string{}
+		args = managerKeyArgs(args)
+		args = append(args, "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile="+controllerKnownHosts())
 		if jump != "" {
 			args = append(args, "-J", jump)
 		}
@@ -375,7 +379,7 @@ func setAnchorUserOverride(u string) { anchorUserOverride = strings.TrimSpace(u)
 
 // extractControllerFlags removes --user/--relay (and --user=... forms) from
 // the argument list. They may appear before or after the subcommand.
-func extractControllerFlags(args []string) (user, relay string, rest []string) {
+func extractControllerFlags(args []string) (user, relay, identity string, rest []string) {
 	rest = make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -390,17 +394,22 @@ func extractControllerFlags(args []string) (user, relay string, rest []string) {
 			i++
 		case strings.HasPrefix(a, "--relay="):
 			relay = strings.TrimPrefix(a, "--relay=")
+		case a == "--identity" && i+1 < len(args):
+			identity = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--identity="):
+			identity = strings.TrimPrefix(a, "--identity=")
 		default:
 			rest = append(rest, a)
 		}
 	}
-	return user, relay, rest
+	return user, relay, identity, rest
 }
 
 func parseControllerRelay(spec string) (user, addr string, port int) {
 	user, addr, _ = strings.Cut(spec, "@")
 	addr, portText, _ := strings.Cut(addr, ":")
-	port = 22
+	port = 0
 	if portText != "" {
 		for _, r := range portText {
 			if r < '0' || r > '9' {
@@ -408,6 +417,9 @@ func parseControllerRelay(spec string) (user, addr string, port int) {
 			}
 			port = port*10 + int(r-'0')
 		}
+	}
+	if port == 0 {
+		port = 22
 	}
 	if user == "" {
 		user = "user"
@@ -425,9 +437,13 @@ type discoveredNode struct {
 	NodeUser   string `json:"node_user"`
 }
 
-func discoverAndMerge(reg *controller.Registry, machinesPath, sshExe, relayUser, relayAddr string, relayPort int) error {
+func discoverAndMerge(reg *controller.Registry, machinesPath, sshExe, identityFile, relayUser, relayAddr string, relayPort int) error {
 	addr := relayAddr + ":" + fmt.Sprint(relayPort)
-	args := []string{"-p", fmt.Sprint(relayPort), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", relayUser + "@" + relayAddr, relay.NodeListCommand}
+	args := []string{"-p", fmt.Sprint(relayPort), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}
+	if identityFile != "" {
+		args = append(args, "-o", "IdentitiesOnly=yes", "-i", identityFile)
+	}
+	args = append(args, relayUser+"@"+relayAddr, relay.NodeListCommand)
 	out, err := exec.Command(sshExe, args...).Output()
 	if err != nil {
 		return fmt.Errorf("node discovery via %s failed: %w (check your 102 SSH identity)", addr, err)
@@ -465,6 +481,15 @@ func discoverAndMerge(reg *controller.Registry, machinesPath, sshExe, relayUser,
 		reg.Machines[n.Name] = m
 	}
 	return reg.Save(machinesPath)
+}
+
+// managerKeyArgs adds -i only when the legacy manager key exists. With no
+// manager key, the caller's SSH agent/identity authenticates the node hop.
+func managerKeyArgs(args []string) []string {
+	if _, err := os.Stat(managerKeyPath()); err == nil {
+		return append(args, "-i", managerKeyPath())
+	}
+	return args
 }
 
 func finalUser(a controller.Anchor) string {
