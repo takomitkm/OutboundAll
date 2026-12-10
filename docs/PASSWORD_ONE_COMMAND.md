@@ -26,6 +26,8 @@ D:\outboundall\OutboundAll.exe node up
 
 它会：自动 enrollment → 自动本地端口 → 启动 sshd + 反向隧道 → 等待隧道建立 → 打印一条同学可直接粘贴的命令（同时写入 Windows 剪贴板），然后停住等回车再关窗口。节点随后在后台持续运行；登录自启项写成 `"OutboundAll.exe" node run --data-dir "<数据目录>"`，所以即使 `data_dir` 不是默认的 `%LOCALAPPDATA%\OutboundAll`，重启登录也能自己回来。
 
+每一步的外部调用都有超时：如果 NAT/防火墙把 SSH 握手卡住，`node up` 会在约 90 秒内报错退出（提示看 `node logs`），不会无限挂住窗口。
+
 ## 给同学（任何电脑）
 
 管理员把 `node up` 打印的那**一行**发给同学，例如：
