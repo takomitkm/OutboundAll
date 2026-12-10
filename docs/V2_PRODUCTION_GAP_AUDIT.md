@@ -203,3 +203,31 @@ Failure-mode register: `docs/V2_INSTALLER_FAILURE_MODES.md`. Red-green evidence:
 Still NOT IMPLEMENTED: real HTTPS installer hosting and signature
 verification, Control API-driven enrollment during install, persisted Control
 store, and real one-line install/autostart E2E on Windows and 102.
+
+## Progress log — Phase 7/9 security-baseline recovery (2026-12-10)
+
+Fixed the highest-risk recovery gap: the bridge now authorizes through the
+same user-level v3 registry that IPC/CLI revocation mutates. Previously
+`revoke-user` marked the v3 registry revoked but the bridge still consulted
+the v1 StableID-only registry, so revoked users could keep opening sessions.
+
+- `internal/authorize/v3.AuthorizeFor`: bridge authorization with
+  fail-closed identity requirements, user-first revocation checks (legacy
+  devices cannot bypass), device key matching, node grants, and PQ capability
+  floor.
+- `internal/node/v2`: `registryAuthorizer` prefers `AuthorizeV3` and falls
+  back to the v1 registry only when no user-level registry is configured.
+- Failure-mode register: `docs/V2_RECOVERY_FAILURE_MODES.md` (S1–S10).
+  S1/S7 covered by `internal/authorize/v3` bridge tests; S8 double-revoke
+  idempotency test added. S2 revoke-vs-reconnect race is covered by existing
+  bridge race tests (`hardening_test.go`); S3/S6 fail-closed admission is
+  covered by transport Manager tests (`transport_test.go`). S4/S5/S10 remain
+  covered by existing bridge/runtime tests; real 102/Headscale outage E2E is
+  still open and not counted as PASS.
+
+Red-green evidence: `TestBridgeAuthorizeUsesUserLevelRevocation` failed with
+`revoked user still authorized over bridge: ok=true` when the user-revocation
+check was disabled. Restored tests pass.
+
+`go test ./... -count=1`, `GOOS=windows go build ./...`, and
+`GOOS=linux go build ./...` pass.

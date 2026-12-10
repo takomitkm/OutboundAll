@@ -542,10 +542,25 @@ func (r *Runtime) startBridge() error {
 }
 
 func (r *Runtime) registryAuthorizer() bridgev2.Authorizer {
+	// User-level v3 authorization takes precedence: it is the same registry
+	// the revoke IPC/CLI path mutates, so revocations take effect here.
+	if r.cfg.AuthorizeV3 != nil {
+		return &v3Authorizer{nodeID: r.cfg.Config.Node.Transport.NodeIdentity, reg: r.cfg.AuthorizeV3}
+	}
 	if r.cfg.Registry == nil {
 		return nil
 	}
 	return &registryAuth{r: r.cfg.Registry}
+}
+
+// v3Authorizer adapts the user-level registry to the bridge Authorizer.
+type v3Authorizer struct {
+	nodeID string
+	reg    *authv3.Registry
+}
+
+func (a *v3Authorizer) Authorize(ctx context.Context, peer v2identity.TailnetPeerIdentity) (bool, error) {
+	return a.reg.AuthorizeFor(ctx, a.nodeID, peer)
 }
 
 // Stop performs reverse teardown: no new connections, close bridge, tailnet
