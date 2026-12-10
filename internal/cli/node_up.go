@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -56,6 +57,7 @@ func nodeUp(np nodePaths, args []string) error {
 	token := fs.String("token", "", "invitation token (overrides config)")
 	name := fs.String("name", "", "node name (overrides config)")
 	dataDir := fs.String("data-dir", "", "node data directory (overrides config)")
+	noPause := fs.Bool("no-pause", false, "do not wait for Enter after printing the classmate command")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -164,15 +166,35 @@ func nodeUp(np nodePaths, args []string) error {
 	}
 
 	fmt.Println()
+	cmdLine := bridgeCommand(info)
 	fmt.Println("CONNECTED. Give this ONE line to your classmates (password is inside):")
 	fmt.Println()
-	fmt.Println(bridgeCommand(info))
+	fmt.Println(cmdLine)
+	if copyToClipboard(cmdLine) {
+		fmt.Println()
+		fmt.Println("(the line above is now in the Windows clipboard — paste it anywhere)")
+	} else {
+		fmt.Println()
+		fmt.Println("(clipboard unavailable; copy the line above manually)")
+	}
 	fmt.Println()
 	fmt.Println("Plain fallback (it will ask for the password above):")
 	fmt.Println(fmt.Sprintf("ssh -p %d %s@%s connect %s", info.Port, info.User, info.Host, info.Node))
 	fmt.Println()
 	fmt.Println("The node keeps running; multiple classmates can connect at the same time.")
+	pauseBeforeExit(*noPause)
 	return nil
+}
+
+// pauseBeforeExit keeps the Terminal window open so the printed/copied command
+// is not lost when node up was launched from a shortcut or a fresh console.
+func pauseBeforeExit(noPause bool) {
+	if noPause || !runtimeIsWindows() {
+		return
+	}
+	fmt.Println()
+	fmt.Println("Press Enter to close this window (the node keeps running in the background)...")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
 func pathLabel(p string) string {
