@@ -68,6 +68,7 @@ type credentialDoc struct {
 	ExpiresAt            string `json:"expires_at"`
 	PortsSSH             int    `json:"ports_ssh,omitempty"`
 	PortsApp             int    `json:"ports_app,omitempty"`
+	BridgePubkey         string `json:"bridge_pubkey,omitempty"`
 	RelayAddress         string `json:"relay_address,omitempty"`
 	RelayPort            int    `json:"relay_port,omitempty"`
 	RelayUser            string `json:"relay_user,omitempty"`
@@ -230,8 +231,14 @@ func nodeInstall(np nodePaths, args []string) error {
 		fmt.Println("ENROLL     = tunnel pubkey bound to " + nodeName)
 	}
 
-	// 6) node authorized_keys: legacy manager key plus synced controller keys
+	// 6) node authorized_keys: legacy manager key, enrollment-time bridge key,
+	//    plus synced controller keys
 	nodeAK := filepath.Join(np.Keys, "authorized_keys")
+	if cred.BridgePubkey != "" {
+		if err := ensureBridgeKey(np, cred.BridgePubkey); err != nil {
+			return err
+		}
+	}
 	if cred.ManagerPubkey != "" && !fileContains(nodeAK, cred.ManagerPubkey) {
 		line := "no-agent-forwarding,no-X11-forwarding,no-pty " + cred.ManagerPubkey + " " + relay.ControllerMarker + "\n"
 		if err := os.WriteFile(nodeAK, []byte(line), 0o600); err != nil {
@@ -479,7 +486,16 @@ func portNumberOf(addr string) int {
 }
 
 func freeLoopback(port int) bool {
-	ln, err := net.Listen("tcp", "127.0.0.1:"+itoaPort(port))
+	addr := "127.0.0.1:" + itoaPort(port)
+	// A live listener answers a TCP connect. This is required on Windows:
+	// Go sets SO_REUSEADDR, so net.Listen can succeed even while another
+	// process is already listening (observed in the multi-user E2E: a second
+	// user picked 19022 and its sshd then failed to bind).
+	if c, err := net.DialTimeout("tcp", addr, 300*time.Millisecond); err == nil {
+		c.Close()
+		return false
+	}
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return false
 	}
@@ -495,6 +511,7 @@ type httpEnrollResponse struct {
 	RelayUser    string `json:"relay_user"`
 	PortsSSH     int    `json:"ports_ssh"`
 	PortsApp     int    `json:"ports_app"`
+	BridgePubkey string `json:"bridge_pubkey"`
 }
 
 // enrollOverHTTP redeems a one-time invitation and binds this node's tunnel
@@ -529,6 +546,7 @@ func enrollOverHTTP(baseURL, inviteID, token, requestedName, tunnelPub string) (
 	}
 	return &credentialDoc{
 		NodeName: out.Node, PortsSSH: out.PortsSSH, PortsApp: out.PortsApp,
+		BridgePubkey: out.BridgePubkey,
 		RelayAddress: out.RelayAddress, RelayPort: out.RelayPort, RelayUser: out.RelayUser,
 	}, nil
 }
