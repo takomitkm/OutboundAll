@@ -38,6 +38,18 @@ Go 单二进制，三个角色同仓：`node` / `controller` / `relay`。
 
 ---
 
+## 最快接入：密码一行（发给不懂 SSH 的同学）
+
+如果你要把机器交给**不管理密钥、不开管理员**的同学，用「密码一行」形态：管理员在节点机跑一条 `node up`，程序自动登记、起隧道、把一条**粘贴即连**的同学命令打印出来并写入剪贴板；同学在任何电脑粘贴回车即可拿到节点 shell。完整部署（relay 侧 `oabridge`/`oanode` 两个专用无 shell 账号、sudoers、systemd、多用户）见：
+
+- **[docs/RELAY_QUICKSTART_PASSWORD.md](docs/RELAY_QUICKSTART_PASSWORD.md)** — 从一台裸 Linux relay 到「同学能连」的端到端步骤（含 102 + 校机真机验证过的配置与已知边界）。
+- [docs/PASSWORD_ONE_COMMAND.md](docs/PASSWORD_ONE_COMMAND.md) — 同学端命令的形态与安全边界。
+- [docs/ONE_COMMAND_ONBOARDING.md](docs/ONE_COMMAND_ONBOARDING.md) — 公钥版（每个 B 用已有 SSH 身份）的一行部署。
+
+下面是标准的三身份 + 一次性凭证流程（更适合自动化/CI）。
+
+---
+
 ## 五分钟上手
 
 ### 1) relay：一次性初始化（在 relay 上，普通用户即可）
