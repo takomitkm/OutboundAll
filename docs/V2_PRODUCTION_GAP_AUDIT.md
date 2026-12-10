@@ -516,3 +516,24 @@ Self-signed Headscale required `SSL_CERT_FILE` in the EnvironmentFile
 (H30); a failed issuance consumes the invite (H29/H30 documented). The
 test deployment was stopped, disabled and removed afterwards; the host
 was left clean.
+
+## Progress log — multi-B device E2E (2026-12-10)
+
+`docs/V2_E2E_MULTI_B.md`: one Alice with three devices and Bob as control,
+all as separate userspace tailscaled/SOCKS controllers against one Node
+(Headscale v0.29.8). Baseline 4/4 connect; `active=4 users=2`; revoke
+Alice → `closed_sessions=3`, `active=1 users=1`, alice output streams
+frozen while Bob's keeps growing, B1/B2/B3 new connections denied, Bob's
+new connection succeeds, audit `closed=3 devices=3`.
+
+Diagnostic note: an earlier liveness run used `kill -0`, which also
+succeeds for zombies, producing a false "sessions stayed alive" signal;
+re-checking `/proc/<pid>/stat` and output-line growth showed the sessions
+were genuinely closed server-side (no data flow). The client SSH process
+still lingers because userspace-SOCKS tailscaled does not deliver EOF
+(`close write: ... endpoint not connected`), same family as the
+denied-connect hang; TUN-mode clients were not available (WSL has no TUN
+privileges) and remain UNVERIFIED.
+
+Still NOT IMPLEMENTED: signed Control→Node policy push for automatic
+admission of new devices; B1 re-login UNVERIFIED.

@@ -60,6 +60,7 @@ CI run 48526141196 (all jobs green), and the unit suites named below.
 | Windows named pipe: create, round trip, per-data-dir scoping | PASS (real E2E) + Windows round-trip test | status/stop/revoke over the pipe; `TestNamedPipeRoundTrip`, `TestNodeIPCNameIsPerDataDir` |
 | `v2 node status/logs/stop/uninstall` CLI | PASS (real E2E for status/stop; unit for logs/uninstall) | E2E: stop acked in 0.36 s, process exited, port freed, no sshd orphan |
 | `v2 access revoke-user` over IPC | PASS (real E2E) | `closed_sessions=1`, audit, persisted |
+| Multi-B devices under one user (B1/B2/B3 → Bob control) | PASS (server-side) | `docs/V2_E2E_MULTI_B.md`: 3 alice certs + bob via independent SOCKS controllers; `active=4 users=2` → revoke → `closed=3`, `active=1 users=1`, alice streams frozen, bob stream growing, B1/B2/B3 new connections denied, bob new connection OK, audit `closed=3 devices=3`. Client-side prompt exit with userspace-SOCKS controllers is a known gap (no EOF); TUN clients UNVERIFIED |
 | Second Windows user isolation on one machine | UNVERIFIED (two independent Node instances: PASS) | `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`: two Nodes on one host with separate data dirs / ports / pipes / identities / grants, mutual authorization denial, stop isolation and revoke isolation all PASS. The two-distinct-Windows-logon variant was not run: `tkmta` is an admin, never logged on, password unknown; no guessing (lockout threshold 10). |
 
 ## 5. Installer and autostart
@@ -140,7 +141,12 @@ not reset promptly (robustness gap; no session, fail closed).
 3. Two-distinct-Windows-logon isolation E2E — UNVERIFIED (two independent
    Node instances on one host: PASS in `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`;
    `tkmta` is an admin with no logon and no available credentials).
-4. Multi-B device E2E (B2/B3, re-login, partial revocation) — UNVERIFIED.
+4. Multi-B device E2E — the three-device scenario is PASS(server-side)
+   (`docs/V2_E2E_MULTI_B.md`). Still open: automatic admission of a new
+   device of an already-granted user without touching A (signed
+   Control→Node policy push, NOT IMPLEMENTED); B1 re-login on a new
+   computer UNVERIFIED; prompt client teardown with TUN clients
+   UNVERIFIED.
 5. Headscale/DERP outage and recovery E2E — UNVERIFIED.
 6. Dual-end hybrid WireGuard handshake evidence (PQ acceptance §10.3) —
    UNVERIFIED.

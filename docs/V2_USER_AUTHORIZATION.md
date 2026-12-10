@@ -39,7 +39,8 @@ node exists and is active → the user is listed in the node's
 `authorized_users`. Any miss fails closed with a typed error.
 
 A new device of an already-granted user is **not** admitted until it is
-enrolled as a `devices` record; `TestUnenrolledSiblingDeviceFailsClosed`
+enrolled as a `devices` record (three alice devices + one bob device were
+verified end to end in `V2_E2E_MULTI_B.md`); `TestUnenrolledSiblingDeviceFailsClosed`
 pins that boundary. Automatic enrollment of new devices requires the
 signed Control→Node policy push (not implemented; see the acceptance
 report).
