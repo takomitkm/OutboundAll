@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -94,7 +94,7 @@ func BuildSystemdUnit(cfg ControlDeployConfig) (string, error) {
 	if strings.TrimSpace(cfg.APIKeyEnv) == "" {
 		return "", errors.New("control deploy: api-key-env is required")
 	}
-	storeDir := filepath.Dir(cfg.Store)
+	storeDir := path.Dir(cfg.Store) // systemd paths are POSIX even when generated on Windows
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
 	b.WriteString("Description=OutboundAll v2 Control API (102 enrollment)\n")

@@ -463,3 +463,8 @@ Red-first additions for the control-plane deployment:
 
 Still UNVERIFIED: actually installing the unit on the 102 host; admin
 invite creation remains a local CLI (no network authn).
+
+Cross-platform catch: the unit generator used `filepath.Dir`, so on
+windows-latest the ReadWritePaths value used backslashes and both the
+hardening assertion and the golden comparison failed (CI run 48573442060,
+assertion red). Systemd units are POSIX artifacts: switched to `path.Dir`.

@@ -138,3 +138,5 @@ assertion red `0.0.0.0:18443 rejected by the wrong rule`; switching
 "NoNewPrivileges=true"`. `systemd-analyze verify` on the golden unit
 parses successfully (only the expected "binary not installed" warning in
 the dev WSL box).
+
+| H25 | Generated unit differs per build OS | config drift / broken artifact | build/test on Windows | `filepath.Dir` turned `/var/lib/outboundall` into backslashes, so the unit and golden mismatched on windows-latest (assertion red). Fixed by using POSIX `path.Dir`: systemd paths are Unix paths regardless of where the binary runs |
