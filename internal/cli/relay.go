@@ -84,6 +84,9 @@ func runRelayImpl(args []string) error {
 		fmt.Println("managing system authorized_keys: " + akPath)
 		return nil
 
+	case "service-key":
+		return relayServiceKey(akPath, helperBin, args[1:])
+
 	case "invite":
 		return runRelayInvite(store, akPath, helperBin, auditPath, args[1:])
 
@@ -228,6 +231,58 @@ func runRelayImpl(args []string) error {
 }
 
 const maxCredentialTTLHours = 8760 // one year: sanity bound for --ttl-hours
+
+// relayServiceKey creates a dedicated, shell-less SSH identity for OutboundAll
+// service queries (controller-keys / node-list). It never touches the user's
+// normal login keys and requires no root: the generated AK line is printed for
+// the relay administrator to append to the account's authorized_keys.
+func relayServiceKey(akPath, helperBin string, args []string) error {
+	if len(args) == 0 || args[0] != "init" {
+		return fmt.Errorf("%w: relay service-key init [--out DIR] [--append]", errs.ErrUsage)
+	}
+	fs := flag.NewFlagSet("service-key init", flag.ContinueOnError)
+	outDir := fs.String("out", "", "directory for service.key / service.pub (default: relay data dir)")
+	appendAK := fs.Bool("append", false, "append the restricted line to the relay authorized_keys")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	dir := *outDir
+	if dir == "" {
+		dir = relayDataDir()
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	kp, err := crypto.Generate("OutboundAll-service")
+	if err != nil {
+		return err
+	}
+	privPath := filepath.Join(dir, "service.key")
+	pubPath := filepath.Join(dir, "service.pub")
+	if err := os.WriteFile(privPath, []byte(kp.Private), 0o600); err != nil {
+		return err
+	}
+	if err := platform.HardenFile(privPath); err != nil {
+		return err
+	}
+	if err := os.WriteFile(pubPath, []byte(kp.Public.Line()+"\n"), 0o644); err != nil {
+		return err
+	}
+	line := relay.ServiceKeyLine(helperBin, kp.Public)
+	if *appendAK {
+		if err := appendAKLine(akPath, line); err != nil {
+			return err
+		}
+		fmt.Println("SERVICE-KEY AK appended to " + akPath)
+	} else {
+		fmt.Println("Append this line to the relay account's ~/.ssh/authorized_keys:")
+		fmt.Println(line)
+	}
+	fmt.Println("SERVICE-KEY-PRIV = " + privPath)
+	fmt.Println("SERVICE-KEY-PUB  = " + pubPath)
+	fmt.Println("This key has NO shell: restrict + forced relay-helper service only.")
+	return nil
+}
 
 func runRelayInvite(store *relay.Store, akPath, helperBin, auditPath string, args []string) error {
 	if len(args) == 0 {

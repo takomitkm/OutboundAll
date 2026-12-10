@@ -115,3 +115,22 @@ func TestHTTPEnrollBindsTunnelKey(t *testing.T) {
 		t.Fatal("replayed invitation must not enroll")
 	}
 }
+
+// TestServiceKeyLineHasNoShell locks §102-side identity: the dedicated key must
+// be a forced command with no forwarding/pty/agent, never a normal shell key.
+func TestServiceKeyLineHasNoShell(t *testing.T) {
+	kp, _ := crypto.Generate("svc")
+	line := ServiceKeyLine("/bin/OutboundAll", kp.Public)
+	for _, token := range []string{
+		"restrict,command=", "relay-helper service", "no-port-forwarding",
+		"no-pty", "no-user-rc", "no-agent-forwarding", "no-X11-forwarding",
+	} {
+		if !strings.Contains(line, token) {
+			t.Fatalf("service key line missing %q: %s", token, line)
+		}
+	}
+	// a normal shell line must not equal the forced-command line
+	if strings.HasPrefix(line, "ssh-ed25519") {
+		t.Fatal("service key must not be a unrestricted login key")
+	}
+}

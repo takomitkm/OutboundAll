@@ -220,8 +220,16 @@ func (s *Store) CreateInvitation(ttl time.Duration, maxUses int, nodePrefix stri
 	return id, token, nil
 }
 
-// InviteKeyLine renders the restricted authorized_keys line that redeems one
-// invitation. The token is NOT in this line: it must arrive in the SSH command.
+// ServiceKeyLine renders the restricted authorized_keys line for a dedicated
+// OutboundAll service identity. It lives under the SAME relay account (no root
+// required to create it) but is locked to the read-only helper: no shell, no
+// port forwarding, no pty, no agent forwarding, no X11, no user-rc.
+func ServiceKeyLine(helperPath string, pub crypto.AuthorizedKey) string {
+	return fmt.Sprintf("restrict,command=%s,no-port-forwarding,no-pty,no-user-rc,no-agent-forwarding,no-X11-forwarding %s OutboundAll-service",
+		AKOptionValue(ShellQuote(helperPath)+" relay-helper service"),
+		pub.Type+" "+b64Body(pub))
+}
+
 func InviteKeyLine(helperPath, inviteID string, pub crypto.AuthorizedKey) string {
 	return fmt.Sprintf("restrict,command=%s,no-port-forwarding,no-pty,no-user-rc %s OutboundAll-invite-%s",
 		AKOptionValue(ShellQuote(helperPath)+" relay-helper --invite "+inviteID+" redeem"),

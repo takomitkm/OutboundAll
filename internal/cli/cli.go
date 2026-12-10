@@ -60,6 +60,7 @@ func usage() error {
   OutboundAll controller init | list | status | anchors <node> | shell <node> [--user NAME] | sftp <node> | exec <node> <command...>
   OutboundAll relay init [--advertise HOST:PORT] [--relay-user USER] | list | inspect <name> | revoke <name> | purge <name> | ports | audit [--last N]
   OutboundAll relay invite create [--ttl DURATION] [--uses N] [--prefix NAME] [--install-url URL] | list | revoke <id>
+  OutboundAll relay service-key init [--out DIR] [--append]   (dedicated shell-less service identity)
   OutboundAll relay controller-keys sync | list | add <name> <pub-line> | remove <fingerprint>
   OutboundAll relay credentials issue <name> [--manager-pub FILE] [--ttl-hours N] | revoke <id>
   OutboundAll relay migrate-legacy [LEGACY-DIR]   (idempotent: re-registers surviving AK lines)

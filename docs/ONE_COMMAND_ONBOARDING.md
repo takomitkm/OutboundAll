@@ -15,6 +15,31 @@ B → 102(relay) → A(node)
 
 Node 的 tunnel key 是受限 forced-command 身份，只用于建立反向端口与读取 `controller-keys`，**不具有普通 Shell 权限**。
 
+## 102（Relay）侧部署：专用受限身份（无需 root，不给 102 shell）
+
+在本方案里，Node 与 Controller 只需要访问 102 上的 OutboundAll 受限 helper，不需要也不应该拿到 102 的 shell。做法是在 102 现有 SSH 账号（例如 `user`）下增加一把**专用受限密钥**，用 `restrict` + `command=` 强制它只能执行 OutboundAll 的只读服务命令；不需要 `sudo`、不需要新建系统用户、不修改 `/etc/ssh`。
+
+```bash
+# 在 102 上用 OutboundAll 二进制生成专用服务密钥（私钥留 102 供分发，AK 行追加）
+OutboundAll relay service-key init --out ~/.OutboundAll/service --append
+```
+
+生成条目形态（示意）：
+
+```text
+restrict,command="<helper> relay-helper service",no-port-forwarding,no-pty,no-user-rc,no-agent-forwarding,no-X11-forwarding ssh-ed25519 AAAA... OutboundAll-service
+```
+
+安全性质：
+
+- `restrict` + `command=`：无论客户端请求什么，都只能执行 `relay-helper service`；拿不到 shell。
+- `no-port-forwarding` / `no-pty` / `no-agent-forwarding` / `no-X11-forwarding`：不能转发、不能开终端、不能用 agent 跳到别处。
+- 该密钥只提供只读的 `controller-keys` / `node-list`；**不能 enrollment、不能签发凭证、不能改 registry**。
+- enrollment 仍走一次性邀请 token（HTTPS），与这把服务密钥无关。
+- 需要撤销时删除 `~/.ssh/authorized_keys` 里的 `OutboundAll-service` 行即可，不影响任何普通登录密钥或已有隧道。
+
+> 这就是"专用密钥代替专用系统用户"的落地方式：不新建用户、不需要 root，也不会给任何人操作 102 的 shell 权限。若将来希望连底层账号隔离也做到，可再由管理员用 root 建专用系统账户，但那不是本方案的依赖。
+
 ## 一行 Windows 部署
 
 ### 1. 102 管理员创建邀请
