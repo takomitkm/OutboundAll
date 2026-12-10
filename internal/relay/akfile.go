@@ -157,6 +157,38 @@ func NodeLine(helperPath string, ports Ports, pub crypto.AuthorizedKey, name str
 	return opts + " " + pub.Line()[:strings.LastIndex(pub.Line(), " ")+1] + "OutboundAll-node-" + name
 }
 
+// NodeForwardLine is the forwarding-only variant written to a dedicated
+// node-forward authorized_keys file: same tunnel/check helper, but the helper
+// is executed through sudo as the real relay account (the forwarding account
+// itself has no registry access).
+func NodeForwardLine(helperPath string, ports Ports, pub crypto.AuthorizedKey, name string) string {
+	cmd := "sudo -u user " + ShellQuote(helperPath) + " relay-helper --port " + fmt.Sprint(ports.SSH) + " tunnel"
+	opts := fmt.Sprintf(
+		"restrict,command=%s,port-forwarding,permitlisten=\"127.0.0.1:%d\",permitlisten=\"127.0.0.1:%d\",permitopen=\"127.0.0.1:1\"",
+		AKOptionValue(cmd), ports.SSH, ports.App)
+	return opts + " " + pub.Type + " " + b64Body(pub) + " OutboundAll-node-" + name
+}
+
+// ConvertNodeLine rebuilds an existing OutboundAll-node-* line for the
+// forwarding-only AK file (sudo helper + permitlisten), preserving key/ports.
+func ConvertNodeLine(raw, name string) (string, bool) {
+	pub, ok := parseAKLine(strings.TrimSpace(raw))
+	if !ok {
+		return "", false
+	}
+	ports := permitListens(raw)
+	p := Ports{}
+	if len(ports) >= 2 {
+		p.SSH, p.App = ports[0], ports[1]
+	} else if len(ports) == 1 {
+		p.SSH = ports[0]
+	}
+	if p.SSH == 0 {
+		return "", false
+	}
+	return NodeForwardLine("/usr/local/bin/outboundall", p, pub, name), true
+}
+
 // PublicKeyLine is a parsed public key body (type + base64 body + comment).
 type PublicKeyLine struct {
 	Type    string

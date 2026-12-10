@@ -59,6 +59,7 @@ func runRelayImpl(args []string) error {
 		fsInit := flag.NewFlagSet("relay init", flag.ContinueOnError)
 		advertise := fsInit.String("advertise", "", "HOST:PORT nodes dial for enrollment (default: documented site address 10.101.54.192:18322; use 127.0.0.1:22 for co-located)")
 		relayUser := fsInit.String("relay-user", "", "SSH account on the relay that nodes dial (default: current user)")
+		nodeForwardAK := fsInit.String("node-forward-ak", "", "optional forwarding-only authorized_keys file for node tunnels")
 		if err := fsInit.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -71,8 +72,27 @@ func runRelayImpl(args []string) error {
 			if *relayUser != "" {
 				r.AdvertiseUser = *relayUser
 			}
+			if *nodeForwardAK != "" {
+				r.NodeForwardAK = *nodeForwardAK
+			}
 			return nil
 		})
+		if err == nil && *nodeForwardAK != "" {
+			// backfill existing node lines into the forwarding-only file
+			raw, rerr := os.ReadFile(akPath)
+			if rerr == nil {
+				for _, e := range relay.Parse(string(raw)) {
+					if e.Kind != "node" {
+						continue
+					}
+					if line, ok := relay.ConvertNodeLine(e.Raw, e.Name); ok {
+						if err := relay.UpsertForwardNode(*nodeForwardAK, e.Name, line); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -89,6 +109,9 @@ func runRelayImpl(args []string) error {
 
 	case "classmate-key":
 		return relayClassmateKey(store, akPath, helperBin, args[1:])
+
+	case "bridge-init":
+		return relayBridgeInit(store, args[1:])
 
 	case "invite":
 		return runRelayInvite(store, akPath, helperBin, auditPath, args[1:])
@@ -344,6 +367,42 @@ func relayClassmateKey(store *relay.Store, akPath, helperBin string, args []stri
 	fmt.Println("CLASSMATE-KEY-PRIV = " + priv)
 	fmt.Println("CLASSMATE-KEY-PUB  = " + pub)
 	fmt.Println("Permits ProxyJump to node ports only; `relay-helper deny` blocks shell.")
+	return nil
+}
+
+// relayBridgeInit configures the password bridge: public host/port/user,
+// the bridge key path (owned by oabridge) and the world-readable node map.
+func relayBridgeInit(store *relay.Store, args []string) error {
+	fs := flag.NewFlagSet("bridge-init", flag.ContinueOnError)
+	host := fs.String("host", "", "public host classmates dial (required)")
+	port := fs.Int("port", 18222, "public SSH port of the bridge")
+	user := fs.String("user", "oabridge", "relay password account")
+	password := fs.String("password", "", "password for the bridge account (required)")
+	keyPath := fs.String("key", "/home/oabridge/.ssh/bridge.key", "relay-held bridge private key")
+	pubPath := fs.String("pub", "/home/oabridge/.ssh/bridge.key.pub", "bridge public key")
+	mapPath := fs.String("map", "/var/lib/outboundall/bridge.json", "world-readable node map")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *host == "" || *password == "" {
+		return fmt.Errorf("%w: bridge-init needs --host and --password", errs.ErrUsage)
+	}
+	if *port <= 0 || *port > 65535 {
+		return fmt.Errorf("%w: bad --port", errs.ErrUsage)
+	}
+	err := store.WithLock(func(r *relay.Registry) error {
+		r.Bridge = relay.BridgeConfig{
+			Host: *host, Port: *port, User: *user, Password: *password,
+			KeyPath: *keyPath, PubPath: *pubPath, MapPath: *mapPath,
+		}
+		return relay.WriteBridgeMap(*mapPath, r)
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("BRIDGE = %s@%s:%d\n", *user, *host, *port)
+	fmt.Println("BRIDGE-MAP = " + *mapPath)
+	fmt.Println("Note: the oabridge account must have a forced command `relay-helper bridge`.")
 	return nil
 }
 
@@ -677,6 +736,11 @@ func relayRevoke(store *relay.Store, akPath, auditPath, name string) error {
 		if err := relay.WriteWithBackup(akPath, relay.Render(entries)); err != nil {
 			return err
 		}
+		if r.NodeForwardAK != "" {
+			if err := relay.RemoveForwardNode(r.NodeForwardAK, name); err != nil {
+				return err
+			}
+		}
 		fmt.Printf("revoked %s (ports %d/%d freed; %d enrollment credential(s) retired)\n",
 			name, n.Ports.App, n.Ports.SSH, len(credIDs))
 		return nil
@@ -809,6 +873,61 @@ func runRelayHelperImpl(args []string) error {
 		// forced command for jump-only classmate keys: never give a shell
 		fmt.Println("DENY: this key is jump-only (no shell)")
 		os.Exit(1)
+	case verb == "node-ak":
+		// AuthorizedKeysCommand for the forwarding-only account: print the
+		// relay-managed AK file (owned by the relay user, read by root).
+		akPath := os.Getenv("OUTBOUNDALL_NODE_AK")
+		if akPath == "" {
+			akPath = "/home/user/.OutboundAll/oanode_authorized_keys"
+		}
+		if fs.NArg() < 2 || fs.Arg(1) != "oanode" {
+			os.Exit(0)
+		}
+		raw, rerr := os.ReadFile(akPath)
+		if rerr != nil {
+			os.Exit(0)
+		}
+		os.Stdout.Write(raw)
+		os.Exit(0)
+	case verb == "bridge":
+		// forced command for the oabridge password account: bridge the session
+		// to the requested node's loopback sshd with the relay-held bridge key.
+		// Runs as oabridge, so it reads ONLY the world-readable map + key paths
+		// configured via flags/env (never the 0700 relay registry).
+		node, perr := relay.ParseBridgeCommand(original)
+		if perr != nil {
+			fmt.Fprintln(os.Stderr, "DENY: expected `connect <node>`")
+			os.Exit(1)
+		}
+		mapPath := os.Getenv("OUTBOUNDALL_BRIDGE_MAP")
+		if mapPath == "" {
+			mapPath = "/var/lib/outboundall/bridge.json"
+		}
+		keyPath := os.Getenv("OUTBOUNDALL_BRIDGE_KEY")
+		if keyPath == "" {
+			keyPath = "/home/oabridge/.ssh/bridge.key"
+		}
+		target, terr := h.BridgeTarget(node, mapPath)
+		if terr != nil {
+			fmt.Fprintln(os.Stderr, "DENY: "+terr.Error())
+			os.Exit(1)
+		}
+		if _, kerr := os.Stat(keyPath); kerr != nil {
+			fmt.Fprintln(os.Stderr, "DENY: bridge key missing on relay")
+			os.Exit(1)
+		}
+		bridgeArgs := []string{
+			"-tt", "-p", fmt.Sprint(target.Port), "-i", keyPath,
+			"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+			"-o", "UserKnownHostsFile=/home/oabridge/.ssh/bridge_known_hosts",
+			target.User + "@127.0.0.1",
+		}
+		bridgeCmd := exec.Command("ssh", bridgeArgs...)
+		bridgeCmd.Stdin, bridgeCmd.Stdout, bridgeCmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if rerr := bridgeCmd.Run(); rerr != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
 	default:
 		return fmt.Errorf("%w: relay-helper needs enroll --credential <id> | tunnel --port <p> | redeem --invite <id> | service | deny", errs.ErrUsage)
 	}
