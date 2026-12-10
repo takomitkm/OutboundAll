@@ -46,8 +46,10 @@ func runV2Impl(args []string) error {
 		return runV2Delay(args[1:])
 	case "access":
 		return runV2Access(args[1:])
+	case "admin":
+		return runV2Admin(args[1:])
 	default:
-		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller|delay|access)", errs.ErrUsage, args[0])
+		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller|delay|access|admin)", errs.ErrUsage, args[0])
 	}
 }
 

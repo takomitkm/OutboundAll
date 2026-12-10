@@ -31,3 +31,13 @@ func TestV2AccessUnknownCommand(t *testing.T) {
 		t.Fatal("unknown access command accepted")
 	}
 }
+
+func TestV2AdminInviteRequiresArgs(t *testing.T) {
+	if err := runV2Admin([]string{}); err == nil {
+		t.Fatal("empty admin command accepted")
+	}
+	err := runV2Admin([]string{"invite", "create"})
+	if err == nil || !strings.Contains(err.Error(), errs.ErrUsage.Error()) {
+		t.Fatalf("invite without --user should be a usage error, got %v", err)
+	}
+}

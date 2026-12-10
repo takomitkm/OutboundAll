@@ -132,3 +132,30 @@ verified (see `docs/V2_SSH_CA_FAILURE_MODES.md`). Both `cert-authority` and
 `mlkem768x25519-sha256` KEX. The earlier failure was caused by inherited
 `BUILTIN\Users` write ACL on authorized_keys/principals; `HardenCAFiles` now
 tightens these files before sshd starts.
+
+## Progress log — Phase 4–6 foundation (2026-12-10)
+
+Added `internal/control/v2`: in-memory Control API backend with one-time,
+user-bound, expiring, revocable invites; raw tokens are never stored (only
+SHA-256 hashes); Node Catalog is separate from Headscale device data and has
+no management-secret fields. `AnchorFromCatalog` converts verified catalog
+records to Controller anchors with a mandatory strict host-key pin and the
+PQ-only KEX allowlist. CLI added `OutboundAll v2 admin invite create --user`
+with a one-line installer URL; Headscale HTTP enrollment remains an injected
+server-side dependency and no admin token is sent to A/B.
+
+Failure-mode register: `docs/V2_CONTROL_FAILURE_MODES.md`. Red-green evidence:
+- stale/one-time invite tests were seen red against the initial stub
+  (`control: not implemented`);
+- `TestInviteIsSingleUseAndUserBound` failed with `one-time token was reusable`
+  when both single-use defenses were disabled;
+- `TestAnchorFromCatalogRequiresPinAndCopiesPQPolicy` failed with
+  `catalog entry without pin accepted` when the pin check was disabled;
+- `TestV2AdminInviteRequiresArgs` failed with a usage-error assertion when the
+  CLI validation was disabled.
+
+All restored tests pass.
+
+Remaining (not claimed): Headscale HTTP API wiring, persistent Control store,
+Node auto-report/update of catalog, Controller list/status consuming the
+catalog, installer, and production 102 E2E.
