@@ -123,3 +123,18 @@ occurrences of `hskey` (the key never touches disk).
 
 Not covered here: 102 systemd deployment, exposure restriction (tailnet
 only), and authentication of the admin invite-creation surface.
+
+## Control-plane deployment gates (2026-12-10)
+
+| ID | Failure mode | Result class | Injection | Observation |
+|---|---|---|---|---|
+| H22 | Control plane binds all interfaces or a public IP | exposure / access | `0.0.0.0:PORT`, `[::]:PORT`, public IP | rejected by the tailnet-only policy; `0.0.0.0` must be rejected by the "all interfaces" rule, not merely by the CIDR fallback (strengthened after the first revert was masked) |
+| H23 | Unit ships without hardening or leaks the key | privilege / secret leak | remove `NoNewPrivileges`, put a key in the unit | golden/grep tests fail; the unit contains only `EnvironmentFile` and the env var NAME |
+| H24 | Unit drifts from the reviewed artifact | config drift | change generator output | golden comparison fails against `testdata/outboundall-control.service` |
+
+Revert evidence: disabling the unspecified-address check produced the
+assertion red `0.0.0.0:18443 rejected by the wrong rule`; switching
+`NoNewPrivileges=true` to `false` produced `unit missing
+"NoNewPrivileges=true"`. `systemd-analyze verify` on the golden unit
+parses successfully (only the expected "binary not installed" warning in
+the dev WSL box).

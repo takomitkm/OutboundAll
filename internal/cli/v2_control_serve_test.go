@@ -24,6 +24,7 @@ func TestControlServeConfigRequiresTLSAndSecrets(t *testing.T) {
 		{"plain-http-headscale", func(c controlServeConfig) controlServeConfig { c.HeadscaleURL = "http://hs.example.com"; return c }, "HTTPS"},
 		{"no-api-key-env", func(c controlServeConfig) controlServeConfig { c.APIKeyEnv = ""; return c }, "api-key-env"},
 		{"no-tls", func(c controlServeConfig) controlServeConfig { c.TLSCert, c.TLSKey = "", ""; return c }, "TLS"},
+		{"public-listen", func(c controlServeConfig) controlServeConfig { c.Listen = "0.0.0.0:18443"; return c }, "listen"},
 	} {
 		c := tc.mut(good)
 		err := validateControlServeConfig(c)

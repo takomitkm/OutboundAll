@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	controlv2 "github.com/takomitkm/outboundall/internal/control/v2"
 )
 
 // controlServeConfig configures the 102-side enrollment endpoint.
@@ -23,6 +25,9 @@ type controlServeConfig struct {
 func validateControlServeConfig(c controlServeConfig) error {
 	if strings.TrimSpace(c.Listen) == "" {
 		return errors.New("control serve: --listen is required")
+	}
+	if err := controlv2.ValidateListenAddress(c.Listen, nil); err != nil {
+		return fmt.Errorf("control serve: %w", err)
 	}
 	if strings.TrimSpace(c.Store) == "" {
 		return errors.New("control serve: --store is required (durable invite/catalog state)")

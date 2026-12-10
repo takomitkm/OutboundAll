@@ -1,0 +1,127 @@
+package control
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"path/filepath"
+	"strings"
+)
+
+// ControlDeployConfig describes the 102-side control-plane deployment.
+type ControlDeployConfig struct {
+	Binary       string
+	User         string
+	Group        string
+	Listen       string
+	Store        string
+	HeadscaleURL string
+	TLSCert      string
+	TLSKey       string
+	EnvFile      string
+	APIKeyEnv    string
+}
+
+// defaultTailnetCIDRs are the Headscale default prefixes used by this
+// deployment. Callers may pass additional CIDRs for custom tailnets.
+var defaultTailnetCIDRs = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
+
+// ValidateListenAddress enforces tailnet-only (or loopback) binding: the
+// control plane must never listen on an unspecified or public address.
+func ValidateListenAddress(addr string, extraCIDRs []string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("control: invalid listen address %q: %v", addr, err)
+	}
+	if port == "" {
+		return fmt.Errorf("control: listen address %q has no port", addr)
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("control: listen host %q is not an IP address", host)
+	}
+	if ip.IsUnspecified() {
+		return fmt.Errorf("control: listen %q binds all interfaces; use a loopback or tailnet address", addr)
+	}
+	if ip.IsLoopback() {
+		return nil
+	}
+	for _, c := range append(append([]string(nil), defaultTailnetCIDRs...), extraCIDRs...) {
+		_, cidr, err := net.ParseCIDR(c)
+		if err != nil {
+			return fmt.Errorf("control: bad tailnet CIDR %q: %v", c, err)
+		}
+		if cidr.Contains(ip) {
+			return nil
+		}
+	}
+	return fmt.Errorf("control: listen %q is not on the tailnet (allowed: loopback, %s)", addr, strings.Join(defaultTailnetCIDRs, ", "))
+}
+
+// BuildSystemdUnit renders a hardened systemd unit for the 102 control plane.
+// The Headscale API key never appears here: only the env-file path and the
+// env var NAME are written, and the unit is expected to be installed 0600.
+func BuildSystemdUnit(cfg ControlDeployConfig) (string, error) {
+	if strings.TrimSpace(cfg.Binary) == "" {
+		return "", errors.New("control deploy: binary path is required")
+	}
+	if strings.TrimSpace(cfg.User) == "" || strings.TrimSpace(cfg.Group) == "" {
+		return "", errors.New("control deploy: user and group are required")
+	}
+	if strings.TrimSpace(cfg.Listen) == "" {
+		return "", errors.New("control deploy: listen address is required")
+	}
+	if err := ValidateListenAddress(cfg.Listen, nil); err != nil {
+		return "", fmt.Errorf("control deploy: %w", err)
+	}
+	if strings.TrimSpace(cfg.Store) == "" {
+		return "", errors.New("control deploy: store path is required")
+	}
+	u, err := url.Parse(cfg.HeadscaleURL)
+	if err != nil || u.Host == "" {
+		return "", errors.New("control deploy: headscale URL is invalid")
+	}
+	if u.Scheme != "https" {
+		return "", errors.New("control deploy: headscale URL must be HTTPS")
+	}
+	if strings.TrimSpace(cfg.TLSCert) == "" || strings.TrimSpace(cfg.TLSKey) == "" {
+		return "", errors.New("control deploy: TLS cert and key are required")
+	}
+	if strings.TrimSpace(cfg.EnvFile) == "" {
+		return "", errors.New("control deploy: env file path is required")
+	}
+	if strings.TrimSpace(cfg.APIKeyEnv) == "" {
+		return "", errors.New("control deploy: api-key-env is required")
+	}
+	storeDir := filepath.Dir(cfg.Store)
+	var b strings.Builder
+	b.WriteString("[Unit]\n")
+	b.WriteString("Description=OutboundAll v2 Control API (102 enrollment)\n")
+	b.WriteString("After=network-online.target\n")
+	b.WriteString("Wants=network-online.target\n\n")
+	b.WriteString("[Service]\n")
+	b.WriteString("Type=simple\n")
+	fmt.Fprintf(&b, "User=%s\nGroup=%s\n", cfg.User, cfg.Group)
+	fmt.Fprintf(&b, "EnvironmentFile=%s\n", cfg.EnvFile)
+	fmt.Fprintf(&b, "ExecStart=%s v2 control serve --listen %s --store %s --headscale-url %s --api-key-env %s --tls-cert %s --tls-key %s\n",
+		cfg.Binary, cfg.Listen, cfg.Store, cfg.HeadscaleURL, cfg.APIKeyEnv, cfg.TLSCert, cfg.TLSKey)
+	b.WriteString("NoNewPrivileges=true\n")
+	b.WriteString("ProtectSystem=strict\n")
+	b.WriteString("ProtectHome=true\n")
+	b.WriteString("PrivateTmp=true\n")
+	b.WriteString("ProtectKernelTunables=true\n")
+	b.WriteString("ProtectKernelModules=true\n")
+	b.WriteString("ProtectControlGroups=true\n")
+	b.WriteString("RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\n")
+	b.WriteString("RestrictNamespaces=true\n")
+	b.WriteString("LockPersonality=true\n")
+	b.WriteString("MemoryDenyWriteExecute=true\n")
+	b.WriteString("UMask=0077\n")
+	b.WriteString("Restart=on-failure\n")
+	b.WriteString("RestartSec=5s\n")
+	fmt.Fprintf(&b, "ReadWritePaths=%s\n", storeDir)
+	b.WriteString("\n[Install]\n")
+	b.WriteString("WantedBy=multi-user.target\n")
+	return b.String(), nil
+}

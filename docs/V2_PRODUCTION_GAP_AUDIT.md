@@ -439,3 +439,27 @@ contained used state with no key material.
 
 Still NOT IMPLEMENTED: 102 systemd deployment, tailnet-only exposure, and
 admin-surface authentication.
+
+## Progress log — 102 deployment unit and tailnet-only listen (2026-12-10)
+
+Red-first additions for the control-plane deployment:
+
+- `ValidateListenAddress`: loopback or tailnet prefixes only; rejects
+  `0.0.0.0`, `[::]`, public IPs and bad host:port before binding. The
+  first revert was masked by the CIDR fallback; the test was strengthened
+  to require the "all interfaces" rule specifically, then produced the
+  assertion red.
+- `BuildSystemdUnit`: hardened unit (NoNewPrivileges, ProtectSystem=strict,
+  ProtectHome, PrivateTmp, ProtectKernel*, RestrictAddressFamilies,
+  RestrictNamespaces, LockPersonality, MemoryDenyWriteExecute, UMask=0077,
+  Restart=on-failure, ReadWritePaths=store dir), EnvFile + env NAME only,
+  no key material; golden-tested against
+  `internal/control/v2/testdata/outboundall-control.service` (909 bytes);
+  `systemd-analyze verify` parses it.
+- `v2 control serve` now enforces the same tailnet-only listen policy in
+  its config validation (public-listen case added to the CLI tests).
+- `docs/V2_CONTROL_DEPLOY_102.md`: manual install steps for 102 (user,
+  dirs, TLS, env file 0600, unit install, verify from tailnet, invite).
+
+Still UNVERIFIED: actually installing the unit on the 102 host; admin
+invite creation remains a local CLI (no network authn).

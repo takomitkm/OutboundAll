@@ -1,0 +1,29 @@
+[Unit]
+Description=OutboundAll v2 Control API (102 enrollment)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=outboundall
+Group=outboundall
+EnvironmentFile=/etc/outboundall/control.env
+ExecStart=/usr/local/bin/outboundall v2 control serve --listen 100.64.0.10:18443 --store /var/lib/outboundall/control.json --headscale-url https://headscale.example.com --api-key-env OUTBOUNDALL_HEADSCALE_API_KEY --tls-cert /etc/outboundall/tls/cert.pem --tls-key /etc/outboundall/tls/key.pem
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+UMask=0077
+Restart=on-failure
+RestartSec=5s
+ReadWritePaths=/var/lib/outboundall
+
+[Install]
+WantedBy=multi-user.target
