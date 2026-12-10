@@ -294,3 +294,39 @@ CI gates now: gofmt + vet + test (ubuntu/windows) → race + govulncheck
 (newly added, @latest) + fuzz smoke + named v2 suites + TLC model check
 (download of pinned tla2tools v1.8.0). Workflow prechecked with
 `scripts/precheck_workflows.py` (21 run blocks PASS).
+
+## Progress log — Phase 10.2 real Windows E2E (2026-12-10)
+
+First real end-to-end single-Node run (full record:
+`docs/V2_E2E_PHASE10_WINDOWS.md`): standard Windows user, portable
+Win32-OpenSSH 10.4p1, Headscale v0.29.7 in WSL with embedded DERP over
+TLS (self-signed cert trusted at user level), tsnet node 100.64.0.5,
+official tailscale 1.106.4 client in userspace/SOCKS5 mode as the
+controller, SSH User CA certificates, ML-KEM KEX.
+
+PASS: V2 NODE READY; DERP path (`pong via DERP(local) 2ms`); exec+PTY;
+CA cert auth (`Accepted publickey ... ED25519-CERT`); user revocation
+(closed=1, active=0, audit, persisted, denied reconnect, survives
+restart); graceful stop exits the process and frees the port without
+sshd orphans; restart recovery reuses tsnet state (same IP);
+installer dry-run purity.
+
+The run found and the same commit (`4463d54`) fixed six defects that
+made `v2 node run` unusable on Windows: dropped Transport in
+canonicalTo, single-backslash pipe prefix, net.FileListener on pipe
+handles, per-user-only pipe names (stale node answered stop for a new
+one), IPC stop not exiting the process, and backslash paths in
+generated sshd_config (AuthorizedPrincipalsFile unreadable).
+Red-first tests added where testable; Windows-only pipe round-trip test
+runs in the windows-latest CI leg.
+
+Known gaps (documented in the E2E doc and acceptance report): denied
+reconnect TCP stays open until client timeout (fail closed, no session;
+robustness gap), installer auto-enrollment NOT IMPLEMENTED, controller
+CLI not used as the data path, hybrid WireGuard evidence not captured,
+multi-user/multi-B/outage scenarios not run, Headscale v0.29.7 vs the
+required v0.29.8+.
+
+`docs/V2_FINAL_ACCEPTANCE.md` now carries the Phase 10.4 acceptance
+report: status stays Production NO-GO with an explicit list of the eight
+open NO-GO items.

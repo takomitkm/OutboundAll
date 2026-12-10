@@ -1,0 +1,122 @@
+# OutboundAll v2 — Production Acceptance Report
+
+Status: **Production NO-GO** (see the NO-GO list at the end). No security
+acceptance criterion was lowered to reach a GO.
+
+Status classes (task book §10.4):
+
+- **PASS** — real end-to-end evidence (host/process-level, not only unit).
+- **PASS(unit)** — unit/integration tests.
+- **PASS(model)** — TLC model check.
+- **UNVERIFIED** — insufficient evidence.
+- **BLOCKED** — environmental.
+- **NOT IMPLEMENTED** — the capability does not exist yet.
+
+Evidence references: `docs/V2_E2E_PHASE10_WINDOWS.md` (real single-Node run,
+2026-12-10), `formal/TLC-OutboundAllV2.log`, `docs/V2_TRANSPORT_LADDER_STATUS.md`,
+CI run 48526141196 (all jobs green), and the unit suites named below.
+
+## 1. Identity and authorization
+
+| Item | Status | Evidence |
+|---|---|---|
+| Typed identity separation (StableID / NodeKey / UserID / LoginName) | PASS(unit) | `internal/identity/v2` |
+| User-level v3 registry as the authorization source (fail closed, PQ cap floor) | PASS(unit) | `internal/authorize/v3` tests |
+| Bridge authorizes through the same v3 registry that revocation mutates (S1/S7) | PASS (real E2E) + PASS(unit) | `AuthorizeFor`; E2E user revocation closed the session and denied reconnects; `TestBridgeAuthorizeUsesUserLevelRevocation` |
+| Device revocation closes only that device's sessions | PASS(unit) | `TestDeviceRevokeDoesNotAffectSibling`, `TestDoubleRevokeIsSafe` |
+| User revocation closes all of that user's sessions at the linearization point | PASS (real E2E) + PASS(model) | `closed=1`, `active=0`, audit line; `UserRevocationClosesAllUserSessions` (TLC) |
+| Node revocation / uninstall scoped to one Node | PASS(unit) | `internal/revoke` tests; real Headscale client is injected as nil in the CLI → the op fails explicitly |
+| Headscale-node revocation via the management API | NOT IMPLEMENTED | the Headscale client is supplied by the Control API phase; nil today |
+
+## 2. SSH User CA
+
+| Item | Status | Evidence |
+|---|---|---|
+| CA issue/renew with revocation checks, TTL bounds, audit | PASS(unit) | `internal/sshca` |
+| Windows OpenSSH certificate login (`TrustedUserCAKeys` + principals, ACL hardening) | PASS (real E2E) | `Accepted publickey ... ED25519-CERT ... ID e2e-b1-1`; `Certificate does not contain an authorized principal` was a *path-escaping* defect, fixed |
+| CA file ACL hardening before sshd start | PASS (real E2E) | `HardenCAFiles` + real login |
+| KRL revocation | NOT IMPLEMENTED (optional; revocation is via CA policy/admission) |
+
+## 3. Control API / enrollment / discovery
+
+| Item | Status | Evidence |
+|---|---|---|
+| One-time, hashed, user-bound invite token (single use, expiry, revoke) | PASS(unit) | `internal/control/v2` (red-green shown in the audit log) |
+| Node catalog separated from the Headscale DB, strict host-key pins | PASS(unit) | same |
+| Controller discovery filtered by verified user, PQ policy copied | PASS(unit) | same |
+| Persistent control store | NOT IMPLEMENTED | in-memory service |
+| Headscale HTTP enrollment automation | NOT IMPLEMENTED | manual PreAuthKey flow used |
+| Node catalog auto-report | NOT IMPLEMENTED | |
+| `--discover` writing/refreshing the machine cache | NOT IMPLEMENTED | |
+| Short-lived manual enrollment | PASS (real E2E) | one-time 24 h key, env var only |
+
+## 4. Node IPC and revocation control
+
+| Item | Status | Evidence |
+|---|---|---|
+| Protected IPC (Windows named pipe DACL current SID; Linux UDS 0600 + peer UID) | PASS(unit) | `internal/node/v2/ipc` |
+| Windows named pipe: create, round trip, per-data-dir scoping | PASS (real E2E) + Windows round-trip test | status/stop/revoke over the pipe; `TestNamedPipeRoundTrip`, `TestNodeIPCNameIsPerDataDir` |
+| `v2 node status/logs/stop/uninstall` CLI | PASS (real E2E for status/stop; unit for logs/uninstall) | E2E: stop acked in 0.36 s, process exited, port freed, no sshd orphan |
+| `v2 access revoke-user` over IPC | PASS (real E2E) | `closed_sessions=1`, audit, persisted |
+| Second Windows user isolation on one machine | UNVERIFIED | not run (needs a second interactive logon); pipe name is per-user + per-data-dir by construction and unit-tested |
+
+## 5. Installer and autostart
+
+| Item | Status | Evidence |
+|---|---|---|
+| Plan/apply/verify/rollback, SHA-256 bootstrap gate, port reservation, injection-proof verification hook | PASS(unit) | `internal/installer/v2` |
+| Dry-run writes nothing | PASS (real Windows binary) | fixed `7d8b70d`; `TestDryRunPlanWritesNothing` |
+| HKCU Run autostart generation/validation (no admin, no UAC) | PASS(unit) | `BuildAutostartCommand`/`ValidateAutostartSpec` |
+| Real one-line install with hosted HTTPS + signature | NOT IMPLEMENTED | no hosted bootstrap; manual config used |
+| Real autostart install/restart-on-logon | UNVERIFIED | not exercised (installer path not used end-to-end) |
+
+## 6. Transport ladder and PQ
+
+| Item | Status | Evidence |
+|---|---|---|
+| Tier 1 (tailnet direct/DERP) and Tier 3 (delay relay over tailnet), Tier 2 retired | PASS (prior E2E, ladder doc) | `V2_TRANSPORT_LADDER_STATUS.md`; `ssh-reverse` rejected |
+| Signed path reports/decisions, arbiter with hysteresis | PASS(unit) + PASS(model) | `internal/transport/v2` tests; TLC path-gate invariants |
+| Real DERP path in this E2E | PASS | `pong ... via DERP(local)`; traffic went over DERP (direct not established) |
+| PQ-only SSH KEX on the Node leg | PASS (real E2E) | `kex: algorithm: mlkem768x25519-sha256`; sshd effective `KexAlgorithms` gated |
+| Hybrid WireGuard handshake evidence (both ends) | UNVERIFIED | `PQ-WIREGUARD evidence=""` in this run |
+| Below-capability negative test | PASS(unit) | `ErrCapTooOld` paths |
+| Headscale/DERP outage recovery E2E | UNVERIFIED | not run |
+
+## 7. Formal model and CI
+
+| Item | Status | Evidence |
+|---|---|---|
+| TLA+ model: lifecycle, admission caps, device revocation | PASS(model) | previous TLC run |
+| TLA+ model: user-level grant/revocation (`NoUnauthorizedUserAccess`, `NoNewSessionAfterUserRevocation`, `UserRevocationClosesAllUserSessions`, `NoDeviceIdentityConfusion`) | PASS(model) | TLC 2.19: 2,201,137 generated / 212,976 distinct / depth 23 / no error / exit 0 (`formal/TLC-OutboundAllV2.log`) |
+| CI: gofmt, vet, test (ubuntu+windows), race, govulncheck, fuzz smoke, named v2 suites, TLC, build matrix (6 targets) | PASS | run 48526141196 all jobs success; govulncheck added this phase |
+| Coverage boundary of the model | documented | `formal/README.md` (3 task-book invariant names are implementation-level; CA/protocol/timing are out of model scope) |
+
+## 8. Real Windows E2E (single Node) — summary
+
+PASS: standard user, no UAC, portable OpenSSH 10.4p1, Headscale enrollment
+(short-lived key, env var only), tsnet, bridge, user-level authorization,
+SSH User CA, exec, PTY, user revocation (close + deny + audit + persistence),
+graceful stop with process-tree cleanup, restart recovery with state reuse,
+dry-run purity.
+
+Not PASS in this run: one-line installer + enrollment integration
+(NOT IMPLEMENTED), OutboundAll controller CLI as the data path (UNVERIFIED;
+official Tailscale client used), hybrid WireGuard evidence (UNVERIFIED),
+multi-user / multi-B / outage scenarios (UNVERIFIED), denied-reconnect TCP is
+not reset promptly (robustness gap; no session, fail closed).
+
+## Production NO-GO list
+
+1. One-line installer with hosted, signature-verified bootstrap and automatic
+   Control API enrollment — NOT IMPLEMENTED.
+2. Durable Control API store and Headscale HTTP automation — NOT IMPLEMENTED.
+3. Multi-user same-host isolation E2E — UNVERIFIED.
+4. Multi-B device E2E (B2/B3, re-login, partial revocation) — UNVERIFIED.
+5. Headscale/DERP outage and recovery E2E — UNVERIFIED.
+6. Dual-end hybrid WireGuard handshake evidence (PQ acceptance §10.3) —
+   UNVERIFIED.
+7. Headscale version floor v0.29.8+ — this run used v0.29.7 (deviation).
+8. Phase 11 documentation sync (the listed manuals are not all updated) —
+   PARTIAL.
+
+Until these close, the status stays **Production NO-GO**.
