@@ -56,12 +56,14 @@ func usage() error {
 	fmt.Print(`OutboundAll -- reverse SSH access for NAT-ed, admin-less machines
 
   OutboundAll node install [--mode temporary|persistent] [--credential FILE] [--relay USER@HOST:PORT] [--name NAME] [--openssh-zip FILE]
-  OutboundAll node run | status | stop | uninstall | logs [channel]
-  OutboundAll controller init | list | status | anchors <node> | shell <node> | sftp <node> | exec <node> <command...>
+  OutboundAll node run | status | stop | uninstall | logs [channel] | keys [sync]
+  OutboundAll controller init | list | status | anchors <node> | shell <node> [--user NAME] | sftp <node> | exec <node> <command...>
   OutboundAll relay init [--advertise HOST:PORT] [--relay-user USER] | list | inspect <name> | revoke <name> | purge <name> | ports | audit [--last N]
+  OutboundAll relay invite create [--ttl DURATION] [--uses N] [--prefix NAME] [--install-url URL] | list | revoke <id>
+  OutboundAll relay controller-keys sync | list | add <name> <pub-line> | remove <fingerprint>
   OutboundAll relay credentials issue <name> [--manager-pub FILE] [--ttl-hours N] | revoke <id>
   OutboundAll relay migrate-legacy [LEGACY-DIR]   (idempotent: re-registers surviving AK lines)
-  OutboundAll relay-helper --port <p> tunnel | --credential <id> enroll   (internal forced command)
+  OutboundAll relay-helper --port <p> tunnel | --credential <id> enroll | --invite <id> redeem | service   (internal forced commands)
   OutboundAll autostart install | uninstall | status       (user scope, no admin)
   OutboundAll service install | uninstall | status --scope system   (OPTIONAL, needs root, never default)
   OutboundAll migrate --from-legacy [--legacy-dir DIR]

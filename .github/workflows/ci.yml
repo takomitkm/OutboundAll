@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [go-refactor, main, feat/tryacquire-lock, feat/controller-sftp, feat/credential-ttl-audit]
+    branches: [go-refactor, main, feat/tryacquire-lock, feat/controller-sftp, feat/credential-ttl-audit, feat/windows-one-line-enrollment]
   pull_request:
   workflow_dispatch:
 

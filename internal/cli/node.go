@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -18,8 +23,10 @@ import (
 	"github.com/takomitkm/outboundall/internal/crypto"
 	"github.com/takomitkm/outboundall/internal/errs"
 	"github.com/takomitkm/outboundall/internal/identity"
+	"github.com/takomitkm/outboundall/internal/lockfile"
 	"github.com/takomitkm/outboundall/internal/openssh"
 	"github.com/takomitkm/outboundall/internal/platform"
+	"github.com/takomitkm/outboundall/internal/relay"
 	"github.com/takomitkm/outboundall/internal/supervisor"
 )
 
@@ -56,6 +63,7 @@ type credentialDoc struct {
 	CredentialVersion    int    `json:"credential_version"`
 	NodeName             string `json:"node_name"`
 	PrivateKeyOpenSSHB64 string `json:"private_key_openssh_b64"`
+	PrivateKeyOpenSSH    string `json:"private_key_openssh,omitempty"`
 	ManagerPubkey        string `json:"manager_pubkey"`
 	ExpiresAt            string `json:"expires_at"`
 	PortsSSH             int    `json:"ports_ssh,omitempty"`
@@ -83,6 +91,8 @@ func runNodeImpl(args []string) error {
 		return nodeUninstall(np)
 	case "logs":
 		return nodeLogs(np, args[1:])
+	case "keys":
+		return nodeSyncKeys(np, args[1:])
 	default:
 		return fmt.Errorf("%w: unknown node subcommand %q", errs.ErrUsage, args[0])
 	}
@@ -95,42 +105,32 @@ func nodeInstall(np nodePaths, args []string) error {
 	relayStr := fs.String("relay", "user@10.101.54.192:18322", "user@host:port")
 	name := fs.String("name", "", "node name (defaults to credential's node_name)")
 	opensshSrc := fs.String("openssh-zip", "", "local OpenSSH-Win64.zip path (Windows; skips download)")
+	baseURL := fs.String("base-url", "", "relay base URL for one-command enrollment")
+	inviteID := fs.String("invite", "", "invitation id")
+	token := fs.String("token", "", "one-time invitation token")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *mode != "persistent" && *mode != "temporary" {
 		return fmt.Errorf("%w: --mode must be persistent or temporary", errs.ErrUsage)
 	}
-	cred, err := loadCredential(*credPath)
-	if err != nil {
-		return err
-	}
-	nodeName := *name
-	if nodeName == "" {
-		nodeName = cred.NodeName
-	}
-	if nodeName == "" {
-		return fmt.Errorf("%w: node name missing (pass --name)", errs.ErrUsage)
-	}
 
-	relayAddr, relayPort, relayUser := parseRelay(*relayStr, cred)
-
-	// 1) data dirs
+	// 1) data dirs must exist before key generation
 	for _, d := range []string{np.Data, np.Keys, np.Logs, np.State, np.OpenSSH} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
 	}
 
-	// 2) portable OpenSSH (Windows needs it; unix uses the system binaries but we
-	//    still record the paths in config)
+	// 2) portable OpenSSH (Windows needs it; unix uses system binaries). This
+	//    package also provides ssh-keygen for the host key.
 	sshExe, sshdExe := "", ""
 	if runtimeIsWindows() {
 		zip := *opensshSrc
 		if zip == "" {
 			zip = filepath.Join(np.OpenSSH, "OpenSSH-Win64.zip")
 		}
-		if err := openssh.EnsureWindowsPackage(np.OpenSSH, zip, cred); err != nil {
+		if err := openssh.EnsureWindowsPackage(np.OpenSSH, zip, nil); err != nil {
 			return fmt.Errorf("openssh package: %w", err)
 		}
 		sshExe = filepath.Join(np.OpenSSH, "OpenSSH-Win64", "ssh.exe")
@@ -139,7 +139,6 @@ func nodeInstall(np nodePaths, args []string) error {
 		sshExe = "/usr/bin/ssh"
 		sshdExe = "/usr/sbin/sshd"
 		if _, err := os.Stat(sshdExe); err != nil {
-			// conservative fallbacks
 			for _, cand := range []string{"/usr/sbin/sshd", "/usr/bin/sshd"} {
 				if _, e := os.Stat(cand); e == nil {
 					sshdExe = cand
@@ -159,7 +158,7 @@ func nodeInstall(np nodePaths, args []string) error {
 	if raw, err := os.ReadFile(tunnelKey); err == nil && len(raw) > 0 {
 		tunnelPubLine = pubOf(tunnelKey, sshExe)
 	} else {
-		kp, kerr := crypto.Generate("OutboundAll-node-" + nodeName)
+		kp, kerr := crypto.Generate("OutboundAll-node")
 		if kerr != nil {
 			return kerr
 		}
@@ -175,14 +174,42 @@ func nodeInstall(np nodePaths, args []string) error {
 		return err
 	}
 
-	// 9b) enroll: submit the tunnel PUBLIC key through the credential's forced
-	// command (PROTOCOL §1 step 2). The credential private key lives only in the
-	// credential file; it is deleted right after this one-shot use.
-	if cred.PrivateKeyOpenSSHB64 != "" {
+	// 4) enrollment: HTTP invite (one-command) or legacy credential (compat)
+	var cred *credentialDoc
+	if *credPath != "" {
+		var err error
+		cred, err = loadCredential(*credPath)
+		if err != nil {
+			return err
+		}
+	} else if *baseURL != "" && *inviteID != "" && *token != "" {
+		var err error
+		cred, err = enrollOverHTTP(*baseURL, *inviteID, *token, *name, tunnelPubLine)
+		if err != nil {
+			return err
+		}
+	} else {
+		return fmt.Errorf("%w: node install needs --credential, or --base-url/--invite/--token", errs.ErrUsage)
+	}
+	nodeName := *name
+	if nodeName == "" {
+		nodeName = cred.NodeName
+	}
+	if nodeName == "" {
+		return fmt.Errorf("%w: node name missing (pass --name)", errs.ErrUsage)
+	}
+	relayAddr, relayPort, relayUser := parseRelay(*relayStr, cred)
+
+	// 5) legacy forced-command enrollment (only when a credential key is present)
+	if cred.PrivateKeyOpenSSHB64 != "" || cred.PrivateKeyOpenSSH != "" {
 		credKey := filepath.Join(np.State, "cred-use.key")
-		raw, derr := base64.StdEncoding.DecodeString(cred.PrivateKeyOpenSSHB64)
-		if derr != nil {
-			return fmt.Errorf("credential key: %w", derr)
+		raw := []byte(cred.PrivateKeyOpenSSH)
+		if cred.PrivateKeyOpenSSHB64 != "" {
+			decoded, derr := base64.StdEncoding.DecodeString(cred.PrivateKeyOpenSSHB64)
+			if derr != nil {
+				return fmt.Errorf("credential key: %w", derr)
+			}
+			raw = decoded
 		}
 		if err := os.WriteFile(credKey, raw, 0o600); err != nil {
 			return err
@@ -201,10 +228,10 @@ func nodeInstall(np nodePaths, args []string) error {
 		fmt.Println("ENROLL     = tunnel pubkey bound to " + nodeName)
 	}
 
-	// 4) authorized_keys for THIS node's sshd: the controller management key
+	// 6) node authorized_keys: legacy manager key plus synced controller keys
 	nodeAK := filepath.Join(np.Keys, "authorized_keys")
 	if cred.ManagerPubkey != "" && !fileContains(nodeAK, cred.ManagerPubkey) {
-		line := "no-agent-forwarding,no-X11-forwarding " + cred.ManagerPubkey + "\n"
+		line := "no-agent-forwarding,no-X11-forwarding,no-pty " + cred.ManagerPubkey + " " + relay.ControllerMarker + "\n"
 		if err := os.WriteFile(nodeAK, []byte(line), 0o600); err != nil {
 			return err
 		}
@@ -213,7 +240,7 @@ func nodeInstall(np nodePaths, args []string) error {
 		}
 	}
 
-	// 5) config
+	// 7) config with per-user local sshd port
 	cfg := config.Defaults()
 	cfg.Node.Name = nodeName
 	cfg.Node.Mode = *mode
@@ -223,7 +250,16 @@ func nodeInstall(np nodePaths, args []string) error {
 	cfg.Node.SSHD.AuthorizedKeys = rel(np.Data, nodeAK)
 	cfg.Node.SSHD.Log = rel(np.Data, np.SSHDLog)
 	cfg.Node.SSHD.PidFile = rel(np.Data, "state", "sshd.pid")
-	// channel remotes come from the enrollment (ports baked into the credential)
+	localPort, err := allocateLocalPort(cfg)
+	if err != nil {
+		return err
+	}
+	cfg.Node.SSHD.Listen = "127.0.0.1:" + itoaPort(localPort)
+	for i := range cfg.Node.Channels {
+		if cfg.Node.Channels[i].Name == "ssh" {
+			cfg.Node.Channels[i].Local = cfg.Node.SSHD.Listen
+		}
+	}
 	if err := applyEnrolledPorts(cfg, cred); err != nil {
 		return err
 	}
@@ -231,8 +267,11 @@ func nodeInstall(np nodePaths, args []string) error {
 	if err := config.Save(cfgPath, cfg); err != nil {
 		return err
 	}
+	if err := writeSSHDDConfig(np, cfg); err != nil {
+		return err
+	}
 
-	// 6) identity (hardware facts)
+	// 8) identity (hardware facts, including the Windows user name)
 	if err := writeIdentity(np.Identity); err != nil {
 		return err
 	}
@@ -308,6 +347,12 @@ func nodeRun(np nodePaths, args []string) error {
 			}
 		}
 	}
+	// controller-keys sync: best-effort at boot; failures never stop the tunnel.
+	go syncKeysLoop(ctx, np, sshExe, knownHosts, cfg)
+	// register hardware facts (including the Windows user) so the Relay registry
+	// can publish node_user to Controllers via `node-list`.
+	go registerIdentityLoop(ctx, np, sshExe, knownHosts, cfg)
+
 	return supervisor.Run(ctx, sshExe, np.TunnelLog, knownHosts, cfg, tunnels)
 }
 
@@ -374,6 +419,250 @@ func nodeLogs(np nodePaths, args []string) error {
 	return nil
 }
 
+// allocateLocalPort picks a loopback-only sshd port from 19022 upward. A
+// process-wide lock file in the shared Windows ProgramData directory keeps two
+// users on the same machine from choosing the same not-yet-started port. On
+// non-Windows hosts the per-user data directory is used (one node per user is
+// still the documented boundary).
+func allocateLocalPort(cfg *config.NodeConfig) (int, error) {
+	const base, top = 19022, 29122
+	if current := portNumberOf(cfg.Node.SSHD.Listen); current >= base && current <= top {
+		if freeLoopback(current) {
+			return current, nil
+		}
+	}
+	lockPath := localPortLockPath()
+	lk, err := lockfile.Acquire(lockPath)
+	if err != nil {
+		// Cross-user coordination is best-effort without admin rights; never block
+		// installation just because the shared lock location is not writable.
+		lk = nil
+	}
+	if lk != nil {
+		defer lk.Release()
+	}
+	for p := base; p <= top; p++ {
+		if !freeLoopback(p) {
+			continue
+		}
+		return p, nil
+	}
+	return 0, fmt.Errorf("no free loopback port in %d-%d", base, top)
+}
+
+func localPortLockPath() string {
+	if runtimeIsWindows() {
+		base := os.Getenv("PROGRAMDATA")
+		if base == "" {
+			base = filepath.Join(os.Getenv("SystemDrive")+"\\", "ProgramData")
+		}
+		return filepath.Join(base, "OutboundAll", "local-ports.lock")
+	}
+	return filepath.Join(platform.DataDir("node"), "state", "local-ports.lock")
+}
+
+func portNumberOf(addr string) int {
+	i := strings.LastIndex(addr, ":")
+	if i < 0 {
+		return 0
+	}
+	n := 0
+	for _, c := range addr[i+1:] {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+func freeLoopback(port int) bool {
+	ln, err := net.Listen("tcp", "127.0.0.1:"+itoaPort(port))
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
+}
+
+type httpEnrollResponse struct {
+	OK           bool   `json:"ok"`
+	Node         string `json:"node"`
+	RelayAddress string `json:"relay_address"`
+	RelayPort    int    `json:"relay_port"`
+	RelayUser    string `json:"relay_user"`
+	PortsSSH     int    `json:"ports_ssh"`
+	PortsApp     int    `json:"ports_app"`
+}
+
+// enrollOverHTTP redeems a one-time invitation and binds this node's tunnel
+// public key server-side. The token is sent exactly once; no credential file
+// or SSH key is needed on the joining machine.
+func enrollOverHTTP(baseURL, inviteID, token, requestedName, tunnelPub string) (*credentialDoc, error) {
+	base := strings.TrimRight(baseURL, "/")
+	payload := map[string]string{
+		"token": token, "invite_id": inviteID, "node_name": requestedName,
+		"tunnel_pubkey": tunnelPub,
+	}
+	if id := identityUserName(); id != "" {
+		payload["windows_user"] = id
+	}
+	if h, err := os.Hostname(); err == nil {
+		payload["hostname"] = h
+	}
+	raw, _ := json.Marshal(payload)
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Post(base+"/api/v1/enroll", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("enroll: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("enroll: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out httpEnrollResponse
+	if err := json.Unmarshal(body, &out); err != nil || !out.OK {
+		return nil, fmt.Errorf("enroll: bad response: %v", err)
+	}
+	return &credentialDoc{
+		NodeName: out.Node, PortsSSH: out.PortsSSH, PortsApp: out.PortsApp,
+		RelayAddress: out.RelayAddress, RelayPort: out.RelayPort, RelayUser: out.RelayUser,
+	}, nil
+}
+
+func identityUserName() string {
+	if u := os.Getenv("USERNAME"); u != "" {
+		return u
+	}
+	if u := os.Getenv("USER"); u != "" {
+		return u
+	}
+	return ""
+}
+
+// syncKeysLoop refreshes the authoritative controller key set from the relay.
+// A failed sync never overwrites the existing authorized_keys file.
+func syncKeysLoop(ctx context.Context, np nodePaths, sshExe, knownHosts string, cfg *config.NodeConfig) {
+	interval := 60 * time.Second
+	run := func() {
+		if err := nodeSyncKeysOnce(np, sshExe, knownHosts, cfg); err != nil {
+			fmt.Fprintln(os.Stderr, "controller-keys sync failed (keeping current keys):", err)
+		}
+	}
+	run()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
+}
+
+// registerIdentityLoop reports node hardware facts (uuid/macs/windows user)
+// through the tunnel key's restricted `register` command. The relay stores them
+// in the node record so Controller auto-discovery gets the correct node_user.
+func registerIdentityLoop(ctx context.Context, np nodePaths, sshExe, knownHosts string, cfg *config.NodeConfig) {
+	run := func() {
+		facts, err := collectIdentity()
+		if err != nil {
+			return
+		}
+		macs := strings.Join(facts.MACs, ",")
+		payload, _ := json.Marshal(map[string]string{
+			"uuid": facts.UUID, "macs": macs, "user": facts.User, "hostname": facts.Hostname,
+		})
+		cmd := exec.Command(sshExe,
+			"-p", itoaPort(cfg.Node.Relay.Port),
+			"-i", filepath.Join(np.Keys, "tunnel.key"),
+			"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+			"-o", "UserKnownHostsFile="+knownHosts,
+			cfg.Node.Relay.User+"@"+cfg.Node.Relay.Address,
+			"register "+string(payload))
+		_ = cmd.Run()
+	}
+	run()
+	ticker := time.NewTicker(30 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
+}
+
+func nodeSyncKeys(np nodePaths, args []string) error {
+	cfg, err := config.Load(np.Config)
+	if err != nil {
+		return err
+	}
+	sshExe := "/usr/bin/ssh"
+	if runtimeIsWindows() {
+		sshExe = filepath.Join(cfg.Node.SSHD.OpenSSHDir, "OpenSSH-Win64", "ssh.exe")
+	}
+	return nodeSyncKeysOnce(np, sshExe, filepath.Join(np.Data, "known_hosts"), cfg)
+}
+
+func nodeSyncKeysOnce(np nodePaths, sshExe, knownHosts string, cfg *config.NodeConfig) error {
+	cmd := exec.Command(sshExe,
+		"-p", itoaPort(cfg.Node.Relay.Port),
+		"-i", filepath.Join(np.Keys, "tunnel.key"),
+		"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+		"-o", "UserKnownHostsFile="+knownHosts,
+		cfg.Node.Relay.User+"@"+cfg.Node.Relay.Address,
+		relay.ControllerKeysCommand,
+	)
+	out, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		OK   bool                  `json:"ok"`
+		Keys []relay.ControllerKey `json:"keys"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil || !resp.OK {
+		return fmt.Errorf("invalid controller-keys response")
+	}
+	lines := make([]string, 0, len(resp.Keys))
+	for _, k := range resp.Keys {
+		pub, perr := crypto.ParsePublicKeyLine(k.PublicLine)
+		if perr != nil || pub.Fingerprint() != k.Fingerprint {
+			return fmt.Errorf("controller key fingerprint mismatch: %s", k.Fingerprint)
+		}
+		lines = append(lines, "no-agent-forwarding,no-X11-forwarding,no-pty "+k.PublicLine+" "+relay.ControllerMarker)
+	}
+	akPath := filepath.Join(np.Keys, "authorized_keys")
+	raw, rerr := os.ReadFile(akPath)
+	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		return rerr
+	}
+	entries := relay.Parse(string(raw))
+	entries = relay.UpsertController(entries, lines)
+	tmp := akPath + ".sync-tmp"
+	if err := os.WriteFile(tmp, []byte(renderWithTrailingNewline(entries)), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, akPath); err != nil {
+		return err
+	}
+	return platform.HardenFile(akPath)
+}
+
+func renderWithTrailingNewline(entries []relay.Entry) string {
+	body := relay.Render(entries)
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	return body
+}
+
 // --- helpers -------------------------------------------------------------
 
 func loadCredential(spec string) (*credentialDoc, error) {
@@ -391,7 +680,7 @@ func loadCredential(spec string) (*credentialDoc, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("credential json: %w", err)
 	}
-	if doc.NodeName == "" || doc.PrivateKeyOpenSSHB64 == "" {
+	if doc.NodeName == "" || (doc.PrivateKeyOpenSSHB64 == "" && doc.PrivateKeyOpenSSH == "") {
 		return nil, fmt.Errorf("%w: credential missing node_name/private_key", errs.ErrUsage)
 	}
 	return &doc, nil

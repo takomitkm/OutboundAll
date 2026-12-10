@@ -84,6 +84,12 @@ func runRelayImpl(args []string) error {
 		fmt.Println("managing system authorized_keys: " + akPath)
 		return nil
 
+	case "invite":
+		return runRelayInvite(store, akPath, helperBin, auditPath, args[1:])
+
+	case "controller-keys":
+		return runRelayControllerKeys(store, akPath, args[1:])
+
 	case "credentials":
 		if len(args) < 3 {
 			return fmt.Errorf("%w: credentials issue <name> [--manager-pub FILE] | credentials revoke <id>", errs.ErrUsage)
@@ -176,6 +182,24 @@ func runRelayImpl(args []string) error {
 		}
 		return relayPurge(store, akPath, auditPath, args[1])
 
+	case "serve":
+		fs := flag.NewFlagSet("relay serve", flag.ContinueOnError)
+		addr := fs.String("addr", "127.0.0.1:18080", "listen address (loopback by default; terminate TLS in a reverse proxy)")
+		install := fs.String("install-script", "", "path to install.ps1 served at /install.ps1")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		srv := &relay.HTTPServer{Store: store, AKPath: akPath, HelperPath: helperBin, Now: time.Now, LivePorts: func() []int { return livePorts() }}
+		if *install != "" {
+			raw, err := os.ReadFile(*install)
+			if err != nil {
+				return err
+			}
+			srv.InstallPS1 = raw
+		}
+		fmt.Println("invite server listening on " + *addr + " (put TLS in front; loopback only)")
+		return srv.Serve(*addr)
+
 	case "audit":
 		fs := flag.NewFlagSet("audit", flag.ContinueOnError)
 		last := fs.Int("last", 50, "show only the last N events")
@@ -204,6 +228,184 @@ func runRelayImpl(args []string) error {
 }
 
 const maxCredentialTTLHours = 8760 // one year: sanity bound for --ttl-hours
+
+func runRelayInvite(store *relay.Store, akPath, helperBin, auditPath string, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("%w: relay invite create|list|revoke", errs.ErrUsage)
+	}
+	switch args[0] {
+	case "create":
+		fs := flag.NewFlagSet("relay invite create", flag.ContinueOnError)
+		ttl := fs.Duration("ttl", 15*time.Minute, "invitation lifetime")
+		uses := fs.Int("uses", 1, "maximum redemptions")
+		prefix := fs.String("prefix", "node", "generated node name prefix")
+		installURL := fs.String("install-url", "", "base URL of install.ps1 (prints a one-line PowerShell command)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *ttl <= 0 || *ttl > 24*time.Hour || *uses < 1 || *uses > 100 {
+			return fmt.Errorf("%w: invalid --ttl/--uses", errs.ErrUsage)
+		}
+		id, token, err := store.CreateInvitation(*ttl, *uses, *prefix)
+		if err != nil {
+			return err
+		}
+		kp, err := crypto.Generate("OutboundAll-invite-" + id)
+		if err != nil {
+			return err
+		}
+		if err := appendAKLine(akPath, relay.InviteKeyLine(helperBin, id, kp.Public)); err != nil {
+			return err
+		}
+		if auditPath != "" {
+			_ = relay.AppendAudit(auditPath, relay.AuditEvent{
+				Event: "invite.create", Node: id,
+				Detail: fmt.Sprintf("ttl=%s uses=%d", *ttl, *uses),
+			})
+		}
+		fmt.Println("INVITE-ID   = " + id)
+		fmt.Println("TOKEN       = " + token)
+		fmt.Println("EXPIRES-IN  = " + (*ttl).String())
+		if *installURL != "" {
+			sep := "?"
+			if strings.Contains(*installURL, "?") {
+				sep = "&"
+			}
+			fmt.Println("POWERSHELL  = irm '" + *installURL + sep + "token=" + token + "&invite=" + id + "' | iex")
+		}
+		return nil
+	case "list":
+		r, err := store.Load()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%-22s %-10s %-6s %-24s %s\n", "ID", "USES", "STATE", "EXPIRES", "PREFIX")
+		for id, inv := range r.Invitations {
+			state := "active"
+			if inv.Revoked || inv.Uses >= inv.MaxUses {
+				state = "spent"
+			}
+			fmt.Printf("%-22s %d/%d     %-10s %-24s %s\n", id, inv.Uses, inv.MaxUses, state, inv.ExpiresAt, inv.NodePrefix)
+		}
+		return nil
+	case "revoke":
+		if len(args) < 2 {
+			return fmt.Errorf("%w: relay invite revoke <id>", errs.ErrUsage)
+		}
+		raw, err := os.ReadFile(akPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		entries := relay.Parse(string(raw))
+		kept := make([]relay.Entry, 0, len(entries))
+		for _, e := range entries {
+			if strings.Contains(e.Raw, "OutboundAll-invite-"+args[1]) {
+				continue
+			}
+			kept = append(kept, e)
+		}
+		if err := relay.WriteWithBackup(akPath, relay.Render(kept)); err != nil {
+			return err
+		}
+		return store.WithLock(func(r *relay.Registry) error {
+			if inv := r.Invitations[args[1]]; inv != nil {
+				inv.Revoked = true
+			}
+			return nil
+		})
+	default:
+		return fmt.Errorf("%w: unknown invite verb %q", errs.ErrUsage, args[0])
+	}
+}
+
+func runRelayControllerKeys(store *relay.Store, akPath string, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("%w: relay controller-keys sync|list|add|remove", errs.ErrUsage)
+	}
+	switch args[0] {
+	case "sync":
+		raw, err := os.ReadFile(akPath)
+		if err != nil {
+			return err
+		}
+		keys := relay.ControllerPublicKeys(string(raw))
+		err = store.WithLock(func(r *relay.Registry) error {
+			next := map[string]*relay.ControllerKey{}
+			now := time.Now().UTC().Format(time.RFC3339)
+			for _, k := range keys {
+				old := r.ControllerKeys[k.Fingerprint]
+				if old != nil && old.Source == "admin" {
+					next[k.Fingerprint] = old
+					continue
+				}
+				k.AddedAt = now
+				next[k.Fingerprint] = &k
+			}
+			for fp, k := range r.ControllerKeys {
+				if k.Source == "admin" {
+					if _, exists := next[fp]; !exists {
+						next[fp] = k
+					}
+				}
+			}
+			r.ControllerKeys = next
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("controller keys synced: %d authorized\n", len(keys))
+		return nil
+	case "list":
+		r, err := store.Load()
+		if err != nil {
+			return err
+		}
+		for fp, k := range r.ControllerKeys {
+			fmt.Printf("%s  %-16s %s\n", fp, k.Source, k.Comment)
+		}
+		return nil
+	case "add":
+		if len(args) < 3 {
+			return fmt.Errorf("%w: relay controller-keys add <name> <public-key-line>", errs.ErrUsage)
+		}
+		pub, err := crypto.ParsePublicKeyLine(args[2])
+		if err != nil {
+			return err
+		}
+		fp := pub.Fingerprint()
+		return store.WithLock(func(r *relay.Registry) error {
+			r.ControllerKeys[fp] = &relay.ControllerKey{
+				Fingerprint: fp, PublicLine: pub.Type + " " + base64.StdEncoding.EncodeToString(pub.Blob),
+				Comment: args[1], Source: "admin", AddedAt: time.Now().UTC().Format(time.RFC3339),
+			}
+			return nil
+		})
+	case "remove":
+		if len(args) < 2 {
+			return fmt.Errorf("%w: relay controller-keys remove <fingerprint>", errs.ErrUsage)
+		}
+		return store.WithLock(func(r *relay.Registry) error {
+			if k := r.ControllerKeys[args[1]]; k != nil && k.Source == "admin" {
+				k.Source = "admin-removed"
+			}
+			delete(r.ControllerKeys, args[1])
+			return nil
+		})
+	default:
+		return fmt.Errorf("%w: unknown controller-keys verb %q", errs.ErrUsage, args[0])
+	}
+}
+
+func appendAKLine(path, line string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	entries := relay.Parse(string(raw))
+	entries = append(entries, relay.Entry{Raw: line, Kind: "other"})
+	return relay.WriteWithBackup(path, relay.Render(entries))
+}
 
 func relayCredentialIssue(store *relay.Store, akPath, helperBin, auditPath, name string, managerPubPath string, ttl time.Duration) error {
 	kp, err := crypto.Generate("OutboundAll-credential")
@@ -431,6 +633,7 @@ func runRelayHelperImpl(args []string) error {
 	fs := flag.NewFlagSet("relay-helper", flag.ContinueOnError)
 	port := fs.Int("port", 0, "ssh port baked into the caller's authorized_keys line")
 	cred := fs.String("credential", "", "credential id baked into the caller's authorized_keys line")
+	invite := fs.String("invite", "", "invitation id baked into the caller's authorized_keys line")
 	akPath := fs.String("ak", "", "system authorized_keys path (defaults to ~/.ssh/authorized_keys)")
 	base := relayDataDir()
 	fs.StringVar(&base, "base", base, "relay data dir")
@@ -458,6 +661,12 @@ func runRelayHelperImpl(args []string) error {
 		verb = fs.Arg(0) // positional form: relay-helper enroll|tunnel ...
 	}
 	switch {
+	case *invite != "" || verb == "redeem":
+		out, code := h.RedeemInvite(*invite, original)
+		fmt.Print(out)
+		if code != 0 {
+			os.Exit(code)
+		}
 	case *cred != "" || verb == "enroll":
 		out, code := h.EnrollCommand(*cred, original)
 		fmt.Print(out)
@@ -472,8 +681,14 @@ func runRelayHelperImpl(args []string) error {
 		if code != 0 {
 			os.Exit(code)
 		}
+	case verb == "service":
+		out, code := h.ServiceCommand(original)
+		fmt.Print(out)
+		if code != 0 {
+			os.Exit(code)
+		}
 	default:
-		return fmt.Errorf("%w: relay-helper needs enroll --credential <id> | tunnel --port <p>", errs.ErrUsage)
+		return fmt.Errorf("%w: relay-helper needs enroll --credential <id> | tunnel --port <p> | redeem --invite <id> | service", errs.ErrUsage)
 	}
 	return nil
 }

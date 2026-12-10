@@ -21,15 +21,18 @@ import (
 )
 
 // OutboundAll-node-<name> / OutboundAll-credential-<id> markers live at end of comment.
+const ControllerMarker = "OutboundAll-controller"
+
 var (
 	nodeMarkerRe       = regexp.MustCompile(`OutboundAll-node-([a-z0-9-]+)$`)
 	credentialMarkerRe = regexp.MustCompile(`OutboundAll-credential-([a-z0-9-]+)$`)
+	controllerMarkerRe = regexp.MustCompile(`OutboundAll-controller$`)
 )
 
 // Entry is one authorized_keys line.
 type Entry struct {
 	Raw   string
-	Kind  string // "node" | "credential" | "other"
+	Kind  string // "node" | "credential" | "controller" | "other"
 	Name  string // node name or credential id (OutboundAll lines only)
 	Ports []int  // permitlisten ports (node lines)
 	KeyFP string // SHA256 fingerprint of the key body (OutboundAll lines)
@@ -87,6 +90,8 @@ func Parse(content string) []Entry {
 			e.Ports = permitListens(trimmed)
 		} else if m := credentialMarkerRe.FindStringSubmatch(kp.Comment); m != nil {
 			e.Kind, e.Name = "credential", m[1]
+		} else if controllerMarkerRe.MatchString(kp.Comment) {
+			e.Kind, e.Name = "controller", e.KeyFP
 		}
 		out = append(out, e)
 	}
@@ -227,6 +232,30 @@ func RemoveNode(entries []Entry, name string) ([]Entry, bool) {
 		out = append(out, e)
 	}
 	return out, removed
+}
+
+// ControllerLine renders one node-side controller authorization line.
+func ControllerLine(pub crypto.AuthorizedKey) string {
+	return "no-agent-forwarding,no-X11-forwarding,no-pty " + pub.Type + " " + b64Body(pub) + " " + ControllerMarker
+}
+
+// UpsertController replaces all controller-marked lines with the authoritative set.
+func UpsertController(entries []Entry, lines []string) []Entry {
+	out := make([]Entry, 0, len(entries)+len(lines))
+	for _, e := range entries {
+		if e.Kind == "controller" {
+			continue
+		}
+		out = append(out, e)
+	}
+	for _, line := range lines {
+		pub, ok := parseAKLine(line)
+		if !ok {
+			continue
+		}
+		out = append(out, Entry{Raw: line, Kind: "controller", Name: pub.Fingerprint(), KeyFP: pub.Fingerprint()})
+	}
+	return out
 }
 
 // RemoveCredential deletes a OutboundAll-credential-<id> line.

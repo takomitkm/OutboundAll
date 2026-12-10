@@ -25,6 +25,47 @@ var (
 	ErrCredentialBad    = errors.New("relay: enrollment credential invalid")
 	ErrCredentialUsed   = errors.New("relay: credential already used")
 	ErrCredentialExpiry = errors.New("relay: credential expired")
+	ErrInviteBad        = errors.New("relay: invitation invalid or spent")
+)
+
+// Invitation is a one-time, short-lived enrollment permit created by a relay
+// administrator. Only the SHA-256 of the high-entropy token is persisted: a
+// registry leak cannot be replayed as a node enrollment.
+type Invitation struct {
+	ID         string `json:"id"`
+	TokenHash  string `json:"token_hash"`
+	CreatedAt  string `json:"created_at"`
+	ExpiresAt  string `json:"expires_at"`
+	MaxUses    int    `json:"max_uses"`
+	Uses       int    `json:"uses"`
+	NodePrefix string `json:"node_prefix,omitempty"`
+	Revoked    bool   `json:"revoked,omitempty"`
+}
+
+// ControllerKey is one authorized controller public key in the Relay's
+// controller registry. Normal SSH user keys are opted in explicitly; tunnel,
+// credential and forced-command keys can never enter this set.
+type ControllerKey struct {
+	Fingerprint string `json:"fingerprint"`
+	PublicLine  string `json:"public_line"`
+	Comment     string `json:"comment,omitempty"`
+	Source      string `json:"source"` // admin | authorized_keys
+	AddedAt     string `json:"added_at,omitempty"`
+}
+
+// Discovery documents the Controller-facing helper endpoints. The final
+// username is intentionally separate from the relay SSH user.
+type Discovery struct {
+	RelayAddr     string `json:"relay_addr"`
+	RelayPort     int    `json:"relay_port"`
+	RelayUser     string `json:"relay_user"`
+	ControllerKey string `json:"controller_key_command"`
+	NodeList      string `json:"node_list_command"`
+}
+
+const (
+	ControllerKeysCommand = "controller-keys"
+	NodeListCommand       = "node-list"
 )
 
 type PortPool struct {
@@ -71,10 +112,13 @@ type Registry struct {
 	// AdvertiseUser is the SSH account on the relay that nodes dial. Both are
 	// configurable via `relay init --advertise/--relay-user` so a generic
 	// deployment does not depend on a specific hostname or account name.
-	Advertise     string                 `json:"advertise,omitempty"`
-	AdvertiseUser string                 `json:"advertise_user,omitempty"`
-	Nodes         map[string]*NodeRecord `json:"nodes"`
-	Credentials   map[string]*Credential `json:"credentials"`
+	Advertise      string                    `json:"advertise,omitempty"`
+	AdvertiseUser  string                    `json:"advertise_user,omitempty"`
+	Nodes          map[string]*NodeRecord    `json:"nodes"`
+	Credentials    map[string]*Credential    `json:"credentials"`
+	Invitations    map[string]*Invitation    `json:"invitations,omitempty"`
+	ControllerKeys map[string]*ControllerKey `json:"controller_keys,omitempty"`
+	Discovery      Discovery                 `json:"discovery,omitempty"`
 }
 
 // Store wraps a registry file with its lock. All mutations go through WithLock.
@@ -107,6 +151,12 @@ func (s *Store) Load() (*Registry, error) {
 	}
 	if r.Credentials == nil {
 		r.Credentials = map[string]*Credential{}
+	}
+	if r.Invitations == nil {
+		r.Invitations = map[string]*Invitation{}
+	}
+	if r.ControllerKeys == nil {
+		r.ControllerKeys = map[string]*ControllerKey{}
 	}
 	return &r, nil
 }
@@ -156,11 +206,23 @@ func (s *Store) WithLock(fn func(r *Registry) error) error {
 			return err
 		}
 		r = &Registry{
-			ConfigVersion: RegistryVersion,
-			PortPool:      PortPool{Base: 13440, Top: 13600},
-			Nodes:         map[string]*NodeRecord{},
-			Credentials:   map[string]*Credential{},
+			ConfigVersion:  RegistryVersion,
+			PortPool:       PortPool{Base: 13440, Top: 13600},
+			Nodes:          map[string]*NodeRecord{},
+			Credentials:    map[string]*Credential{},
+			Invitations:    map[string]*Invitation{},
+			ControllerKeys: map[string]*ControllerKey{},
+			Discovery: Discovery{
+				RelayAddr: "127.0.0.1", RelayPort: 22, RelayUser: "user",
+				ControllerKey: ControllerKeysCommand, NodeList: NodeListCommand,
+			},
 		}
+	}
+	if r.Invitations == nil {
+		r.Invitations = map[string]*Invitation{}
+	}
+	if r.ControllerKeys == nil {
+		r.ControllerKeys = map[string]*ControllerKey{}
 	}
 	if err := fn(r); err != nil {
 		return err
