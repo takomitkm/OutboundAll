@@ -154,3 +154,34 @@ func TestClassmateKeyIsJumpOnly(t *testing.T) {
 		t.Fatal("classmate key must keep port-forwarding for ProxyJump")
 	}
 }
+
+// TestParseBridgeCommand locks the only accepted bridge request shape.
+func TestParseBridgeCommand(t *testing.T) {
+	if n, err := ParseBridgeCommand("connect oa-1"); err != nil || n != "oa-1" {
+		t.Fatalf("connect oa-1: %q %v", n, err)
+	}
+	for _, bad := range []string{"", "connect", "shell oa", "connect a b", "connect ../x"} {
+		if _, err := ParseBridgeCommand(bad); err == nil {
+			t.Fatalf("must reject %q", bad)
+		}
+	}
+}
+
+// TestBuildBridgeMapOnlyActiveNodes locks that revoked/pending nodes are not
+// reachable through the password bridge.
+func TestBuildBridgeMapOnlyActiveNodes(t *testing.T) {
+	r := &Registry{
+		Nodes: map[string]*NodeRecord{
+			"a": {State: "active", Ports: Ports{SSH: 13441}, Hardware: Hardware{User: "takomi"}},
+			"b": {State: "revoked", Ports: Ports{SSH: 13443}},
+			"c": {State: "pending", Ports: Ports{SSH: 13445}},
+		},
+	}
+	m := BuildBridgeMap(r)
+	if len(m.Nodes) != 1 {
+		t.Fatalf("want 1 active node, got %+v", m.Nodes)
+	}
+	if m.Nodes["a"].Port != 13441 || m.Nodes["a"].User != "takomi" {
+		t.Fatalf("wrong bridge entry: %+v", m.Nodes["a"])
+	}
+}

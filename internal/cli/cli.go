@@ -56,12 +56,14 @@ func usage() error {
 	fmt.Print(`OutboundAll -- reverse SSH access for NAT-ed, admin-less machines
 
   OutboundAll node install [--mode temporary|persistent] [--credential FILE] [--relay USER@HOST:PORT] [--name NAME] [--openssh-zip FILE]
+  OutboundAll node up [--config FILE] [--relay URL --invite ID --token T]   (local start + print classmate command)
   OutboundAll node run | status | stop | uninstall | logs [channel] | keys [sync]
   OutboundAll controller init | list | status | anchors <node> | shell <node> [--user NAME] | sftp <node> | exec <node> <command...>
   OutboundAll relay init [--advertise HOST:PORT] [--relay-user USER] | list | inspect <name> | revoke <name> | purge <name> | ports | audit [--last N]
   OutboundAll relay invite create [--ttl DURATION] [--uses N] [--prefix NAME] [--install-url URL] | list | revoke <id>
   OutboundAll relay service-key init [--out DIR] [--append]   (dedicated shell-less service identity)
   OutboundAll relay classmate-key init [--out DIR] [--append]  (jump-only key for classmates; shell denied)
+  OutboundAll relay bridge-init --host H --password P [--port 18222] [--user oabridge]   (password bridge)
   OutboundAll relay controller-keys sync | list | add <name> <pub-line> | remove <fingerprint>
   OutboundAll relay credentials issue <name> [--manager-pub FILE] [--ttl-hours N] | revoke <id>
   OutboundAll relay serve [--addr HOST:PORT] [--install-script FILE] [--public-base-url URL]

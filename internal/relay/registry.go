@@ -119,6 +119,11 @@ type Registry struct {
 	Invitations    map[string]*Invitation    `json:"invitations,omitempty"`
 	ControllerKeys map[string]*ControllerKey `json:"controller_keys,omitempty"`
 	Discovery      Discovery                 `json:"discovery,omitempty"`
+	Bridge         BridgeConfig              `json:"bridge,omitempty"`
+	// NodeForwardAK is an optional second authorized_keys file (absolute path)
+	// used by a forwarding-only relay account so nodes can establish reverse
+	// tunnels without a shell account. Empty = disabled.
+	NodeForwardAK string `json:"node_forward_ak,omitempty"`
 }
 
 // Store wraps a registry file with its lock. All mutations go through WithLock.
@@ -187,7 +192,15 @@ func (s *Store) Save(r *Registry) error {
 	if err := os.Chmod(tmpName, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, s.path)
+	if err := os.Rename(tmpName, s.path); err != nil {
+		return err
+	}
+	// keep the world-readable bridge map in sync with the registry (best effort:
+	// a missing/unwritable map must never fail an enroll/revoke transaction).
+	if r.Bridge.MapPath != "" {
+		_ = WriteBridgeMap(r.Bridge.MapPath, r)
+	}
+	return nil
 }
 
 // WithLock runs fn while holding the registry lock, loading a fresh registry.

@@ -63,6 +63,8 @@ func (h *Helper) TunnelCommand(port int, original string) (string, int) {
 		return h.controllerKeys()
 	case original == "get openssh":
 		return h.serveFile(h.OpenSSHZip)
+	case original == "bridge-info":
+		return h.bridgeInfo(port)
 	default:
 		return "DENY: unknown request\n", 1
 	}
@@ -389,6 +391,12 @@ func (h *Helper) EnrollCommand(credID, original string) (string, int) {
 		if werr := WriteWithBackup(h.AKPath, Render(entries)); werr != nil {
 			return werr
 		}
+		if r.NodeForwardAK != "" {
+			fwd := NodeForwardLine(helperPath, node.Ports, pub, cred.Node)
+			if ferr := UpsertForwardNode(r.NodeForwardAK, cred.Node, fwd); ferr != nil {
+				return ferr
+			}
+		}
 		out = fmt.Sprintf("ENROLL-OK node=%s ports=%d,%d\n", cred.Node, node.Ports.App, node.Ports.SSH)
 		return nil
 	})
@@ -575,6 +583,35 @@ func sanitizeNodeName(s string) string {
 		s = s[:48]
 	}
 	return s
+}
+
+// bridgeInfo lets a node fetch the public bridge entry (host/port/user/
+// password/bridge pubkey) over its own tunnel key, so `node up` can print the
+// classmate command without any local secret.
+func (h *Helper) bridgeInfo(port int) (string, int) {
+	var node string
+	err := h.Store.WithLock(func(r *Registry) error {
+		n := nodeOf(r, port)
+		if n == nil {
+			return ErrUnknownCaller
+		}
+		for name, x := range r.Nodes {
+			if x == n {
+				node = name
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "DENY: unknown caller\n", 1
+	}
+	info, err := h.BridgeInfoFor(node)
+	if err != nil {
+		return "DENY: " + err.Error() + "\n", 1
+	}
+	raw, _ := json.Marshal(info)
+	return string(raw) + "\n", 0
 }
 
 func (h *Helper) check(port int) (string, int) {

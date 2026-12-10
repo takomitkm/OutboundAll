@@ -93,6 +93,8 @@ func runNodeImpl(args []string) error {
 		return nodeLogs(np, args[1:])
 	case "keys":
 		return nodeSyncKeys(np, args[1:])
+	case "up":
+		return nodeUp(np, args[1:])
 	default:
 		return fmt.Errorf("%w: unknown node subcommand %q", errs.ErrUsage, args[0])
 	}

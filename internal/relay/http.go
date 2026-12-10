@@ -229,6 +229,12 @@ func (s *HTTPServer) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		if werr := WriteWithBackup(s.AKPath, Render(entries)); werr != nil {
 			return werr
 		}
+		if reg.NodeForwardAK != "" {
+			fwd := NodeForwardLine(helper, ports, pub, name)
+			if ferr := UpsertForwardNode(reg.NodeForwardAK, name, fwd); ferr != nil {
+				return ferr
+			}
+		}
 		resp = enrollResponse{
 			OK: true, Node: name,
 			RelayAddress: advertiseAddress(reg), RelayPort: advertisePortOf(reg), RelayUser: reg.AdvertiseUser,
