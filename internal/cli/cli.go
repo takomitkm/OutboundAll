@@ -64,6 +64,7 @@ func usage() error {
   OutboundAll relay classmate-key init [--out DIR] [--append]  (jump-only key for classmates; shell denied)
   OutboundAll relay controller-keys sync | list | add <name> <pub-line> | remove <fingerprint>
   OutboundAll relay credentials issue <name> [--manager-pub FILE] [--ttl-hours N] | revoke <id>
+  OutboundAll relay serve [--addr HOST:PORT] [--install-script FILE] [--public-base-url URL]
   OutboundAll relay migrate-legacy [LEGACY-DIR]   (idempotent: re-registers surviving AK lines)
   OutboundAll relay-helper --port <p> tunnel | --credential <id> enroll | --invite <id> redeem | service   (internal forced commands)
   OutboundAll autostart install | uninstall | status       (user scope, no admin)

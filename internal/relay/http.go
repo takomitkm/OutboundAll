@@ -31,6 +31,11 @@ type HTTPServer struct {
 	Now        func() time.Time
 	// LivePorts returns ports currently bound on the relay (ss -ltn equivalent).
 	LivePorts func() []int
+	// PublicBaseURL, when set, is injected verbatim into install.ps1 instead of
+	// deriving scheme://Host from the request. Needed when a plain-TCP port
+	// mapping fronts the server (no TLS/X-Forwarded-Proto), where the derived
+	// URL would default to https and break enrollment.
+	PublicBaseURL string
 }
 
 type enrollRequest struct {
@@ -88,13 +93,16 @@ func (s *HTTPServer) handleInstall(w http.ResponseWriter, r *http.Request) {
 	// default to https so a one-time token is never sent over plaintext. Only
 	// a direct loopback request without the header is allowed to use http.
 	script := string(s.InstallPS1)
-	scheme := "https"
-	if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); fwd == "http" || fwd == "https" {
-		scheme = fwd
-	} else if r.TLS == nil && isLoopbackHost(r.Host) {
-		scheme = "http"
+	base := strings.TrimRight(s.PublicBaseURL, "/")
+	if base == "" {
+		scheme := "https"
+		if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); fwd == "http" || fwd == "https" {
+			scheme = fwd
+		} else if r.TLS == nil && isLoopbackHost(r.Host) {
+			scheme = "http"
+		}
+		base = scheme + "://" + r.Host
 	}
-	base := scheme + "://" + r.Host
 	script = strings.ReplaceAll(script, "__BASE_URL__", base)
 	script = strings.ReplaceAll(script, "__TOKEN__", token)
 	script = strings.ReplaceAll(script, "__INVITE__", inviteID)
