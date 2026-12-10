@@ -192,10 +192,11 @@ func runRelayImpl(args []string) error {
 		fs := flag.NewFlagSet("relay serve", flag.ContinueOnError)
 		addr := fs.String("addr", "127.0.0.1:18080", "listen address (loopback by default; terminate TLS in a reverse proxy)")
 		install := fs.String("install-script", "", "path to install.ps1 served at /install.ps1")
+		publicBase := fs.String("public-base-url", "", "external URL to inject into install.ps1 (e.g. http://10.101.54.192:18223); empty = derive from request")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		srv := &relay.HTTPServer{Store: store, AKPath: akPath, HelperPath: helperBin, Now: time.Now, LivePorts: func() []int { return livePorts() }}
+		srv := &relay.HTTPServer{Store: store, AKPath: akPath, HelperPath: helperBin, Now: time.Now, LivePorts: func() []int { return livePorts() }, PublicBaseURL: *publicBase}
 		if *install != "" {
 			raw, err := os.ReadFile(*install)
 			if err != nil {
