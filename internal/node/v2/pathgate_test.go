@@ -117,6 +117,11 @@ func TestRuntimePathGateFailsClosedOnChannelError(t *testing.T) {
 	sshd, _ := sshdBin(t)
 	c, _ := testConfig(t)
 	runner, ch := newTestRunner(t, v2transport.TierTailnet, v2transport.PQPass, "wg hybrid")
+	// Break the channel BEFORE the runner goroutine starts: every cycle must
+	// fail and the node must never obtain a valid path. (Writing it after
+	// startPathRunner raced with the runner's concurrent Submit — the race
+	// detector caught the test itself.)
+	ch.failAll = true
 	rt := &Runtime{cfg: Config{Config: c, SSHdExe: sshd, PathRunner: runner}}
 	if err := rt.startPathRunner(); err != nil {
 		t.Fatal(err)
@@ -133,9 +138,6 @@ func TestRuntimePathGateFailsClosedOnChannelError(t *testing.T) {
 			<-done
 		}
 	}()
-	// Break the channel after construction: every cycle must fail and the node
-	// must never obtain a valid path.
-	ch.failAll = true
 	time.Sleep(200 * time.Millisecond)
 	if tier, _, err := runner.ActiveTier(); err == nil {
 		t.Fatalf("expected no valid path, got tier %v", tier)
