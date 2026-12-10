@@ -274,9 +274,11 @@ invariant names are covered at the implementation level, not modeled
 `NoCertificateForUnauthorizedPrincipal` is SSH CA scope — covered by
 `internal/sshca` tests).
 
-Still open in Phase 10: CI hardening gates (gofmt/vet/race/govulncheck are
-already in ci.yml but the named-test wiring for new v3/IPC/installer suites
-needs review), real Windows/102 E2E, and the Production Acceptance Report.
+Still open in Phase 10: real Windows/102 E2E, and the Production
+Acceptance Report. (CI gate wiring resolved: gofmt/vet/race/govulncheck
+are in ci.yml; the new v3/IPC/installer/control/revoke/sshca suites are
+covered by the whole-repo `go test ./...` and `go test -race ./...`
+gates, so no per-suite named step is required.)
 
 ## Progress log — Phase 10 CI gate repair (2026-12-10)
 
