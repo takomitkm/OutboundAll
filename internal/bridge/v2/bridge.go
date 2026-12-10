@@ -468,6 +468,19 @@ func (b *Bridge) ActiveCount() int {
 	return len(b.active)
 }
 
+// ActivePeerIDs returns the stable IDs of peers with active sessions. It is
+// used by the Node status IPC to report active users without exposing session
+// internals.
+func (b *Bridge) ActivePeerIDs() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]string, 0, len(b.active))
+	for _, s := range b.active {
+		out = append(out, s.Peer.StableID)
+	}
+	return out
+}
+
 // AdmissionCount returns pending + active leases.
 func (b *Bridge) AdmissionCount() int {
 	b.mu.Lock()

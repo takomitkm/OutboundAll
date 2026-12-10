@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	authv3 "github.com/takomitkm/outboundall/internal/authorize/v3"
 	bridgev2 "github.com/takomitkm/outboundall/internal/bridge/v2"
 	cfgv2 "github.com/takomitkm/outboundall/internal/config/v2"
 	canonical "github.com/takomitkm/outboundall/internal/configv2"
@@ -79,22 +80,25 @@ type Config struct {
 	TailnetListen       func(network, addr string) (net.Listener, error) // injectable for tests
 	ProviderFactory     func(cfg *canonical.Config, logf func(string, ...any)) (*v2tailnet.Provider, error)
 	PathRunner          *v2transport.Runner        // optional transport control loop; gates admissions when set
+	AuthorizeV3         *authv3.Registry           // user-level authorization source
 	HybridSink          *probes.HybridEvidenceSink // captures tsnet hybrid-handshake log lines
 	Logf                func(format string, args ...any)
 	AfterSSHDConfigTest func()
 }
 
 type Runtime struct {
-	cfg        Config
-	mu         sync.Mutex
-	state      State
-	provider   *v2tailnet.Provider
-	bridge     *bridgev2.Bridge
-	sshd       *exec.Cmd
-	sshdDone   chan error // reaper result; only the reaper goroutine calls cmd.Wait
-	listener   net.Listener
-	pathCancel context.CancelFunc
-	pathDone   chan struct{}
+	cfg            Config
+	mu             sync.Mutex
+	state          State
+	provider       *v2tailnet.Provider
+	bridge         *bridgev2.Bridge
+	sshd           *exec.Cmd
+	sshdDone       chan error // reaper result; only the reaper goroutine calls cmd.Wait
+	listener       net.Listener
+	pathCancel     context.CancelFunc
+	pathDone       chan struct{}
+	lastError      error
+	lastPolicySync time.Time
 	// hooks for tests
 	AfterSSHDConfigTest func()
 }
@@ -194,6 +198,7 @@ func (r *Runtime) startPathRunner() error {
 func (r *Runtime) fail(err error) error {
 	r.mu.Lock()
 	r.state = StateFailed
+	r.lastError = err
 	r.mu.Unlock()
 	return err
 }

@@ -138,3 +138,11 @@ func TestMigrationPreviewIsLegacyOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUsersForDevicesDistinct(t *testing.T) {
+	r := testRegistry(t)
+	got := r.UsersForDevices([]string{"dev-1", "dev-2", "dev-bob", "unknown"})
+	if len(got) != 2 || got[0] != "u-alice" || got[1] != "u-bob" {
+		t.Fatalf("UsersForDevices = %v", got)
+	}
+}

@@ -55,3 +55,38 @@ Implement `internal/authorize/v3` (or equivalent) with typed Headscale user
 identity, device identity, node grant, schema v3 registry, migration preview,
 and fail-closed checks. Wire it into `bridge/v2` authorization through a small
 adapter without deleting v1/main or old evidence.
+
+## Progress log — 2026-12-10 (Phase 0 + Phase 2 + Phase 1.2 foundation)
+
+Completed in this run:
+
+- Phase 0 gap audit (this file) and publication of the full task book as
+  `docs/V2_PRODUCTION_TASK.md` on branch `v2` (commit `f0096b2`, pushed).
+- Phase 2 foundation: `internal/authorize/v3` with stable Headscale User ID
+  (`WhoIsResponse.UserProfile.ID`) added to `TailnetPeerIdentity`; user-level
+  authorization, device revocation independence, one-user-many-devices,
+  legacy peer-only migration preview, and `UsersForDevices`.
+- Phase 1.2 foundation: `internal/node/v2/ipc` with protected dispatch
+  (status/grant/revoke-device/revoke-user/stop/policy-reload), Linux UDS
+  peer-UID check, Windows named pipe with SDDL DACL granting only the current
+  user SID, `v2 node status/logs/stop` CLI through the IPC, and
+  `v2 node run` starting the IPC transport. `v2 node start/uninstall` are
+  explicitly NOT IMPLEMENTED until the installer phase.
+
+Test evidence:
+
+- `go test ./... -count=1` PASS.
+- `GOOS=windows go build ./...` PASS; `GOOS=linux go build ./...` PASS.
+- Red-green calibration (behavior disabled, symbols preserved): IPC authz
+  test `TestOtherUserCannotMutate` failed with `--- FAIL` when the ACL check
+  was disabled; `TestUsersForDevicesDistinct` failed with `--- FAIL` when the
+  device→user mapping was disabled; `TestFormatNodeStatusContainsRequiredFields`
+  failed when the SESSIONS field was removed. All restored tests are green.
+- `go test -race` is **BLOCKED (environment)**: `runtime/cgo: C compiler "gcc"
+  not found` in this shell. This is not a code failure and is not counted as a
+  race pass.
+
+Remaining Phase 1.2/1.3 work: full background Node lifecycle (start/uninstall),
+Control API grant persistence (local IPC grant currently records a policy-sync
+intent only), and CLI revoke commands wired through the IPC to runtime and
+audit log.

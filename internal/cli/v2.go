@@ -20,6 +20,7 @@ import (
 	enrollv2 "github.com/takomitkm/outboundall/internal/enroll/v2"
 	"github.com/takomitkm/outboundall/internal/errs"
 	noderuntime "github.com/takomitkm/outboundall/internal/node/v2"
+	"github.com/takomitkm/outboundall/internal/node/v2/ipc"
 	"github.com/takomitkm/outboundall/internal/nodebuild"
 	"github.com/takomitkm/outboundall/internal/platform"
 	tv2 "github.com/takomitkm/outboundall/internal/transport/v2"
@@ -122,8 +123,24 @@ func (o *v2Options) resolve() error {
 }
 
 func runV2Node(args []string) error {
-	if len(args) == 0 || args[0] != "run" {
-		return fmt.Errorf("%w: v2 node run --config FILE --registry FILE [--sshd PATH] [--allow-users USER]", errs.ErrUsage)
+	if len(args) == 0 {
+		return fmt.Errorf("%w: v2 node run|status|logs|start|stop|uninstall", errs.ErrUsage)
+	}
+	switch args[0] {
+	case "status":
+		return runV2NodeStatus(args[1:])
+	case "logs":
+		return runV2NodeLogs(args[1:])
+	case "stop":
+		return runV2NodeStop(args[1:])
+	case "start":
+		return runV2NodeStart(args[1:])
+	case "uninstall":
+		return runV2NodeUninstall(args[1:])
+	case "run":
+		// fall through to the existing foreground runner
+	default:
+		return fmt.Errorf("%w: v2 node run|status|logs|start|stop|uninstall", errs.ErrUsage)
 	}
 	fs := flag.NewFlagSet("v2 node run", flag.ContinueOnError)
 	configPath := fs.String("config", "", "canonical config_version=2 JSON")
@@ -185,8 +202,25 @@ func runV2Node(args []string) error {
 	if err := rt.Start(ctx); err != nil {
 		return fmt.Errorf("v2 node: %w", err)
 	}
-	fmt.Printf("V2 NODE READY hostname=%s tailnet_listen=%s sshd=%s state=%s\n",
-		cfg.Node.Tailnet.Hostname, cfg.Node.Tailnet.ListenAddr, cfg.Node.SSHD.Listen, rt.State())
+	backend, err := noderuntime.NewIPCBackend(rt)
+	if err != nil {
+		_ = rt.Stop()
+		return fmt.Errorf("v2 node: ipc backend: %w", err)
+	}
+	ipcServer, err := ipc.NewServer(backend, CurrentUserAuthorizer())
+	if err != nil {
+		_ = rt.Stop()
+		return fmt.Errorf("v2 node: ipc server: %w", err)
+	}
+	ipcTransport, err := newV2NodeIPC(cfg, ipcServer)
+	if err != nil {
+		_ = rt.Stop()
+		return fmt.Errorf("v2 node: ipc transport: %w", err)
+	}
+	go func() { _ = ipcTransport.Serve(ctx) }()
+	defer ipcTransport.Close()
+	fmt.Printf("V2 NODE READY hostname=%s tailnet_listen=%s sshd=%s state=%s ipc=%s\n",
+		cfg.Node.Tailnet.Hostname, cfg.Node.Tailnet.ListenAddr, cfg.Node.SSHD.Listen, rt.State(), ipcTransport.Addr())
 	<-ctx.Done()
 	if err := rt.Stop(); err != nil {
 		return fmt.Errorf("v2 node: stop: %w", err)

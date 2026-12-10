@@ -210,6 +210,26 @@ func (r *Registry) RevokeDevice(stableID string, at time.Time) error {
 	return nil
 }
 
+// UsersForDevices returns the distinct user IDs that own any of the given
+// device StableIDs. It is used by status reporting and never authorizes by
+// itself.
+func (r *Registry) UsersForDevices(stableIDs []string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	set := map[string]bool{}
+	for _, sid := range stableIDs {
+		if d, ok := r.Devices[sid]; ok && d.UserID != "" {
+			set[d.UserID] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for uid := range set {
+		out = append(out, uid)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // UserDeviceIDs returns all device StableIDs for a user, for session cleanup.
 func (r *Registry) UserDeviceIDs(userID string) []string {
 	r.mu.RLock()

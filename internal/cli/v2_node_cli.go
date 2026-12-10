@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	configv2 "github.com/takomitkm/outboundall/internal/configv2"
+	"github.com/takomitkm/outboundall/internal/errs"
+	"github.com/takomitkm/outboundall/internal/node/v2/ipc"
+	"github.com/takomitkm/outboundall/internal/platform"
+)
+
+func v2NodeDataDir(path string) (string, error) {
+	if path != "" {
+		return path, nil
+	}
+	if cfgPath := os.Getenv("OUTBOUNDALL_V2_CONFIG"); cfgPath != "" {
+		cfg, err := configv2.Load(cfgPath)
+		if err != nil {
+			return "", err
+		}
+		return cfg.DataDir, nil
+	}
+	return platform.DataDir("node"), nil
+}
+
+func newV2IPCClient(dataDir string) (*ipc.Client, error) {
+	return ipc.NewClient(dataDir)
+}
+
+func runV2NodeStatus(args []string) error {
+	fs := flag.NewFlagSet("v2 node status", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "", "v2 Node data directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dir, err := v2NodeDataDir(*dataDir)
+	if err != nil {
+		return err
+	}
+	client, err := newV2IPCClient(dir)
+	if err != nil {
+		return err
+	}
+	st, err := client.Status(context.Background())
+	if err != nil {
+		return fmt.Errorf("%w: cannot read running Node status: %v", errs.ErrGeneric, err)
+	}
+	fmt.Printf("NODE             = %s (%s)\n", st.NodeName, st.NodeID)
+	fmt.Printf("WINDOWS-USER     = %s\n", st.WindowsUser)
+	fmt.Printf("RUNTIME          = %s\n", st.RuntimeState)
+	fmt.Printf("SSHD             = %s ready=%t\n", st.SSHDListen, st.SSHDReady)
+	fmt.Printf("TAILNET          = ready=%t ips=%v\n", st.TailnetReady, st.TailnetIPs)
+	fmt.Printf("BRIDGE-LISTENER  = %s\n", st.BridgeListener)
+	fmt.Printf("SESSIONS         = active=%d users=%d\n", st.ActiveSessions, st.ActiveUsers)
+	fmt.Printf("PQ-WIREGUARD     = require=%t evidence=%q\n", st.RequirePQWireGuard, st.PQWireGuardEvidence)
+	fmt.Printf("SSH-KEX          = %s\n", st.PQSSHKEX)
+	fmt.Printf("POLICY-SYNC      = %s\n", valueOr(st.LastPolicySync, "never"))
+	fmt.Printf("LAST-ERROR       = %s\n", valueOr(st.LastError, "none"))
+	return nil
+}
+
+func runV2NodeLogs(args []string) error {
+	fs := flag.NewFlagSet("v2 node logs", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "", "v2 Node data directory")
+	n := fs.Int("n", 50, "number of tail lines")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dir, err := v2NodeDataDir(*dataDir)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "logs", "node.log")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("%w: read %s: %v", errs.ErrGeneric, path, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if *n > 0 && len(lines) > *n {
+		lines = lines[len(lines)-*n:]
+	}
+	for _, l := range lines {
+		fmt.Println(l)
+	}
+	return nil
+}
+
+func runV2NodeStop(args []string) error {
+	fs := flag.NewFlagSet("v2 node stop", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", "", "v2 Node data directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dir, err := v2NodeDataDir(*dataDir)
+	if err != nil {
+		return err
+	}
+	client, err := newV2IPCClient(dir)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	resp, err := client.Call(ctx, ipc.Request{Version: 1, Op: ipc.OpStop})
+	if err != nil {
+		return fmt.Errorf("%w: stop via IPC: %v", errs.ErrGeneric, err)
+	}
+	if !resp.OK {
+		return fmt.Errorf("%w: stop rejected: %s", errs.ErrGeneric, resp.Error)
+	}
+	fmt.Println("V2 NODE STOP ACCEPTED")
+	return nil
+}
+
+func runV2NodeStart(args []string) error {
+	// Starting a persistent background Node is delivered by the installer /
+	// user-level autostart in later phases. This command gives an exact
+	// foreground command instead of silently starting a second daemon.
+	return fmt.Errorf("%w: v2 node start is not implemented in this build; use the user-level autostart or run `v2 node run --config ... --registry ...` in the foreground", errs.ErrGeneric)
+}
+
+func runV2NodeUninstall(args []string) error {
+	return fmt.Errorf("%w: v2 node uninstall is not implemented in this build; it will be added with the one-line installer", errs.ErrGeneric)
+}
+
+// formatNodeStatus renders exactly the status fields from the production task
+// book. It has no access to secrets, by construction.
+func formatNodeStatus(st ipc.NodeStatus) string {
+	var b strings.Builder
+	fields := []struct{ label, value string }{
+		{"NODE", fmt.Sprintf("%s (%s)", st.NodeName, st.NodeID)},
+		{"WINDOWS-USER", st.WindowsUser},
+		{"RUNTIME", st.RuntimeState},
+		{"SSHD", fmt.Sprintf("%s ready=%t", st.SSHDListen, st.SSHDReady)},
+		{"TAILNET", fmt.Sprintf("ready=%t ips=%v", st.TailnetReady, st.TailnetIPs)},
+		{"BRIDGE-LISTENER", st.BridgeListener},
+		{"SESSIONS", fmt.Sprintf("active=%d users=%d", st.ActiveSessions, st.ActiveUsers)},
+		{"PQ-WIREGUARD", fmt.Sprintf("require=%t evidence=%q", st.RequirePQWireGuard, st.PQWireGuardEvidence)},
+		{"SSH-KEX", st.PQSSHKEX},
+		{"POLICY-SYNC", valueOr(st.LastPolicySync, "never")},
+		{"LAST-ERROR", valueOr(st.LastError, "none")},
+	}
+	for _, f := range fields {
+		fmt.Fprintf(&b, "%-16s = %s\n", f.label, f.value)
+	}
+	return b.String()
+}
+
+func valueOr(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}
+
+var _ = filepath.Join
