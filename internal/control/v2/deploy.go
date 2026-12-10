@@ -11,16 +11,17 @@ import (
 
 // ControlDeployConfig describes the 102-side control-plane deployment.
 type ControlDeployConfig struct {
-	Binary       string
-	User         string
-	Group        string
-	Listen       string
-	Store        string
-	HeadscaleURL string
-	TLSCert      string
-	TLSKey       string
-	EnvFile      string
-	APIKeyEnv    string
+	Binary        string
+	User          string
+	Group         string
+	Listen        string
+	Store         string
+	HeadscaleURL  string
+	TLSCert       string
+	TLSKey        string
+	EnvFile       string
+	APIKeyEnv     string
+	AdminTokenEnv string
 }
 
 // defaultTailnetCIDRs are the Headscale default prefixes used by this
@@ -104,8 +105,12 @@ func BuildSystemdUnit(cfg ControlDeployConfig) (string, error) {
 	b.WriteString("Type=simple\n")
 	fmt.Fprintf(&b, "User=%s\nGroup=%s\n", cfg.User, cfg.Group)
 	fmt.Fprintf(&b, "EnvironmentFile=%s\n", cfg.EnvFile)
-	fmt.Fprintf(&b, "ExecStart=%s v2 control serve --listen %s --store %s --headscale-url %s --api-key-env %s --tls-cert %s --tls-key %s\n",
+	fmt.Fprintf(&b, "ExecStart=%s v2 control serve --listen %s --store %s --headscale-url %s --api-key-env %s --tls-cert %s --tls-key %s",
 		cfg.Binary, cfg.Listen, cfg.Store, cfg.HeadscaleURL, cfg.APIKeyEnv, cfg.TLSCert, cfg.TLSKey)
+	if strings.TrimSpace(cfg.AdminTokenEnv) != "" {
+		fmt.Fprintf(&b, " --admin-token-env %s", cfg.AdminTokenEnv)
+	}
+	b.WriteString("\n")
 	b.WriteString("NoNewPrivileges=true\n")
 	b.WriteString("ProtectSystem=strict\n")
 	b.WriteString("ProtectHome=true\n")

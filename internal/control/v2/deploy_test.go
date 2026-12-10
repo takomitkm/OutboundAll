@@ -138,3 +138,26 @@ func TestBuildSystemdUnitMatchesGolden(t *testing.T) {
 		t.Fatalf("unit drifted from golden:\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
 }
+
+// When an admin token env is configured, the unit must pass it through so the
+// admin surface is authenticated; the value itself never appears.
+func TestBuildSystemdUnitCarriesAdminTokenEnvName(t *testing.T) {
+	cfg := ControlDeployConfig{
+		Binary: "/usr/local/bin/outboundall", User: "outboundall", Group: "outboundall",
+		Listen: "100.64.0.10:18443", Store: "/var/lib/outboundall/control.json",
+		HeadscaleURL: "https://headscale.example.com",
+		TLSCert:      "/etc/outboundall/tls/cert.pem", TLSKey: "/etc/outboundall/tls/key.pem",
+		EnvFile: "/etc/outboundall/control.env", APIKeyEnv: "OUTBOUNDALL_HEADSCALE_API_KEY",
+		AdminTokenEnv: "OUTBOUNDALL_ADMIN_TOKEN",
+	}
+	unit, err := BuildSystemdUnit(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(unit, "--admin-token-env OUTBOUNDALL_ADMIN_TOKEN") {
+		t.Fatalf("unit missing admin token env:\n%s", unit)
+	}
+	if strings.Contains(unit, "OUTBOUNDALL_ADMIN_TOKEN=") {
+		t.Fatal("unit contains an admin token value")
+	}
+}

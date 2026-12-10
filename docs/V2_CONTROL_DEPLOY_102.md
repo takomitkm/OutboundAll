@@ -52,6 +52,9 @@ surface is local CLI only (no network authentication yet).
    shape; adjust `--listen` to 102's tailnet IP):
 
    ```bash
+   # The golden unit must also pass --admin-token-env OUTBOUNDALL_ADMIN_TOKEN
+   # (add it to ExecStart; the unit generator does this when AdminTokenEnv
+   # is set in ControlDeployConfig).
    install -m 0644 outboundall-control.service /etc/systemd/system/outboundall-control.service
    systemctl daemon-reload
    systemctl enable --now outboundall-control
@@ -65,7 +68,15 @@ surface is local CLI only (no network authentication yet).
    curl --cacert ca.pem https://100.64.0.10:18443/enroll?token=... -H 'X-Verified-User: <user-id>'
    ```
 
-6. Issue invites and hand the one-line command to the user:
+6. Issue invites and hand the one-line command to the user. Remote,
+   authenticated path (bearer from the env file):
+
+   ```bash
+   . /etc/outboundall/control.env
+   curl --cacert ca.pem -X POST https://100.64.0.10:18443/admin/invite      -H "Authorization: Bearer $OUTBOUNDALL_ADMIN_TOKEN"      -d '{"user_id":"1"}'
+   ```
+
+   Local CLI path (OS-level access to the control dir):
 
    ```bash
    outboundall v2 admin invite create --user 1 --control-dir /etc/outboundall

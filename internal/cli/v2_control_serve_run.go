@@ -25,6 +25,7 @@ func runV2ControlServe(args []string) error {
 	fs.StringVar(&cfg.Store, "store", "", "durable control store path")
 	fs.StringVar(&cfg.HeadscaleURL, "headscale-url", "", "Headscale HTTPS base URL")
 	fs.StringVar(&cfg.APIKeyEnv, "api-key-env", "", "env var holding the Headscale API key")
+	fs.StringVar(&cfg.AdminTokenEnv, "admin-token-env", "", "env var holding the admin bearer token (admin surface disabled when unset)")
 	fs.StringVar(&cfg.TLSCert, "tls-cert", "", "TLS certificate path")
 	fs.StringVar(&cfg.TLSKey, "tls-key", "", "TLS key path")
 	if err := fs.Parse(args); err != nil {
@@ -37,6 +38,12 @@ func runV2ControlServe(args []string) error {
 	if apiKey == "" {
 		return fmt.Errorf("%w: env %s is empty", errs.ErrUsage, cfg.APIKeyEnv)
 	}
+	// An admin token env that is configured but empty is a misconfiguration:
+	// refuse to start rather than silently exposing an unauthenticated admin
+	// surface (or silently disabling it against the operator's intent).
+	if cfg.AdminTokenEnv != "" && os.Getenv(cfg.AdminTokenEnv) == "" {
+		return fmt.Errorf("%w: admin token env %s is empty", errs.ErrUsage, cfg.AdminTokenEnv)
+	}
 	svc, err := controlv2.LoadService(cfg.Store)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -45,7 +52,9 @@ func runV2ControlServe(args []string) error {
 		svc = controlv2.NewService()
 	}
 	issuer := &controlv2.HeadscaleIssuer{BaseURL: cfg.HeadscaleURL, APIKey: apiKey}
-	handler := controlv2.NewEnrollHandler(svc, issuer, controlv2.EnrollOptions{PersistPath: cfg.Store})
+	handler := controlv2.NewControlMux(svc, issuer,
+		controlv2.EnrollOptions{PersistPath: cfg.Store},
+		controlv2.AdminOptions{Token: os.Getenv(cfg.AdminTokenEnv), PersistPath: cfg.Store})
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           handler,

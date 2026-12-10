@@ -11,12 +11,13 @@ import (
 
 // controlServeConfig configures the 102-side enrollment endpoint.
 type controlServeConfig struct {
-	Listen       string
-	Store        string
-	HeadscaleURL string
-	APIKeyEnv    string
-	TLSCert      string
-	TLSKey       string
+	Listen        string
+	Store         string
+	HeadscaleURL  string
+	APIKeyEnv     string
+	AdminTokenEnv string
+	TLSCert       string
+	TLSKey        string
 }
 
 // validateControlServeConfig enforces the deployment invariants: a listen

@@ -484,3 +484,20 @@ repo-relative doc links, and unmarked "v2 node status/revoke NOT
 IMPLEMENTED" claims. It started red on the actual tree (missing banners,
 missing new docs), then passed after the edits; it now runs as a CI step
 in the ubuntu test job (workflow prechecked: 22 run blocks PASS).
+
+## Progress log — admin invite surface authentication (2026-12-10)
+
+Red-first: `NewControlMux` adds `POST /admin/invite` with a bearer token
+from `--admin-token-env`:
+- constant-time bearer compare; missing/wrong/prefix → 401; method → 405;
+  bad body/user → 400; disabled (no env) → 503 for every request.
+- invite creation persists hash-only and returns the one-time token plus
+  the one-line command; a configured-but-empty admin env refuses startup.
+- revert checks: auth off → 200 with full invite (assertion red);
+  persistence off → store not written (assertion red). One test first
+  passed for the wrong reason (unknown-flag error contained "admin"), so
+  it was strengthened to require an admin-specific error and re-run red.
+- live TLS run: 200 with bearer, 401 without, 503 when disabled, store
+  token_hash=1 / raw token=0; admin token never echoed.
+
+Remaining: installing the unit on the actual 102 host.

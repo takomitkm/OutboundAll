@@ -74,6 +74,8 @@ REQUIRED_CONTENT = {
         "v2 control serve",
         "HeadscaleIssuer",
         "token_hash",
+        "admin/invite",
+        "Authorization: Bearer",
     ],
     "README.md": [
         "V2_FINAL_ACCEPTANCE.md",

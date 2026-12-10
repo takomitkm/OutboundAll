@@ -140,3 +140,18 @@ parses successfully (only the expected "binary not installed" warning in
 the dev WSL box).
 
 | H25 | Generated unit differs per build OS | config drift / broken artifact | build/test on Windows | `filepath.Dir` turned `/var/lib/outboundall` into backslashes, so the unit and golden mismatched on windows-latest (assertion red). Fixed by using POSIX `path.Dir`: systemd paths are Unix paths regardless of where the binary runs |
+
+## Admin invite surface authentication (2026-12-10)
+
+| ID | Failure mode | Result class | Injection | Observation |
+|---|---|---|---|---|
+| H26 | Unauthenticated admin invite creation | privilege escalation | POST without/with wrong bearer; prefix of the real token | 401 in all cases; constant-time compare; error body carries no token material |
+| H27 | Admin surface silently exposed when no token is configured | exposure | start without --admin-token-env | every request 503 (fail closed); enrollment endpoint still works |
+| H28 | Admin token in store/unit/logs | secret leak | create an invite | store holds token_hash only; raw invite token appears zero times; admin token never echoed |
+
+Revert evidence: disabling the bearer check made missing/wrong/prefix
+requests return 200 with full invite JSON (assertion red); disabling the
+admin persistence made 'store not written' red. Strengthened once: the
+first CLI test passed for the wrong reason (an unknown flag error
+happened to contain "admin"), so the test now asserts an admin-specific
+error and the check was added behind a real red.

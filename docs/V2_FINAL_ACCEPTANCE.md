@@ -128,8 +128,11 @@ not reset promptly (robustness gap; no session, fail closed).
    v0.29.7/v0.29.8, and the 102 enrollment HTTP endpoint is PASS(unit) +
    PASS(live endpoint) (`v2 control serve` over TLS → real PreAuthKey,
    replay rejected, store hash-only). Still NOT IMPLEMENTED: the 102
-   deployment itself (installing the unit on 102) and authentication of
-   the admin invite-creation surface. The unit generator, its golden
+   deployment itself (installing the unit on 102). The admin
+   invite-creation surface is now PASS(unit)+PASS(live surface): bearer
+   authentication (constant-time), 401 on missing/wrong, 503 when
+   disabled, token never persisted; the local CLI stays available behind
+   OS-level access to the control dir. The unit generator, its golden
    artifact, the tailnet-only listen constraint and `systemd-analyze`
    parsing are PASS(unit); manual install steps live in
    `docs/V2_CONTROL_DEPLOY_102.md`.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -42,5 +43,24 @@ func TestEnrollerHandlerIntegration(t *testing.T) {
 func TestControlServeRejectsIncompleteConfig(t *testing.T) {
 	if err := runV2ControlServe([]string{}); err == nil {
 		t.Fatal("empty config accepted")
+	}
+}
+
+// Admin invite creation must be authenticated by a bearer token read from the
+// environment; a configured env name with an empty value refuses to start.
+func TestControlServeRejectsEmptyAdminTokenEnv(t *testing.T) {
+	os.Setenv("OUTBOUNDALL_TEST_API_KEY", "dummy-api-key")
+	os.Unsetenv("OUTBOUNDALL_TEST_ADMIN_TOKEN")
+	err := runV2ControlServe([]string{
+		"--listen", "127.0.0.1:18443",
+		"--store", "/tmp/does-not-matter/control.json",
+		"--headscale-url", "https://hs.example.com",
+		"--api-key-env", "OUTBOUNDALL_TEST_API_KEY",
+		"--tls-cert", "/tmp/none.pem",
+		"--tls-key", "/tmp/none.key",
+		"--admin-token-env", "OUTBOUNDALL_TEST_ADMIN_TOKEN",
+	})
+	if err == nil || !strings.Contains(err.Error(), "admin token") {
+		t.Fatalf("empty admin token env accepted: %v", err)
 	}
 }

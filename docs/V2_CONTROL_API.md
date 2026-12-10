@@ -60,6 +60,30 @@ The key is held in memory, passed to the Node only via
 `OUTBOUNDALL_TAILNET_AUTHKEY` in `cmd.Env`, and dropped after the run; the
 plan carries only the env var **name**.
 
+## Admin invite endpoint (authenticated)
+
+When `v2 control serve` is started with `--admin-token-env ENV`, the same
+TLS listener exposes an **authenticated** admin surface:
+
+```
+POST /admin/invite
+    Authorization: Bearer <token from $ENV>
+    {"user_id":"1"}
+→ 200 {"invite_id","node_name","token","expires_at","one_line"}
+→ 401 missing/wrong token (constant-time compare) | 400 bad body
+→ 503 admin surface disabled (no --admin-token-env)
+```
+
+The bearer token comes from the environment named by `--admin-token-env`
+and is never written to the store, unit or logs. A configured-but-empty
+env refuses to start. The one-line command is returned once; the store
+keeps only `token_hash`.
+
+Real check (2026-12-10): TLS serve → `POST /admin/invite` with the bearer
+returned 200 and a persisted invite, without the bearer 401, with
+`--admin-token-env` omitted 503 even when presenting any token, and the
+store held `token_hash` with zero occurrences of the raw token.
+
 ## Discovery / catalog
 
 `DiscoveryRegistry(service, userID)` converts the requesting user's catalog
@@ -85,8 +109,10 @@ key material; `TestHeadscaleIssuerLive` against v0.29.7 and v0.29.8.
 
 ## Not implemented
 
-- Network authentication for the admin invite-creation surface (local CLI
-  today).
+- Remote deployment of this admin surface (the code path is tested
+  locally; a 102 rollout with a rotated admin token is an operational
+  step). The local `v2 admin invite create` CLI remains available and is
+  protected by OS-level access to the control dir.
 - Automatic Node Catalog reporting from Nodes; the catalog is populated by
   Control-side code and tests.
 - Multi-B automatic device admission (signed Control→Node policy push).
