@@ -83,9 +83,16 @@ type Config struct {
 	PathRunner          *v2transport.Runner        // optional transport control loop; gates admissions when set
 	AuthorizeV3         *authv3.Registry           // user-level authorization source
 	RevokeService       *revoke.Service            // four distinct revoke operations
+	CAFiles             CAFiles                    // SSH User CA files to harden before sshd start
 	HybridSink          *probes.HybridEvidenceSink // captures tsnet hybrid-handshake log lines
 	Logf                func(format string, args ...any)
 	AfterSSHDConfigTest func()
+}
+
+// CAFiles holds the CA-related file paths used by sshd certificate auth.
+type CAFiles struct {
+	TrustedUserCAKeys        string
+	AuthorizedPrincipalsFile string
 }
 
 type Runtime struct {
@@ -258,10 +265,17 @@ func (r *Runtime) generateAndTestSSHDConfig() error {
 	}
 	cfgPath := r.sshdConfigPath()
 	p := shpp.SSHDConfigParams{
-		Port:           portOf(r.cfg.Config.Node.SSHD.Listen),
-		HostKey:        absUnderBase(r.cfg.Config, r.cfg.Config.Node.SSHD.HostKey),
-		AuthorizedKeys: absUnderBase(r.cfg.Config, r.cfg.Config.Node.SSHD.AuthorizedKeys),
-		PidFile:        filepath.Join(r.cfg.Config.DataDir, "state", "sshd.pid"),
+		Port:                     portOf(r.cfg.Config.Node.SSHD.Listen),
+		HostKey:                  absUnderBase(r.cfg.Config, r.cfg.Config.Node.SSHD.HostKey),
+		AuthorizedKeys:           absUnderBase(r.cfg.Config, r.cfg.Config.Node.SSHD.AuthorizedKeys),
+		PidFile:                  filepath.Join(r.cfg.Config.DataDir, "state", "sshd.pid"),
+		TrustedUserCAKeys:        r.cfg.CAFiles.TrustedUserCAKeys,
+		AuthorizedPrincipalsFile: r.cfg.CAFiles.AuthorizedPrincipalsFile,
+	}
+	if err := shpp.HardenCAFiles(
+		p.AuthorizedKeys, p.TrustedUserCAKeys, p.AuthorizedPrincipalsFile,
+	); err != nil {
+		return err
 	}
 	if r.cfg.AllowUsers != "" {
 		p.AllowUsers = r.cfg.AllowUsers

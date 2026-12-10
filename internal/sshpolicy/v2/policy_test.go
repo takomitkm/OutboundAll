@@ -1,6 +1,10 @@
 package v2
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -78,5 +82,36 @@ func TestGenerateSSHDConfigWithCAKeepsPQOnly(t *testing.T) {
 	}
 	if strings.Contains(cfg, "curve25519") {
 		t.Fatalf("classical KEX leaked into CA config:\n%s", cfg)
+	}
+}
+
+func TestHardenCAFilesRejectsMissingAndAppliesACL(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "principals")
+	if err := os.WriteFile(p, []byte("alice\n"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := HardenCAFiles(p); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		out, err := exec.Command("icacls.exe", p).CombinedOutput()
+		if err != nil {
+			t.Fatalf("icacls: %v: %s", err, out)
+		}
+		text := strings.ToUpper(string(out))
+		if strings.Contains(text, "BUILTIN"+string([]byte{92})+"USERS") || strings.Contains(text, "EVERYONE") {
+			t.Fatalf("CA file still writable by a group:\n%s", out)
+		}
+	} else {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("CA file still group/world accessible: %v", info.Mode().Perm())
+		}
+	}
+	if err := HardenCAFiles(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("missing CA file accepted")
 	}
 }

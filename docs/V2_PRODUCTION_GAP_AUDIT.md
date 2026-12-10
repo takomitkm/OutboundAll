@@ -125,7 +125,10 @@ not counted as production acceptance.
 
 ## Phase 3 status
 
-`internal/sshca` and CA-aware sshd config generation are implemented and
-unit-tested (see `docs/V2_SSH_CA_FAILURE_MODES.md`). Real Win32-OpenSSH
-certificate login is BLOCKED by unresolved local sshd principal/path behavior;
-it is not counted as PASS.
+`internal/sshca`, CA-aware sshd config generation, CA file ACL hardening, and
+a clean-harness Win32-OpenSSH certificate-login E2E are implemented and
+verified (see `docs/V2_SSH_CA_FAILURE_MODES.md`). Both `cert-authority` and
+`TrustedUserCAKeys` + `AuthorizedPrincipalsFile` paths succeeded with
+`mlkem768x25519-sha256` KEX. The earlier failure was caused by inherited
+`BUILTIN\Users` write ACL on authorized_keys/principals; `HardenCAFiles` now
+tightens these files before sshd starts.

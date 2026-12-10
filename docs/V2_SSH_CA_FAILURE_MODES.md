@@ -59,19 +59,35 @@ Unit tests cover F1–F9 and F12. Red-green evidence:
 All restored tests pass; `go test ./... -count=1`, `GOOS=windows go build ./...`,
 and `GOOS=linux go build ./...` pass.
 
-### BLOCKED: real Win32-OpenSSH cert login E2E
+### Real Win32-OpenSSH cert login E2E — PASS (2026-12-10, clean harness)
 
-Local probe with pinned portable OpenSSH 10.4p1 confirmed:
-- `sshd -t` accepts `TrustedUserCAKeys` + `AuthorizedPrincipalsFile`;
-- `sshd -T` shows both directives and `KexAlgorithms
-  mlkem768x25519-sha256,sntrup761x25519-sha512`.
+A clean harness under `.tmp/ca-clean/` used pinned portable OpenSSH 10.4p1,
+freshly generated host/CA/client keys, and loopback `127.0.0.1:19446`.
 
-A real `ssh -i client -o CertificateFile=...` login against a temporary
-loopback sshd was attempted with `mlkem768x25519-sha256` negotiated, but the
-server rejected the certificate (`Certificate does not contain an authorized
-principal`) across fixed-file principals, no-BOM principals, forward-slash
-paths, principal equal to the login name, and `cert-authority` in
-`authorized_keys`. Root cause is not pinned to product code and further
-trial-and-error would violate the writing-tests stop condition. This item is
-**BLOCKED (environment/tooling behavior)**, not PASS, and must be retried with
-a controlled Windows OpenSSH CA harness before production acceptance.
+Root cause of the earlier `Certificate does not contain an authorized
+principal` failure was **Win32 OpenSSH strict file ACL checks**, not principal
+logic or path separators: `authorized_keys` / `principals` had inherited
+`BUILTIN\Users:(F)`. After `icacls /inheritance:r /grant takomi:F`, both
+certificate-authentication paths succeeded.
+
+Evidence:
+
+1. Baseline pubkey (no cert), after ACL fix: `BASELINE_PUBKEY_OK`,
+   `debug1: kex: algorithm: mlkem768x25519-sha256`, ssh exit 0.
+2. `cert-authority` in `authorized_keys`: `CA_LOGIN_OK`,
+   `debug1: kex: algorithm: mlkem768x25519-sha256`,
+   `debug2: sign_and_send_pubkey: using private key ".../client" for certificate`,
+   ssh exit 0.
+3. `TrustedUserCAKeys` + `AuthorizedPrincipalsFile` (after `principals` ACL
+   fix): `CA_TRUSTED_OK`, `debug1: kex: algorithm: mlkem768x25519-sha256`,
+   ssh exit 0.
+
+Before the ACL fix, sshd logged `Could not open authorized principals:
+S:/.../principals`, proving the failure was file permission rather than an
+invalid principal. Harness files/logs are in `.tmp/ca-clean/` (not committed).
+
+**Production requirement discovered:** the installer/config generator must
+tighten `authorized_keys`, `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, and
+`principals` files to current-user-only ACLs (no inherited group write) or
+Win32 OpenSSH silently rejects certificate authentication. This is added to
+the sshd policy output contract.
