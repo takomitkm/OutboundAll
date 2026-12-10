@@ -17,6 +17,9 @@
 
 ## 我要运维 relay
 
+- **`docs/RELAY_QUICKSTART_PASSWORD.md`**（Go 版）— 端到端「密码一行」部署：relay 侧 `oabridge` 密码桥 + `oanode` 只转发两个无 shell 账号、sudoers（两条 helper 路径）、systemd invite 服务、Windows 多用户 `node up`，含 102 + 校机真机配置与校园网 hairpin 边界。读它：你要把机器交给不懂 SSH 的同学，或第一次从零搭 relay。
+- **`docs/PASSWORD_ONE_COMMAND.md`**（Go 版）— 同学端密码命令的形态、`node up` 行为与安全边界。
+- **`docs/ONE_COMMAND_ONBOARDING.md`**（Go 版）— 公钥版一行部署（每个 B 用已有 SSH 身份经 relay 落节点）。
 - **`docs/RELAY_MANUAL.md`**（Go 版，由其他代理编写中）— Relay 运维手册：`relay init/list/inspect/revoke/purge/ports/credentials/...` 与 `relay-helper`。读它：你在管中继的 `authorized_keys`、登记凭证、端口分配。
 - **`docs/SECURITY_MODEL.md`**（Go 版）— 三身份、AK 行模板、`permitlisten`/`permitopen`、威胁模型、负向测试矩阵。读它：你要理解/审计 relay 的授权边界，或排查"为什么某个 key 没有某能力"。
 - **`docs/PROTOCOL.md`**（Go 版）— 登记与运行期协议、relay `authorized_keys` 维护、端口分配器、Controller⇄Node 路径。读它：你要深入 relay/节点/Controller 之间的交互细节。

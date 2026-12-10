@@ -876,9 +876,11 @@ func runRelayHelperImpl(args []string) error {
 	case verb == "node-ak":
 		// AuthorizedKeysCommand for the forwarding-only account: print the
 		// relay-managed AK file (owned by the relay user, read by root).
+		// Default location is the relay data dir (~/.OutboundAll, or
+		// OUTBOUNDALL_DATA_DIR), so it never depends on a hard-coded home path.
 		akPath := os.Getenv("OUTBOUNDALL_NODE_AK")
 		if akPath == "" {
-			akPath = "/home/user/.OutboundAll/oanode_authorized_keys"
+			akPath = filepath.Join(base, "oanode_authorized_keys")
 		}
 		if fs.NArg() < 2 || fs.Arg(1) != "oanode" {
 			os.Exit(0)
