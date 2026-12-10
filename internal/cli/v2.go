@@ -217,6 +217,13 @@ func runV2Node(args []string) error {
 		Auditor:      auditor,
 	}
 
+	// SSH User CA files: enabled when <dataDir>/ca holds both the CA public key
+	// and the principals file; half-configured CA auth fails closed.
+	caFiles, err := caFilesFor(cfg)
+	if err != nil {
+		return err
+	}
+
 	rt := noderuntime.New(noderuntime.Config{
 		Config:        cfg,
 		Registry:      reg,
@@ -225,6 +232,7 @@ func runV2Node(args []string) error {
 		PathRunner:    pathRunner,
 		AuthorizeV3:   authReg,
 		RevokeService: revokeSvc,
+		CAFiles:       caFiles,
 		HybridSink:    hybridSink,
 		Logf:          logf,
 	})
