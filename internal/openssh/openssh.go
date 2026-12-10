@@ -28,7 +28,7 @@ type PinnedPackage struct {
 // Current is the pinned Win32-OpenSSH 10.0.0.0p2-Preview package.
 func Current() PinnedPackage {
 	return PinnedPackage{
-		URL:     "https://github.com/PowerShell/Win32-OpenSSH/releases/download/V10.0.0.0p2-Preview/OpenSSH-Win64.zip",
+		URL:     "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.0.0.0p2-Preview/OpenSSH-Win64.zip",
 		SHA256:  "23f50f3458c4c5d0b12217c6a5ddfde0137210a30fa870e98b29827f7b43aba5",
 		Size:    5704583,
 		Version: "V10.0.0.0p2-Preview",

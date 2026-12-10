@@ -22,7 +22,10 @@ func sftpPortAnchor() controller.Anchor {
 // TestSftpArgsNodePortFlag locks the sftp/ssh port-flag split: OpenSSH sftp
 // takes uppercase -P, while ssh (used by the failover probe) takes -p.
 func TestSftpArgsNodePortFlag(t *testing.T) {
-	t.Setenv("OUTBOUNDALL_DATA_DIR", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("OUTBOUNDALL_DATA_DIR", dir)
+	os.MkdirAll(filepath.Join(dir, "keys"), 0o700)
+	os.WriteFile(filepath.Join(dir, "keys", "manager.key"), []byte("dummy"), 0o600)
 	args := sftpArgs(sftpPortAnchor())
 
 	want := []string{
@@ -62,7 +65,10 @@ func TestSftpArgsAliasPassThrough(t *testing.T) {
 // not emit a jump hop (matching anchorArgs: jumping to 127.0.0.1:22 has no
 // self-referential key on the relay).
 func TestSftpArgsLoopbackNoJump(t *testing.T) {
-	t.Setenv("OUTBOUNDALL_DATA_DIR", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("OUTBOUNDALL_DATA_DIR", dir)
+	os.MkdirAll(filepath.Join(dir, "keys"), 0o700)
+	os.WriteFile(filepath.Join(dir, "keys", "manager.key"), []byte("dummy"), 0o600)
 	a := controller.Anchor{Node: "local", RelayAddr: "127.0.0.1:2222", RelayUser: "user", RemotePort: 13435}
 	args := sftpArgs(a)
 	want := []string{
@@ -80,7 +86,10 @@ func TestSftpArgsLoopbackNoJump(t *testing.T) {
 // TestSftpArgsNoPort verifies no port flag is emitted when the anchor omits it,
 // and the default relay user is "user".
 func TestSftpArgsNoPort(t *testing.T) {
-	t.Setenv("OUTBOUNDALL_DATA_DIR", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("OUTBOUNDALL_DATA_DIR", dir)
+	os.MkdirAll(filepath.Join(dir, "keys"), 0o700)
+	os.WriteFile(filepath.Join(dir, "keys", "manager.key"), []byte("dummy"), 0o600)
 	args := sftpArgs(controller.Anchor{Node: "n", RelayAddr: "relay.example:22"})
 	want := []string{
 		"-i", managerKeyPath(),
@@ -96,7 +105,10 @@ func TestSftpArgsNoPort(t *testing.T) {
 
 // TestAnchorArgsKeepsLowercasePort guards the sibling path: ssh must keep -p.
 func TestAnchorArgsKeepsLowercasePort(t *testing.T) {
-	t.Setenv("OUTBOUNDALL_DATA_DIR", t.TempDir())
+	dir := t.TempDir()
+	t.Setenv("OUTBOUNDALL_DATA_DIR", dir)
+	os.MkdirAll(filepath.Join(dir, "keys"), 0o700)
+	os.WriteFile(filepath.Join(dir, "keys", "manager.key"), []byte("dummy"), 0o600)
 	args := anchorArgs(sftpPortAnchor())
 	found := false
 	for _, a := range args {
