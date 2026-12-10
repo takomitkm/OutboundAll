@@ -135,7 +135,7 @@ func runV2NodeStart(args []string) error {
 		return fmt.Errorf("%w: v2 node start requires a config at %s; run `v2 node install` first", errs.ErrGeneric, cfgPath)
 	}
 	registryPath := filepath.Join(dir, "authorize-v3.json")
-	if err := startV2NodeDetached(cfgPath, registryPath); err != nil {
+	if err := startV2NodeDetached(cfgPath, registryPath, "", ""); err != nil {
 		return err
 	}
 	// Wait for the IPC endpoint to become available.

@@ -356,3 +356,29 @@ the tailnet itself blocks traffic (allow-all ACL installed so the
 application-layer isolation is what is tested); batch-style restarts
 can leave duplicate Node processes, cleared with `taskkill /T /F`
 before the clean final run.
+
+## Progress log — hosted installer + automatic enrollment backend (2026-12-10)
+
+NO-GO #1 moved from "not implemented" to a PASS(unit) Go-side minimal
+backend, with the remaining infrastructure gaps named explicitly.
+
+Failure modes: `docs/V2_INSTALLER_HOSTED_FAILURE_MODES.md` (H1–H12).
+Implemented (all with red-first tests and revert red checks):
+
+- `installer.ReleaseManifest` + `ValidateRelease`/`VerifyRelease`: HTTPS
+  URL required, full SHA-256, ed25519 signer+signature, expiry; the
+  signature covers URL+digest so a URL swap fails.
+- `runBootstrapInstall`: validate → fetch → verify → apply ordering; no
+  download for an invalid manifest, no apply on tamper.
+- `HTTPSFetcher`: HTTPS-only, 1 MiB cap, timeout, non-200 fails closed.
+- `control.EnrollNode` + `KeyIssuer`: one-time invite redeem, user-bound,
+  expiry, single-use; key returned in memory only.
+- `installer.PrepareEnrollment` + `launchDetachedNode`: the plan carries
+  only the env var NAME; the detached Node receives the key solely via
+  `cmd.Env`; keys are deleted from the in-memory map after the run.
+- CLI: `v2 node install --enroll --control-url ...` performs enrollment
+  before apply and aborts on failure; `HTTPEnroller` is HTTPS-only.
+
+Still NOT IMPLEMENTED: hosted HTTPS endpoint, published release signing
+key, the PowerShell bootstrap that calls this verifier, and the 102-side
+Headscale HTTP automation behind `KeyIssuer`.

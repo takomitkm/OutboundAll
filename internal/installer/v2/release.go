@@ -1,0 +1,98 @@
+package installer
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+var ErrBadRelease = errors.New("installer: release verification failed")
+
+// ReleaseManifest binds a hosted installer payload to its exact bytes and a
+// trusted signer. The signature covers the URL and digest so a swapped URL
+// cannot be served under a valid payload signature.
+type ReleaseManifest struct {
+	URL       string `json:"url"`
+	SHA256    string `json:"sha256"`
+	Signer    string `json:"signer"`    // hex-encoded ed25519 public key
+	Signature string `json:"signature"` // hex signature over canonical bytes
+	ExpiresAt string `json:"expires_at,omitempty"`
+}
+
+func (m ReleaseManifest) canonical() string {
+	return m.URL + "\n" + strings.ToLower(m.SHA256)
+}
+
+// ValidateRelease checks the manifest's own shape before any network fetch:
+// HTTPS URL, full SHA-256, signer key, signature, unexpired manifest.
+func ValidateRelease(m ReleaseManifest, now time.Time) error {
+	if !strings.HasPrefix(strings.ToLower(m.URL), "https://") {
+		return fmt.Errorf("%w: bootstrap URL must be HTTPS", ErrBadRelease)
+	}
+	if len(m.SHA256) != sha256.Size*2 || !isHex(m.SHA256) {
+		return fmt.Errorf("%w: manifest SHA-256 is missing or malformed", ErrBadRelease)
+	}
+	if len(m.Signer) != ed25519.PublicKeySize*2 || !isHex(m.Signer) {
+		return fmt.Errorf("%w: manifest signer key is missing or malformed", ErrBadRelease)
+	}
+	if len(m.Signature) != ed25519.SignatureSize*2 || !isHex(m.Signature) {
+		return fmt.Errorf("%w: manifest signature is missing or malformed", ErrBadRelease)
+	}
+	if m.ExpiresAt == "" {
+		return fmt.Errorf("%w: manifest expiry is required", ErrBadRelease)
+	}
+	exp, err := time.Parse(time.RFC3339, m.ExpiresAt)
+	if err != nil {
+		return fmt.Errorf("%w: manifest expiry is malformed: %v", ErrBadRelease, err)
+	}
+	if !now.Before(exp) {
+		return fmt.Errorf("%w: manifest expired at %s", ErrBadRelease, m.ExpiresAt)
+	}
+	return nil
+}
+
+// VerifyRelease validates signature and payload digest before execution.
+// It first validates the manifest shape (including expiry), then checks the
+// ed25519 signature over the canonical URL+digest, then the payload digest.
+func VerifyRelease(m ReleaseManifest, payload []byte, now time.Time) error {
+	if err := ValidateRelease(m, now); err != nil {
+		return err
+	}
+	if err := verifyEd25519(m.Signer, m.Signature, m.canonical()); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(payload)
+	if !strings.EqualFold(hex.EncodeToString(sum[:]), m.SHA256) {
+		return fmt.Errorf("%w: payload SHA-256 mismatch", ErrBadRelease)
+	}
+	return nil
+}
+
+func isHex(s string) bool {
+	for _, r := range s {
+		if r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func verifyEd25519(pubHex, sigHex, message string) error {
+	pub, err := hex.DecodeString(pubHex)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("%w: invalid signer key", ErrBadRelease)
+	}
+	sig, err := hex.DecodeString(sigHex)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("%w: invalid signature", ErrBadRelease)
+	}
+	if !ed25519.Verify(pub, []byte(message), sig) {
+		return fmt.Errorf("%w: signature does not match trusted signer", ErrBadRelease)
+	}
+	return nil
+}

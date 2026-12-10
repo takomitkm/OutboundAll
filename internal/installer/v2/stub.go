@@ -21,6 +21,7 @@ type Plan struct {
 	Autostart  bool
 	ReuseState bool
 	Exe        string
+	AuthKeyEnv string // name of the env var carrying the key, never the key itself
 }
 
 type Result struct {

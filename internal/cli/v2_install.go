@@ -20,6 +20,8 @@ func runV2NodeInstall(args []string) error {
 	dataDir := fs.String("data-dir", "", "user-level v2 data directory")
 	dryRun := fs.Bool("dry-run", false, "print plan only; do not write files")
 	reuse := fs.Bool("reuse", true, "reuse existing tsnet state and host key")
+	controlURL := fs.String("control-url", "", "HTTPS Control API base URL for automatic enrollment")
+	enroll := fs.Bool("enroll", false, "exchange the one-time token for a short-lived PreAuthKey before installing")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -38,6 +40,23 @@ func runV2NodeInstall(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *enroll || *controlURL != "" {
+		if *controlURL == "" {
+			return fmt.Errorf("%w: --control-url is required with --enroll", errs.ErrUsage)
+		}
+		if *dryRun {
+			fmt.Printf("PLAN enroll=control-url=%s token-hash-only=true\n", *controlURL)
+		} else if err := runInstallWithEnrollment(installDeps{
+			enroll: &HTTPEnroller{},
+			apply:  func(string) error { return nil },
+		}, *controlURL, *token, os.Getenv("USERNAME"), *dataDir, plan.Port); err != nil {
+			return fmt.Errorf("%w: enrollment failed: %v", errs.ErrGeneric, err)
+		}
+		// The key is in the in-memory map; the plan carries only the env NAME
+		// so the detached start can pass it to tsnet without persisting it.
+		plan.AuthKeyEnv = installer.TailnetAuthKeyEnv
+		defer delete(enrollmentKeys, *dataDir) // single-run key, never reused
+	}
 	if *dryRun {
 		fmt.Printf("PLAN data-dir=%s port=%d node=%s reuse-state=%t autostart=%t\n",
 			plan.DataDir, plan.Port, plan.NodeName, plan.ReuseState, plan.Autostart)
@@ -46,7 +65,7 @@ func runV2NodeInstall(args []string) error {
 	}
 	res, err := installer.ApplyWithOptions(plan, installer.ApplyOptions{
 		Verify: func() error {
-			if err := startV2NodeDetached(filepath.Join(plan.DataDir, "config-v2.json"), filepath.Join(plan.DataDir, "authorize-v3.json")); err != nil {
+			if err := launchDetachedNode(startV2NodeDetached, filepath.Join(plan.DataDir, "config-v2.json"), filepath.Join(plan.DataDir, "authorize-v3.json"), plan.AuthKeyEnv, preAuthKey(plan)); err != nil {
 				return err
 			}
 			return waitIPCReady(plan.DataDir, 15*time.Second)
@@ -66,12 +85,17 @@ func runV2NodeInstall(args []string) error {
 
 // startV2NodeDetached starts the Node in the background with no console
 // window. It uses the current user's data dir and does not require admin.
-func startV2NodeDetached(cfgPath, registryPath string) error {
+func startV2NodeDetached(cfgPath, registryPath string, authKeyEnv, preAuthKey string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	cmd := exec.Command(exe, "v2", "node", "run", "--config", cfgPath, "--registry", registryPath)
+	// The one-time enrollment key reaches tsnet only through the child's
+	// environment. It is never placed in argv, config, logs, or the plan.
+	if authKeyEnv != "" && preAuthKey != "" {
+		cmd.Env = append(os.Environ(), authKeyEnv+"="+preAuthKey)
+	}
 	platform.ConfigureChildProcess(cmd)
 	setDetachedNoWindow(cmd)
 	logPath := filepath.Join(filepath.Dir(cfgPath), "logs", "node.log")
@@ -91,3 +115,18 @@ func startV2NodeDetached(cfgPath, registryPath string) error {
 }
 
 var _ = context.Background
+
+// preAuthKey returns the in-memory enrollment key for this run. The plan
+// carries only the env var NAME; the raw key comes from the Control API
+// enrollment step and is passed around in memory.
+func preAuthKey(plan installer.Plan) string {
+	return enrollmentKeyForPlan(plan)
+}
+
+// enrollmentKeys holds in-memory enrollment keys keyed by data dir for the
+// duration of a single install run. Keys are never serialized.
+var enrollmentKeys = map[string]string{}
+
+func enrollmentKeyForPlan(plan installer.Plan) string {
+	return enrollmentKeys[plan.DataDir]
+}

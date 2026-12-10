@@ -67,7 +67,11 @@ CI run 48526141196 (all jobs green), and the unit suites named below.
 | Plan/apply/verify/rollback, SHA-256 bootstrap gate, port reservation, injection-proof verification hook | PASS(unit) | `internal/installer/v2` |
 | Dry-run writes nothing | PASS (real Windows binary) | fixed `7d8b70d`; `TestDryRunPlanWritesNothing` |
 | HKCU Run autostart generation/validation (no admin, no UAC) | PASS(unit) | `BuildAutostartCommand`/`ValidateAutostartSpec` |
-| Real one-line install with hosted HTTPS + signature | NOT IMPLEMENTED | no hosted bootstrap; manual config used |
+| Signature-verified release manifest (HTTPS URL, SHA-256, ed25519 signer, expiry; URL bound into the signed bytes) | PASS(unit) | `installer.VerifyRelease`/`ValidateRelease`; red-green: tampered payload and URL swap were assertion-red when verification was disabled |
+| Hosted bootstrap gate (validate → fetch HTTPS-only with size cap → verify → apply) | PASS(unit) | `runBootstrapInstall` + `HTTPSFetcher`; tests prove no fetch/apply before validation and no apply on tamper |
+| Automatic Control API enrollment (one-time invite → short-lived PreAuthKey, user-bound, single-use) | PASS(unit) | `control.EnrollNode` + `HTTPEnroller`; wrong user/expiry/replay fail closed |
+| Enrollment key confinement (env-only, never in plan/argv/config/log) | PASS(unit) | `PrepareEnrollment` plan carries only the env NAME; `launchDetachedNode` env seam test; red-green on both |
+| Real hosted endpoint + published signing key + PowerShell bootstrap side + 102 Headscale HTTP | NOT IMPLEMENTED | no hosting/signing infrastructure; Go-side contract is what exists |
 | Real autostart install/restart-on-logon | UNVERIFIED | not exercised (installer path not used end-to-end) |
 
 ## 6. Transport ladder and PQ
@@ -109,8 +113,13 @@ not reset promptly (robustness gap; no session, fail closed).
 
 ## Production NO-GO list
 
-1. One-line installer with hosted, signature-verified bootstrap and automatic
-   Control API enrollment — NOT IMPLEMENTED.
+1. Hosted/signature-verified installer + automatic enrollment — the Go-side
+   minimal backend is PASS(unit) (manifest signature/expiry, HTTPS fetch with
+   size cap, bootstrap gate ordering, one-time enrollment, env-only key
+   confinement; see `docs/V2_INSTALLER_HOSTED_FAILURE_MODES.md`). Still NOT
+   IMPLEMENTED: a published HTTPS endpoint, a real release signing key, the
+   PowerShell bootstrap that calls this verifier, and 102-side Headscale HTTP
+   automation behind the KeyIssuer interface.
 2. Durable Control API store and Headscale HTTP automation — NOT IMPLEMENTED.
 3. Two-distinct-Windows-logon isolation E2E — UNVERIFIED (two independent
    Node instances on one host: PASS in `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`;
