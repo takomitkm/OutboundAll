@@ -1,5 +1,13 @@
 # Controller 运维手册（总控侧）
 
+> **Current status (2026-12-10):** this manual describes the v1 controller.
+> The v2 controller surface is implemented: `v2 controller list`,
+> `v2 controller status`, `v2 controller shell`, `v2 controller exec`,
+> `v2 controller pin`, with strict host-key pins and the user-filtered
+> discovery adapter from the Control API catalog
+> ([V2_CONTROL_API.md](V2_CONTROL_API.md)).
+
+
 > 适用对象：持有管理私钥、负责把分散在 NAT 后各节点的 shell/命令集中拨入的运维人员。
 > 本手册只讲 **Controller** 侧（`OutboundAll controller ...`）。受控机侧见 [NODE_MANUAL.md](./NODE_MANUAL.md)；
 > 安全与身份模型见 [SECURITY_MODEL.md](./SECURITY_MODEL.md)；架构见 [ARCHITECTURE.md](./ARCHITECTURE.md)；

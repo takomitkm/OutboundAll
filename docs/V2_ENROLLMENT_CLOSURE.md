@@ -1,5 +1,14 @@
 # OutboundAll v2 enrollment closure (manual PreAuthKey flow)
 
+> **Current status (2026-12-10):** the manual PreAuthKey flow below still works,
+> and the automated path is now implemented in Go: `v2 admin invite create`
+> persists a one-time invite, `v2 control serve` exposes `/enroll`, and the
+> installer exchanges the invite for a short-lived key via `--enroll`
+> (see [V2_CONTROL_API.md](V2_CONTROL_API.md)). `v2 node status` and the
+> `v2 access revoke-*` commands are implemented and were exercised in the
+> real Windows E2E.
+
+
 Status: **manual, explicit, no Headscale API automation**. This document closes
 the loop between a Headscale enrollment key, the Node's tsnet state, the
 Controller's anchor, the SSH host-key pin, and the application allowlist.
@@ -15,7 +24,7 @@ Controller's anchor, the SSH host-key pin, and the application allowlist.
 
 > Scope note (2026-12-05): `OutboundAll v2 node run` starts the Stage E runtime
 > (sshd → tsnet → bridge). Headscale API automation, a `v2 node status` command,
-> and a hot `v2 node revoke` CLI are **NOT IMPLEMENTED**; the manual steps below
+> and a hot `v2 node revoke` CLI are **NOT IMPLEMENTED** (historical note — superseded by the 2026-12-10 correction above); the manual steps below
 > are the supported closure. Anything not executed end-to-end on a given host
 > must be reported as BLOCKED/UNVERIFIED in the hardening report.
 

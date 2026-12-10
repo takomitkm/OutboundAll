@@ -1,5 +1,11 @@
 # OutboundAll v2 — Coding Agent Execution Plan
 
+> **Current status (2026-12-10):** the plan was executed through Phase 10 with
+> deviations recorded in [V2_PRODUCTION_GAP_AUDIT.md](V2_PRODUCTION_GAP_AUDIT.md)
+> (Tier 2 retired, Control API/invite/endpoint added, CI gates extended).
+> Acceptance state: [V2_FINAL_ACCEPTANCE.md](V2_FINAL_ACCEPTANCE.md).
+
+
 **Purpose:** hand this document to the coding agent as the execution contract.  
 **Architecture source of truth:** [`01-V2-ARCHITECTURE.md`](./01-V2-ARCHITECTURE.md)  
 **Date:** 2026-12-04  

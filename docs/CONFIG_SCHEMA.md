@@ -1,5 +1,12 @@
 # CONFIG_SCHEMA — OutboundAll 配置模式（Phase 2 冻结稿 v1）
 
+> **Current status (2026-12-10):** the schema below is the canonical v2 shape
+> used by `v2 node run/install`. Additions since the freeze: `transport.*`
+> (path reporting), `ca/` files under the data dir for SSH User CA, and the
+> v3 authorization document `authorize-v3.json`. A complete, tested example
+> lives in the Windows E2E doc ([V2_E2E_PHASE10_WINDOWS.md](V2_E2E_PHASE10_WINDOWS.md)).
+
+
 全部 JSON、UTF-8、无 BOM；`config_version` 整数递增，`internal/config` 负责迁移。
 
 ## 1. Node — `<data>/config.json`

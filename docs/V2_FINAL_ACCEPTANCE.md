@@ -143,7 +143,14 @@ not reset promptly (robustness gap; no session, fail closed).
 7. Headscale version floor v0.29.8+ — the PreAuthKey API path is now verified
    against real v0.29.8; the full single-Node E2E still has v0.29.7 evidence
    only (not re-run on 0.29.8).
-8. Phase 11 documentation sync (the listed manuals are not all updated) —
-   PARTIAL.
+8. Phase 11 documentation sync — PASS(unit): all ten listed documents now
+   carry a dated `Current status (2026-12-10)` banner with the real v2
+   commands and links, the three new documents
+   (`V2_USER_AUTHORIZATION.md`, `V2_SSH_CA.md`, `V2_CONTROL_API.md`) give the
+   operation paths, and `scripts/check_phase11_docs.py` is a CI gate that
+   fails on missing banners/new docs, broken doc links, or stale
+   "not implemented" claims. Legacy v1 manual bodies are retained with the
+   banner marking them as the v1 flow; a full prose rewrite of those manuals
+   is not claimed.
 
 Until these close, the status stays **Production NO-GO**.

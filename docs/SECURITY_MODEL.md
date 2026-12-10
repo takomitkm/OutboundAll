@@ -1,5 +1,13 @@
 # SECURITY_MODEL — OutboundAll Go 重构安全模型（Phase 2 冻结稿 v1）
 
+> **Current status (2026-12-10):** the three-identity model is implemented;
+> user-level authorization (Headscale UserID primary key, device StableID
+> secondary) and the four revoke operations are live and modeled in
+> `formal/OutboundAllV2.tla` (TLC PASS(model)). Details:
+> [V2_USER_AUTHORIZATION.md](V2_USER_AUTHORIZATION.md) and
+> [V2_FINAL_ACCEPTANCE.md](V2_FINAL_ACCEPTANCE.md).
+
+
 > 不变式来源：REFACTOR_BASELINE §4 + 规格 §2。任何实现 PR 触碰本文件所列不变式时，
 > 必须重跑 §6 的负向测试矩阵并附证据。
 

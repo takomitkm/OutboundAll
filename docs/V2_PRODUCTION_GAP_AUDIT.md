@@ -468,3 +468,19 @@ Cross-platform catch: the unit generator used `filepath.Dir`, so on
 windows-latest the ReadWritePaths value used backslashes and both the
 hardening assertion and the golden comparison failed (CI run 48573442060,
 assertion red). Systemd units are POSIX artifacts: switched to `path.Dir`.
+
+## Progress log — Phase 11 documentation sync (2026-12-10)
+
+Added a dated `Current status (2026-12-10)` banner to all ten Phase 11
+documents (v2 commands, evidence and acceptance links; legacy v1 bodies
+retained and marked as v1). New operation-path documents:
+`V2_USER_AUTHORIZATION.md`, `V2_SSH_CA.md`, `V2_CONTROL_API.md`.
+Two stale lines in the historical enrollment/hardening docs were annotated
+as historical corrections instead of being rewritten.
+
+The requirements are executable: `scripts/check_phase11_docs.py` fails on
+missing documents, missing banners, missing command paths, broken
+repo-relative doc links, and unmarked "v2 node status/revoke NOT
+IMPLEMENTED" claims. It started red on the actual tree (missing banners,
+missing new docs), then passed after the edits; it now runs as a CI step
+in the ubuntu test job (workflow prechecked: 22 run blocks PASS).

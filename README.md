@@ -1,5 +1,14 @@
 # OutboundAll
 
+> **Current status (2026-12-10):** the v2 productionization line is on branch
+> `v2`. Start with [docs/V2_FINAL_ACCEPTANCE.md](docs/V2_FINAL_ACCEPTANCE.md)
+> (status classes and the remaining NO-GO list), then
+> [docs/V2_USER_AUTHORIZATION.md](docs/V2_USER_AUTHORIZATION.md),
+> [docs/V2_SSH_CA.md](docs/V2_SSH_CA.md),
+> [docs/V2_CONTROL_API.md](docs/V2_CONTROL_API.md) and the deployment unit
+> [docs/V2_CONTROL_DEPLOY_102.md](docs/V2_CONTROL_DEPLOY_102.md).
+
+
 把**没有公网 IP、不能开入站端口、不给管理员**的机器拨回家。
 
 一台中转机（*relay*）只需要原版 OpenSSH + `authorized_keys`；每台被控机主动**出站**连上去，

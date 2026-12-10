@@ -1,5 +1,13 @@
 # OutboundAll v2 — Architecture and Security Design
 
+> **Current status (2026-12-10):** this architecture is implemented on `v2`:
+> tsnet+bridge Node (`v2 node run/install/status/stop/uninstall`), user-level v3
+> authorization with four revoke operations, SSH User CA, Control API
+> (`/enroll`, `v2 admin invite create`, `v2 control serve`) and the hardened 102
+> unit. Real Windows E2E evidence: [V2_E2E_PHASE10_WINDOWS.md](V2_E2E_PHASE10_WINDOWS.md).
+> Remaining production gaps: [V2_FINAL_ACCEPTANCE.md](V2_FINAL_ACCEPTANCE.md).
+
+
 **Status:** implementation design / ADR baseline  
 **Date:** 2026-12-04  
 **Target branch:** `v2` (or a new `v2-tsnet` branch if `v2` already exists)  

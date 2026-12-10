@@ -1,5 +1,12 @@
 # OutboundAll v2 加固与完成度报告（V2_HARDENING_REPORT）
 
+> **Current status (2026-12-10):** this report is a historical record of the
+> 2026-12-05/08 baseline. Status/revoke CLIs, the Control API, the enrollment
+> endpoint, the installer and the deployment unit now exist; the dated
+> corrections are at the end of this file. Current acceptance state:
+> [V2_FINAL_ACCEPTANCE.md](V2_FINAL_ACCEPTANCE.md).
+
+
 - 日期：2026-12-05
 - 分支：`v2`（本地；`origin/v2` 未推送，仍为基线 `98c27fe`）
 - 基线（加固开始）：`98c27fe`（= origin/v2）
@@ -530,7 +537,7 @@ PARTIAL 改为 **PASS（replacement evidence）**；旧证据仅作 legacy 记�
 ### 16.6 追加后仍不改变最终判定
 
 剩余阻断与 §10/§12 一致：Windows 完整 `v2 node run` 链路未真机跑通、远程
-tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现。故仍为
+tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现（历史记录，已由本节 errata 与验收报告更新）。故仍为
 `PoC GO / Production NO-GO`。
 
 ### 16.7 GitHub Actions 实际全绿（2026-12-08/09）

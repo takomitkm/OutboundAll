@@ -1,5 +1,14 @@
 # Node 运维手册（受控机侧）
 
+> **Current status (2026-12-10):** this manual describes the v1 relay flow.
+> The v2 Node commands are implemented and tested:
+> `v2 node install --token ... [--enroll --control-url ...]`,
+> `v2 node status`, `v2 node stop`, `v2 node uninstall`,
+> `v2 access revoke-user/revoke-device/revoke-node` (protected IPC).
+> Real Windows E2E evidence: [V2_E2E_PHASE10_WINDOWS.md](V2_E2E_PHASE10_WINDOWS.md);
+> deployment/acceptance: [V2_FINAL_ACCEPTANCE.md](V2_FINAL_ACCEPTANCE.md).
+
+
 > 适用对象：需要在「无管理员、NAT 后、无公网 IP」的机器上安装并维持一条回连隧道的运维/用户。
 > 本手册只讲 **Node** 侧（`OutboundAll node ...`）。Controller 侧见 [CONTROLLER_MANUAL.md](./CONTROLLER_MANUAL.md)；
 > 安全与身份模型见 [SECURITY_MODEL.md](./SECURITY_MODEL.md)；配置字段见 [CONFIG_SCHEMA.md](./CONFIG_SCHEMA.md)；

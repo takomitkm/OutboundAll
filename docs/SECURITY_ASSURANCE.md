@@ -1,5 +1,14 @@
 # Security Assurance — OutboundAll v2
 
+> **Current status (2026-12-10):** add the user-level authorization model to
+> the assurance picture: TLC PASS(model) with `NoUnauthorizedUserAccess`,
+> `NoNewSessionAfterUserRevocation`, `UserRevocationClosesAllUserSessions`,
+> `NoDeviceIdentityConfusion` (`formal/TLC-OutboundAllV2.log`); real Windows
+> E2E for CA auth, revocation and restart recovery
+> ([V2_E2E_PHASE10_WINDOWS.md](V2_E2E_PHASE10_WINDOWS.md)).
+> Overall state: [V2_FINAL_ACCEPTANCE.md](V2_FINAL_ACCEPTANCE.md).
+
+
 **Date:** 2026-12-05 (supersedes the 2026-12-04 text; Stage G model alignment)
 **Language rule:** this document distinguishes a proved protocol model, a
 verified primitive implementation, a model-checked application state machine,
