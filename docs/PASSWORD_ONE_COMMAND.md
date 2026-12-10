@@ -24,7 +24,7 @@
 D:\outboundall\OutboundAll.exe node up
 ```
 
-它会：自动 enrollment → 自动本地端口 → 启动 sshd + 反向隧道 → 等待隧道建立 → 打印一条同学可直接粘贴的命令。节点随后在后台持续运行（重启登录也会自启）。
+它会：自动 enrollment → 自动本地端口 → 启动 sshd + 反向隧道 → 等待隧道建立 → 打印一条同学可直接粘贴的命令（同时写入 Windows 剪贴板），然后停住等回车再关窗口。节点随后在后台持续运行；登录自启项写成 `"OutboundAll.exe" node run --data-dir "<数据目录>"`，所以即使 `data_dir` 不是默认的 `%LOCALAPPDATA%\OutboundAll`，重启登录也能自己回来。
 
 ## 给同学（任何电脑）
 

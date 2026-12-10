@@ -117,6 +117,14 @@ func nodeUp(np nodePaths, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load node config: %w", err)
 	}
+	// Keep the login autostart entry in sync with this data directory. Older
+	// builds wrote just `node run`; a Run key cannot carry OUTBOUNDALL_DATA_DIR,
+	// so a shared data dir (D:\outboundall\data) would not come back after reboot.
+	if cfg.Mode != "temporary" && cfgDoc.Node.Name != "" {
+		if aerr := autostartEnsure(np, cfgDoc.Node.Name); aerr != nil {
+			fmt.Println("warning: autostart not updated: " + aerr.Error())
+		}
+	}
 	sshExe := "/usr/bin/ssh"
 	if runtimeIsWindows() {
 		sshExe = filepath.Join(cfgDoc.Node.SSHD.OpenSSHDir, "OpenSSH-Win64", "ssh.exe")

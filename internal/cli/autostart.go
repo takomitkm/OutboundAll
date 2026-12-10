@@ -27,12 +27,19 @@ func autostartEnsure(np nodePaths, nodeName string) error {
 	}
 	switch runtime.GOOS {
 	case "windows":
-		return winRunKeySet(runKeyName, fmt.Sprintf(`"%s" node run`, exe))
+		return winRunKeySet(runKeyName, winRunCommand(exe, np.Data))
 	case "darwin":
 		return darwinLaunchAgent(exe, np)
 	default:
 		return linuxUserUnit(exe, np, nodeName)
 	}
+}
+
+// winRunCommand pins the node data directory in the Run value: a Run key has no
+// environment of its own, so node run would otherwise fall back to the default
+// per-user directory and find no config (the shared D:\outboundall\data case).
+func winRunCommand(exe, dataDir string) string {
+	return `"` + exe + `" node run --data-dir "` + dataDir + `"`
 }
 
 func autostartRemove() {
@@ -163,12 +170,16 @@ func darwinLaunchAgent(exe string, np nodePaths) error {
 <plist version="1.0"><dict>
   <key>Label</key><string>OutboundAll-node</string>
   <key>ProgramArguments</key><array>
-    <string>` + exe + `</string><string>node</string><string>run</string>
+    <string>` + xmlEscape(exe) + `</string><string>node</string><string>run</string><string>--data-dir</string><string>` + xmlEscape(np.Data) + `</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
 </dict></plist>`
 	return os.WriteFile(filepath.Join(launchAgentsDir(), "OutboundAll-node.plist"), []byte(plist), 0o644)
+}
+
+func xmlEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
 // --- linux (systemd --user) ----------------------------------------------
@@ -191,7 +202,7 @@ Description=OutboundAll node supervisor (` + nodeName + `)
 After=network-online.target
 
 [Service]
-ExecStart=` + exe + ` node run
+ExecStart="` + exe + `" node run --data-dir "` + np.Data + `"
 Restart=on-failure
 RestartSec=5
 
@@ -205,16 +216,16 @@ WantedBy=default.target
 	if err := execSilent("systemctl", "--user", "daemon-reload"); err != nil {
 		// no user bus (ssh session without a desktop): fall back to XDG autostart,
 		// which the desktop session launches at login (spec §6.1 alternative)
-		return writeXDGAutostart(exe)
+		return writeXDGAutostart(exe, np.Data)
 	}
 	if err := execSilent("systemctl", "--user", "enable", "OutboundAll-node.service"); err != nil {
-		return writeXDGAutostart(exe)
+		return writeXDGAutostart(exe, np.Data)
 	}
 	return nil
 }
 
 // writeXDGAutostart installs the XDG autostart entry (desktop-session fallback).
-func writeXDGAutostart(exe string) error {
+func writeXDGAutostart(exe, dataDir string) error {
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, ".config", "autostart")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -223,7 +234,7 @@ func writeXDGAutostart(exe string) error {
 	desktop := `[Desktop Entry]
 Type=Application
 Name=OutboundAll node
-Exec=` + exe + ` node run
+Exec="` + exe + `" node run --data-dir "` + dataDir + `"
 Hidden=false
 X-GNOME-Autostart-enabled=true
 `

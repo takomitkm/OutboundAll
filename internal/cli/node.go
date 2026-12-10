@@ -78,6 +78,19 @@ func runNodeImpl(args []string) error {
 	if len(args) == 0 {
 		return usage()
 	}
+	// --data-dir may appear anywhere before the verb; autostart entries use it
+	// to pin the layout, since a Run key cannot carry OUTBOUNDALL_DATA_DIR.
+	dir, rest, derr := takeDataDir(args)
+	if derr != nil {
+		return fmt.Errorf("%w: %v", errs.ErrUsage, derr)
+	}
+	if dir != "" {
+		_ = os.Setenv("OUTBOUNDALL_DATA_DIR", dir)
+		args = rest
+	}
+	if len(args) == 0 {
+		return usage()
+	}
 	np := nodeLayout()
 	switch args[0] {
 	case "install":
@@ -99,6 +112,33 @@ func runNodeImpl(args []string) error {
 	default:
 		return fmt.Errorf("%w: unknown node subcommand %q", errs.ErrUsage, args[0])
 	}
+}
+
+// takeDataDir extracts a leading or trailing --data-dir/--data-dir=DIR from the
+// node argument list and returns the remaining arguments. The flag exists so
+// autostart entries can point node run at a non-default data directory without
+// a cmd.exe wrapper or a machine-wide environment variable.
+func takeDataDir(args []string) (string, []string, error) {
+	var dir string
+	kept := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--data-dir":
+			if i+1 >= len(args) {
+				return "", nil, fmt.Errorf("--data-dir needs a directory")
+			}
+			dir = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "--data-dir="):
+			dir = strings.TrimPrefix(args[i], "--data-dir=")
+			if dir == "" {
+				return "", nil, fmt.Errorf("--data-dir needs a directory")
+			}
+		default:
+			kept = append(kept, args[i])
+		}
+	}
+	return dir, kept, nil
 }
 
 func nodeInstall(np nodePaths, args []string) error {

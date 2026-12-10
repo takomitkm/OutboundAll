@@ -129,7 +129,7 @@ OutboundAll node install [--mode temporary|persistent] [--credential FILE]
 .\OutboundAll.exe node run
 ```
 
-`persistent` 模式由自启动在登录后拉起；你也可以手动 `OutboundAll node run`（前台）。该命令会：
+`persistent` 模式由自启动在登录后拉起；你也可以手动 `OutboundAll node run`（前台）。自启动项会把数据目录写进命令行（`node run --data-dir <dir>`），所以 `data_dir` 不是默认目录也能在重启后找回配置。该命令会：
 - 抢占**实例锁**（`state/supervisor.lock`）——已有 supervisor 在跑则报错退出；
 - 起本机 `sshd -D` 子进程（Windows 无窗口）；
 - 按 `config.json` 每通道起独立 `ssh -R` 隧道，由 supervisor 守护。
