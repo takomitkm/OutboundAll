@@ -194,6 +194,17 @@ store's `policy_devices` then contained `{"1|e2e-node-policy": 1}`.
 `TestHeadscaleNodeListerLive` also passed against the same Headscale (real
 `/api/v1/node` shape, no fixture).
 
+### B1 re-login on a new computer — live check (2026-12-11)
+
+A new controller state `b1-new` (new machine/node keys, Headscale node id 2)
+joined as user `e2e-alice`; the Node's registry contained only the old
+device id 1. A newly signed SSH User CA certificate (`ID relogin-b1-new`)
+was used from the new computer. `GET /policy` auto-discovered devices
+1/2/3 (old B1, new B1, and the Node itself) with real NodeKeys, the Node
+reported `POLICY-SYNC=2026-12-10T23:31:00Z`, and the new computer's SSH
+returned `NEW_COMPUTER_OK`; the old B1 baseline returned `OLD_OK`. Full
+evidence: `docs/V2_E2E_B1_RELOGIN.md`.
+
 ## Unit / integration coverage
 
 - `internal/authorize/v3/policy_test.go`: round-trip and all rejection
