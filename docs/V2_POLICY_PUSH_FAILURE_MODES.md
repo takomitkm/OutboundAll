@@ -14,7 +14,7 @@ at most one policy fetch per rate window.
 |---|---|---|---|
 | P1 | Policy forged without the signing key | ed25519 verification of the exact canonical document | `TestSignedPolicyRoundTripAndRejections` (wrong key) |
 | P2 | Signature valid for one document, payload swapped | Signature covers the canonical document bytes; envelope is verified whole | `TestSignedPolicyRoundTripAndRejections` (tampered doc) |
-| P3 | Old valid policy replayed after a revoke | Per `user|node` monotonic serial; `ErrPolicyStale` | `TestApplySignedPolicyAddsDevicesAndGrant` (replay rejected) |
+| P3 | Old valid policy replayed after a revoke | Per user+node monotonic serial; `ErrPolicyStale` | `TestApplySignedPolicyAddsDevicesAndGrant` (replay rejected) |
 | P4 | Policy for another Node replayed here | `node_id` must equal the local Node identity; `ErrPolicyNodeMismatch` | `TestSignedPolicyRoundTripAndRejections` |
 | P5 | Expired policy admitted | RFC3339 expiry checked against the apply clock | `TestSignedPolicyRoundTripAndRejections` |
 | P6 | Policy re-grants a revoked user | `ApplySignedPolicy` rejects when the user is revoked; pull is never attempted on the hard denial | `TestApplySignedPolicyNeverOverridesRevocation`, `TestSyncingAuthorizerDoesNotPullForRevokedUser` |
