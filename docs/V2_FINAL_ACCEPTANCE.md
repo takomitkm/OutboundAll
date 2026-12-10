@@ -44,8 +44,8 @@ CI run 48526141196 (all jobs green), and the unit suites named below.
 | One-time, hashed, user-bound invite token (single use, expiry, revoke) | PASS(unit) | `internal/control/v2` (red-green shown in the audit log) |
 | Node catalog separated from the Headscale DB, strict host-key pins | PASS(unit) | same |
 | Controller discovery filtered by verified user, PQ policy copied | PASS(unit) | same |
-| Persistent control store | NOT IMPLEMENTED | in-memory service |
-| Headscale HTTP enrollment automation | NOT IMPLEMENTED | manual PreAuthKey flow used |
+| Durable control store (invites hash-only, revocation/used state, catalog pins) | PASS(unit) | `control.Save`/`LoadService`; tests for hash-only file, replay-after-reload, revoked-after-reload, pin survival; revert checks red |
+| Headscale HTTP PreAuthKey issuance (`HeadscaleIssuer`) | PASS(unit) + PASS(live) | httptest matrix (auth header, single-use/non-ephemeral/expiry/user binding, fail closed) plus env-gated live test creating a real key on Headscale v0.29.7; the 102 enrollment endpoint that wires it is still NOT IMPLEMENTED |
 | Node catalog auto-report | NOT IMPLEMENTED | |
 | `--discover` writing/refreshing the machine cache | NOT IMPLEMENTED | |
 | Short-lived manual enrollment | PASS (real E2E) | one-time 24 h key, env var only |
@@ -120,7 +120,11 @@ not reset promptly (robustness gap; no session, fail closed).
    IMPLEMENTED: a published HTTPS endpoint, a real release signing key, the
    PowerShell bootstrap that calls this verifier, and 102-side Headscale HTTP
    automation behind the KeyIssuer interface.
-2. Durable Control API store and Headscale HTTP automation — NOT IMPLEMENTED.
+2. Durable Control API store and Headscale HTTP automation — the store is
+   PASS(unit) (hash-only persistence, state across reload, catalog pins) and
+   `HeadscaleIssuer` is PASS(unit)+PASS(live) against a real Headscale
+   v0.29.7. Still NOT IMPLEMENTED: the 102-side enrollment HTTP endpoint and
+   Control API deployment that combine store + issuer + hosts.
 3. Two-distinct-Windows-logon isolation E2E — UNVERIFIED (two independent
    Node instances on one host: PASS in `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`;
    `tkmta` is an admin with no logon and no available credentials).

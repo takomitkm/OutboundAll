@@ -382,3 +382,22 @@ Implemented (all with red-first tests and revert red checks):
 Still NOT IMPLEMENTED: hosted HTTPS endpoint, published release signing
 key, the PowerShell bootstrap that calls this verifier, and the 102-side
 Headscale HTTP automation behind `KeyIssuer`.
+
+## Progress log — durable control store + Headscale HTTP issuer (2026-12-10)
+
+Continued NO-GO #2 with red-first tests:
+
+- `control.Save` / `control.LoadService`: atomic JSON store with
+  restrictive permissions; invites persist **hash only** (test fails if
+  the raw token appears in the file), used/revoked state survives reload
+  (combined revert needed both defenses disabled to go red), catalog
+  entries keep the strict host-key pin.
+- `control.HeadscaleIssuer`: POST /api/v1/preauthkey with Bearer API key;
+  requests are `reusable=false`, `ephemeral=false`, user-bound and carry a
+  short expiry; 401/malformed/missing-key/500 all fail closed without
+  echoing secrets; plain HTTP rejected by policy.
+- Live integration: env-gated `TestHeadscaleIssuerLive` created a real
+  PreAuthKey on Headscale v0.29.7 (`--- PASS (0.33s)`), not just httptest.
+
+Still NOT IMPLEMENTED: the 102-side HTTP endpoint that serves enrollment
+(combining the store, the issuer and the invite flow) and its deployment.

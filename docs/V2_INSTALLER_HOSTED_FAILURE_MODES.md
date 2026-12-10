@@ -77,3 +77,21 @@ Test-quality notes: two tests were too weak on the first pass and were
 strengthened before being accepted — the partial-success enrollment case
 (error plus usable-looking key) and the plain-HTTP case (assert the error
 names the HTTPS policy, not a later network failure).
+
+## Follow-up gates: durable store and Headscale HTTP (2026-12-10)
+
+Additional rows added after the first batch, same red-first discipline:
+
+| ID | Failure mode | Result class | Injection | Observation |
+|---|---|---|---|---|
+| H13 | Raw invite token written to the control store | credential leak | persist the invite document | file contains only `token_hash`; the test greps for the raw token and fails if found (revert red: `raw invite token persisted to disk`) |
+| H14 | Invite state lost across a store reload | replay / revoked reuse | reload then redeem a used/revoked invite | redeem rejected; needs BOTH the on-load filter and the Redeem checks disabled to go red (`revoked invite usable after reload`) |
+| H15 | Headscale API key or issued key echoed in errors | secret leak | 401/malformed/500 responses | error text never contains `hskey`/API key |
+| H16 | Headscale key too broad or immortal | privilege creep | inspect request body | `reusable=false`, `ephemeral=false`, explicit short `expiration`, `user` bound |
+| H17 | Plain HTTP to Headscale | MITM | `http://` base URL | rejected by the HTTPS policy (assert the error names HTTPS, not a later network error) |
+
+Live evidence: `TestHeadscaleIssuerLive` (env-gated) created a real
+PreAuthKey through Headscale v0.29.7's `POST /api/v1/preauthkey` with an
+API key — `--- PASS ... (0.33s)` — in addition to the httptest matrix.
+The store tests cover hash-only persistence, single-use survival across
+reload, revocation survival, and catalog host-pin survival.
