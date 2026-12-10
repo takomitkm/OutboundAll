@@ -237,12 +237,15 @@ func identityFromWhoIs(resp *apitype.WhoIsResponse) (identityv2.TailnetPeerIdent
 		return identityv2.TailnetPeerIdentity{}, errors.New("tailnet: whois returned no node key")
 	}
 	login := ""
+	userID := ""
 	if resp.UserProfile != nil {
 		login = resp.UserProfile.LoginName
+		userID = fmt.Sprintf("%d", int64(resp.UserProfile.ID))
 	}
 	return identityv2.TailnetPeerIdentity{
 		StableID:   stable,
 		NodeKey:    node.Key.String(),
+		UserID:     userID,
 		Login:      login,
 		CapVersion: int(node.Cap),
 	}, nil

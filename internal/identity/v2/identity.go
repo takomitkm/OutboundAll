@@ -14,15 +14,19 @@ import (
 )
 
 // TailnetPeerIdentity is a verified Tailscale peer identity from WhoIs.
+// StableID and NodeKey identify the device; UserID identifies the Headscale /
+// Tailscale user account and is the primary key for user-level authorization.
+// Login is display-only and must not be used as a stable security identity.
 type TailnetPeerIdentity struct {
 	StableID   string
 	NodeKey    string
+	UserID     string
 	Login      string
 	CapVersion int
 }
 
 func (i TailnetPeerIdentity) String() string {
-	return fmt.Sprintf("peer(stable=%s node=%s login=%s capver=%d)", i.StableID, shortKey(i.NodeKey), i.Login, i.CapVersion)
+	return fmt.Sprintf("peer(stable=%s node=%s user=%s login=%s capver=%d)", i.StableID, shortKey(i.NodeKey), i.UserID, i.Login, i.CapVersion)
 }
 
 // PQHybridHandshakeCap is the minimum Tailscale capability version for the
