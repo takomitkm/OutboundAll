@@ -59,3 +59,24 @@ func TestGenerateSSHDConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateSSHDConfigWithCAKeepsPQOnly(t *testing.T) {
+	cfg := GenerateSSHDConfig(SSHDConfigParams{
+		Port: "19443", HostKey: "host", AuthorizedKeys: "ak", PidFile: "pid",
+		TrustedUserCAKeys: "ca.pub", AuthorizedPrincipalsFile: "principals",
+	})
+	for _, want := range []string{
+		"TrustedUserCAKeys ca.pub",
+		"AuthorizedPrincipalsFile principals",
+		"KexAlgorithms " + KEXList(),
+		"PubkeyAuthentication yes",
+		"PasswordAuthentication no",
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Fatalf("missing %q in config:\n%s", want, cfg)
+		}
+	}
+	if strings.Contains(cfg, "curve25519") {
+		t.Fatalf("classical KEX leaked into CA config:\n%s", cfg)
+	}
+}

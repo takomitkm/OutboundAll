@@ -78,12 +78,14 @@ func CheckClientKEX(available []string) error {
 
 // SSHDConfigParams holds the values needed to generate a v2 sshd_config.
 type SSHDConfigParams struct {
-	Port           string
-	HostKey        string
-	AuthorizedKeys string
-	PidFile        string
-	AllowUsers     string
-	UsePAM         bool
+	Port                     string
+	HostKey                  string
+	AuthorizedKeys           string
+	PidFile                  string
+	AllowUsers               string
+	UsePAM                   bool
+	TrustedUserCAKeys        string
+	AuthorizedPrincipalsFile string
 }
 
 // GenerateSSHDConfig builds a strict, loopback-only, key-only, PQ-KEX config.
@@ -110,6 +112,12 @@ func GenerateSSHDConfig(p SSHDConfigParams) string {
 		"PermitUserEnvironment no",
 		"KexAlgorithms " + KEXList(),
 		"LogLevel INFO",
+	}
+	if p.TrustedUserCAKeys != "" {
+		lines = append(lines, "TrustedUserCAKeys "+p.TrustedUserCAKeys)
+	}
+	if p.AuthorizedPrincipalsFile != "" {
+		lines = append(lines, "AuthorizedPrincipalsFile "+p.AuthorizedPrincipalsFile)
 	}
 	if p.AllowUsers != "" {
 		lines = append(lines, "AllowUsers "+p.AllowUsers)

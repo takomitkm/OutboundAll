@@ -122,3 +122,10 @@ Remaining: Headscale client and local uninstaller are still injected as nil
 in `v2 node run`, so `revoke-node` and `uninstall` correctly fail with
 `NOT IMPLEMENTED` until the Control API/installer phases supply them. This is
 not counted as production acceptance.
+
+## Phase 3 status
+
+`internal/sshca` and CA-aware sshd config generation are implemented and
+unit-tested (see `docs/V2_SSH_CA_FAILURE_MODES.md`). Real Win32-OpenSSH
+certificate login is BLOCKED by unresolved local sshd principal/path behavior;
+it is not counted as PASS.
