@@ -55,6 +55,7 @@ type enrollResponse struct {
 	RelayUser    string `json:"relay_user"`
 	PortsSSH     int    `json:"ports_ssh"`
 	PortsApp     int    `json:"ports_app"`
+	BridgePubkey string `json:"bridge_pubkey,omitempty"`
 	ExpiresAt    string `json:"expires_at,omitempty"`
 }
 
@@ -235,10 +236,16 @@ func (s *HTTPServer) handleEnroll(w http.ResponseWriter, r *http.Request) {
 				return ferr
 			}
 		}
+		bridgePub := ""
+		if reg.Bridge.PubPath != "" {
+			if rawPub, perr := os.ReadFile(reg.Bridge.PubPath); perr == nil {
+				bridgePub = strings.TrimSpace(string(rawPub))
+			}
+		}
 		resp = enrollResponse{
 			OK: true, Node: name,
 			RelayAddress: advertiseAddress(reg), RelayPort: advertisePortOf(reg), RelayUser: reg.AdvertiseUser,
-			PortsSSH: ports.SSH, PortsApp: ports.App,
+			PortsSSH: ports.SSH, PortsApp: ports.App, BridgePubkey: bridgePub,
 		}
 		if resp.RelayUser == "" {
 			resp.RelayUser = "user"
