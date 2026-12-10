@@ -37,6 +37,7 @@ type Service struct {
 	policyTTL     time.Duration
 	policyDevices map[string][]authv3.PolicyDevice // "user|node" -> device grants
 	policySerial  uint64
+	nodeLister    NodeLister // Headscale discovery; nil disables automatic sync
 }
 
 func NewService() *Service {

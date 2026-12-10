@@ -39,11 +39,33 @@ at most one policy fetch per rate window.
 | P25 | Several Nodes share one device grant | Policy is scoped by `user_id` + `node_id`; a Node only accepts a document naming itself | `TestSignedPolicyRoundTripAndRejections` (node mismatch) |
 | P26 | Control restart resets device grants or serials below what a Node applied | Device grants are persisted in the Control store (`policy_devices`); the serial uses a millisecond time floor so it stays above prior documents | `TestPolicyDevicesPersistAcrossReload`, `TestPolicySerialMonotonicAcrossRestart` |
 
+## Control-side Headscale device discovery (D1–D12)
+
+Control learns the devices of a user from the Headscale management API
+(`GET /api/v1/node`) before issuing a policy document. The discovery path
+must not become a second authorization source: it only populates the same
+`policy_devices` grants that were previously registered by hand.
+
+| ID | Failure mode | Mitigation | Evidence |
+|---|---|---|---|
+| D1 | A user's policy includes another user's devices | Nodes are filtered by `node.user.id == requested user_id`; other users are never registered for this request | `TestSyncPolicyDevicesFiltersByUser`, `TestPolicyEndpointUsesDiscoveredDevices` |
+| D2 | A Headscale node without a NodeKey becomes an unpinned grant | Entries with empty `id` or `nodeKey` are skipped, never registered | `TestSyncPolicyDevicesFiltersByUser` |
+| D3 | Headscale API unavailable / non-200 during discovery | `/policy` fails closed with 503; no cached/partial document is signed | `TestPolicyEndpointFailsClosedWhenDiscoveryFails`, `TestHeadscaleNodeListerFailsClosed` |
+| D4 | Malformed Headscale response | JSON parse error fails closed (`ErrNodeList`), no partial registration | `TestHeadscaleNodeListerFailsClosed` |
+| D5 | Plain-HTTP Headscale URL / MITM | `HeadscaleNodeLister` accepts HTTPS only (test-only plain-HTTP escape hatch is not wired into the CLI) | `TestHeadscaleNodeListerRequiresHTTPSInProduction` |
+| D6 | Oversized Headscale response (memory abuse) | 4 MiB response cap | `TestHeadscaleNodeListerFailsClosed` (oversize case) |
+| D7 | API key leaks into an error, log or response | Errors carry only status/shape, never the key or response body | `TestHeadscaleNodeListerFailsClosed` (secret-echo assertion) |
+| D8 | Duplicate node entries / node-key rotation | Registration is keyed by StableID; a changed NodeKey updates the grant in place | `TestSyncPolicyDevicesUpdatesRotatedNodeKey` |
+| D9 | Tagged devices with an empty user ID | Skipped by the same user filter; never assigned to a user | `TestSyncPolicyDevicesFiltersByUser` |
+| D10 | Discovered grants lost on Control restart | Discovery changes are persisted to the Control store (`policy_devices`) | `TestPolicyEndpointPersistsDiscoveredDevices` |
+| D11 | Discovery on every policy GET causes unbounded Headscale load | Policy fetches are already Node-side rate-limited (5 s); discovery is a single bounded list call with a 20 s timeout | design constraint + `TestPolicyEndpointUsesDiscoveredDevices` (one list call per fetch) |
+| D12 | Device removed from Headscale remains granted | Policy application stays additive; removal requires an explicit `revoke-device` (same limitation as P24) | documented limitation |
+
 Open gaps (not claimed as fixed):
 
-- Control does not yet learn devices automatically from Headscale; the
-  `/admin/policy` registration surface is the current way to populate the
-  policy. Automatic discovery is the remaining production gap.
 - There is no background push channel: "policy distribution" is a signed
   document fetched on demand after a fail-closed denial (see
-  `docs/V2_POLICY_PUSH.md`).
+  `docs/V2_POLICY_PUSH.md`). Device discovery runs synchronously before
+  issuing that document.
+- Policy application is additive; a device removed from Headscale is not
+  removed from a Node by discovery alone (D12).

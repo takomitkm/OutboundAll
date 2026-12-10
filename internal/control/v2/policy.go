@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -27,9 +28,9 @@ func (s *Service) SetPolicySigner(priv ed25519.PrivateKey, ttl time.Duration) {
 	s.policyTTL = ttl
 }
 
-// RegisterPolicyDevice records a device grant for a user+node. In production
-// the Control API learns devices from Headscale; this method is the local
-// registration surface used by tests and the admin endpoint.
+// RegisterPolicyDevice records a device grant for a user+node. The admin
+// endpoint uses this surface; automatic Headscale discovery uses
+// SyncPolicyDevicesFromHeadscale and ends in the same policy_devices store.
 func (s *Service) RegisterPolicyDevice(userID, nodeID, stableID, nodeKey string) error {
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(nodeID) == "" ||
 		strings.TrimSpace(stableID) == "" || strings.TrimSpace(nodeKey) == "" {
@@ -37,17 +38,75 @@ func (s *Service) RegisterPolicyDevice(userID, nodeID, stableID, nodeKey string)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, err := s.registerPolicyDeviceLocked(userID, nodeID, stableID, nodeKey)
+	return err
+}
+
+// registerPolicyDeviceLocked records one grant and reports whether the
+// stored device list changed. Callers must hold s.mu.
+func (s *Service) registerPolicyDeviceLocked(userID, nodeID, stableID, nodeKey string) (bool, error) {
 	key := userID + "|" + nodeID
 	list := s.policyDevices[key]
 	for i := range list {
 		if list[i].StableID == stableID {
+			if list[i].NodeKey == nodeKey {
+				return false, nil
+			}
 			list[i].NodeKey = nodeKey
 			s.policyDevices[key] = list
-			return nil
+			return true, nil
 		}
 	}
 	s.policyDevices[key] = append(list, authv3.PolicyDevice{StableID: stableID, NodeKey: nodeKey})
-	return nil
+	return true, nil
+}
+
+// SetNodeLister configures automatic device discovery from Headscale.
+func (s *Service) SetNodeLister(l NodeLister) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nodeLister = l
+}
+
+// SyncPolicyDevicesFromHeadscale pulls the current Headscale node list and
+// registers every device owned by userID for nodeID. It never registers a
+// device belonging to another user and never registers a node without a
+// stable id or NodeKey. The returned count is the number of changed grants.
+func (s *Service) SyncPolicyDevicesFromHeadscale(ctx context.Context, userID, nodeID string) (int, error) {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(nodeID) == "" {
+		return 0, errors.New("control: user and node are required")
+	}
+	s.mu.Lock()
+	lister := s.nodeLister
+	s.mu.Unlock()
+	if lister == nil {
+		return 0, nil
+	}
+	nodes, err := lister.ListNodes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	changed := 0
+	for _, n := range nodes {
+		if n.User.ID != userID || strings.TrimSpace(n.ID) == "" || strings.TrimSpace(n.NodeKey) == "" {
+			continue
+		}
+		did, err := s.registerPolicyDevice(userID, nodeID, n.ID, n.NodeKey)
+		if err != nil {
+			return changed, err
+		}
+		if did {
+			changed++
+		}
+	}
+	return changed, nil
+}
+
+// registerPolicyDevice locks and delegates to registerPolicyDeviceLocked.
+func (s *Service) registerPolicyDevice(userID, nodeID, stableID, nodeKey string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.registerPolicyDeviceLocked(userID, nodeID, stableID, nodeKey)
 }
 
 // IssuePolicy builds and signs a policy document for user+node. Each call
@@ -89,7 +148,7 @@ func (s *Service) IssuePolicy(userID, nodeID string, now time.Time) ([]byte, err
 // policyHandler serves the signed policy document for a user+node. The
 // document is public-read but self-authenticating (ed25519), so no bearer
 // token is required; a Node only trusts its pinned Control public key.
-func policyHandler(svc *Service) http.HandlerFunc {
+func policyHandler(svc *Service, persistPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -106,6 +165,20 @@ func policyHandler(svc *Service) http.HandlerFunc {
 		if svc == nil {
 			writeErr(w, http.StatusServiceUnavailable, "policy not configured")
 			return
+		}
+		// Automatic device discovery: learn the user's current devices from
+		// Headscale before signing. A discovery failure fails closed (503)
+		// instead of serving a policy built from stale/partial data.
+		changed, err := svc.SyncPolicyDevicesFromHeadscale(r.Context(), userID, nodeID)
+		if err != nil {
+			writeErr(w, http.StatusServiceUnavailable, "policy device discovery failed")
+			return
+		}
+		if changed > 0 && persistPath != "" {
+			if err := svc.Save(persistPath); err != nil {
+				writeErr(w, http.StatusInternalServerError, "policy store write failed")
+				return
+			}
 		}
 		payload, err := svc.IssuePolicy(userID, nodeID, time.Now())
 		if err != nil {

@@ -113,6 +113,14 @@ monotonic `serial` per user+node. Device grants persist in the store
 restart neither loses grants nor issues a stale serial. The signing key is
 read from the environment only and never stored.
 
+Before signing, `GET /policy` performs automatic device discovery through
+the Headscale management API (`GET /api/v1/node`, same
+`--headscale-url`/`--api-key-env` credentials as PreAuthKey issuance):
+nodes are filtered by `user.id == user_id`, and each `(id, nodeKey)` pair
+is registered for the requested Node. Discovery failure returns 503 (fail
+closed); changed grants are persisted to `policy_devices`.
+`POST /admin/policy` remains available as a manual override.
+
 The Node side is configured with
 `v2 node run --policy-url 'https://.../policy?node=A-alice' --policy-key policy.pub`;
 on a fail-closed admission of an unknown device it pulls once (5 s rate
@@ -152,7 +160,7 @@ key material; `TestHeadscaleIssuerLive` against v0.29.7 and v0.29.8.
   protected by OS-level access to the control dir.
 - Automatic Node Catalog reporting from Nodes; the catalog is populated by
   Control-side code and tests.
-- Automatic device discovery from Headscale: policy device grants are
-  registered through the authenticated `POST /admin/policy` surface today;
-  the policy is delivered by pull on demand (see
-  `docs/V2_POLICY_PUSH.md`).
+- Background device-discovery polling: discovery runs synchronously before
+  each `/policy` issuance. Device removal from Headscale is not propagated
+  to a Node by discovery alone (policy application is additive; use
+  `revoke-device`).

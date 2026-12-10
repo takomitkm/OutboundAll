@@ -44,6 +44,7 @@ CI run 48640250035 (all jobs green), and the unit suites named below.
 | One-time, hashed, user-bound invite token (single use, expiry, revoke) | PASS(unit) | `internal/control/v2` (red-green shown in the audit log) |
 | Node catalog separated from the Headscale DB, strict host-key pins | PASS(unit) | same |
 | Controller discovery filtered by verified user, PQ policy copied | PASS(unit) | same |
+| Automatic device discovery from Headscale for signed policy grants | PASS(unit) + PASS(live) | `HeadscaleNodeLister` + `SyncPolicyDevicesFromHeadscale`: user filtering, keyless-node skip, NodeKey rotation, discovery failure fail-closed, persistence; live run against Headscale v0.29.8 with enrolled node `b1`: `GET /policy` returned `stable_id=1` with the real NodeKey and the store held `policy_devices={"1|e2e-node-policy":1}` — `docs/V2_POLICY_PUSH.md` |
 | Durable control store (invites hash-only, revocation/used state, catalog pins) | PASS(unit) | `control.Save`/`LoadService`; tests for hash-only file, replay-after-reload, revoked-after-reload, pin survival; revert checks red |
 | Headscale HTTP PreAuthKey issuance (`HeadscaleIssuer`) | PASS(unit) + PASS(live) | httptest matrix (auth header, single-use/non-ephemeral/expiry/user binding, fail closed) plus env-gated live test creating a real key on Headscale v0.29.7 and v0.29.8 |
 | 102 enrollment HTTP endpoint (`/enroll` + `v2 control serve`) | PASS(unit) + PASS(live endpoint) | handler tests (user derived from invite, header mismatch 403, replay 401, expiry, method, no secret echo, persisted used state) and a live TLS run against real Headscale v0.29.8 returning a real `hskey-auth-...`; replay 401; store had used state and no key material |
@@ -148,11 +149,11 @@ not reset promptly (robustness gap; no session, fail closed).
    an already-granted user is now PASS(unit) + PASS (real E2E): a signed
    Control policy was pulled and applied with no action on the Node
    (`docs/V2_POLICY_PUSH.md`; failure modes in
-   `docs/V2_POLICY_PUSH_FAILURE_MODES.md`). Still open: Control-side
-   automatic device discovery from Headscale (grants are registered through
-   the authenticated `/admin/policy` surface), B1 re-login on a new
-   computer UNVERIFIED, prompt client teardown with TUN clients
-   UNVERIFIED.
+   `docs/V2_POLICY_PUSH_FAILURE_MODES.md`). Control-side automatic device
+   discovery from Headscale is PASS(unit) + PASS(live) as well (`GET
+   /api/v1/node` → `policy_devices`, see `docs/V2_POLICY_PUSH.md`). Still
+   open: B1 re-login on a new computer UNVERIFIED, prompt client teardown
+   with TUN clients UNVERIFIED.
 5. Headscale/DERP outage and recovery E2E — PASS on the local harness
    (`docs/V2_E2E_OUTAGE.md`). Still UNVERIFIED: a remote 102 outage/real
    network partition, and a direct-path (non-DERP) outage.

@@ -50,9 +50,18 @@ before looking at any field.
   (`Authorization: Bearer <token from --admin-token-env>`), body
   `{"user_id","node_id","stable_id","node_key"}`. It records one device
   grant; repeated registration of the same stable ID updates its node key.
-  Grants are persisted in the Control store (`policy_devices`), so a
-  Control restart does not lose them. This is the local/administrative
-  surface that stands in for Headscale device discovery today.
+  This remains available as a manual override.
+
+Before signing `GET /policy`, Control performs **automatic device
+discovery** through the Headscale management API (`GET /api/v1/node`,
+`Authorization: Bearer <management key>`): it reads the node list, keeps
+only nodes whose `user.id` equals the requested `user_id`, and registers
+each `(id, nodeKey)` pair for the requested application Node. A discovery
+failure fails the policy request closed (503); changed grants are
+persisted in the Control store (`policy_devices`). The node list is never
+used as an authorization source by itself — the resulting document is
+still signed and verified, and revocation precedence on the Node is
+unchanged.
 
 Server flags: `--policy-key-env ENV` (64 hex bytes = ed25519 private key,
 environment only) together with the existing `--admin-token-env`. The
@@ -172,6 +181,19 @@ Run artifacts (local, not committed): `.tmp/e2e-policy/evidence/` contains
 the raw registry, audit and status transcripts for the runs; the final
 run is `run3-transcript.txt`.
 
+### Control-side automatic discovery — live check (2026-12-11)
+
+A separate live check exercised discovery against a real Headscale
+v0.29.8 (same binary/commit as the single-Node re-run): with one node
+`b1` (Headscale id `1`, NodeKey `nodekey:3e0a...`) enrolled under user
+`1`, `v2 control serve` was started with a real Headscale management API
+key and the policy signing key. No `/admin/policy` call was made. A single
+`GET /policy?user=1&node=e2e-node-policy` returned a signed document with
+**one discovered device**: `stable_id=1`, the node's current NodeKey; the
+store's `policy_devices` then contained `{"1|e2e-node-policy": 1}`.
+`TestHeadscaleNodeListerLive` also passed against the same Headscale (real
+`/api/v1/node` shape, no fixture).
+
 ## Unit / integration coverage
 
 - `internal/authorize/v3/policy_test.go`: round-trip and all rejection
@@ -179,6 +201,15 @@ run is `run3-transcript.txt`.
   revocation), atomicity of conflicting documents.
 - `internal/control/v2/policy_test.go`: signed `/policy` serial progress,
   disabled signer, missing params, admin bearer matrix.
+- `internal/control/v2/policy_discovery_test.go`: user filtering, skipped
+  keyless nodes, NodeKey rotation, endpoint discovery, discovery failure
+  fail-closed, discovered-grant persistence.
+- `internal/control/v2/headscale_nodes_test.go`: real `/api/v1/node`
+  request shape, HTTPS-only, malformed/non-200/oversize responses,
+  secret-free errors, env-gated live API check.
+- `internal/control/v2/headscale_nodes_test.go`: real `/api/v1/node`
+  request shape, HTTPS-only, malformed/non-200/oversize responses,
+  secret-free errors, env-gated live API check.
 - `internal/node/v2/policy_sync_test.go`: pull on unknown device, no pull
   for bad signatures, no pull for revoked users, rate limiting, `OnApplied`
   observability.
@@ -193,10 +224,14 @@ run is `run3-transcript.txt`.
 
 - The delivery model is **pull on demand**, not a server-initiated push
   channel; a denied connection triggers the fetch.
-- Control-side automatic discovery of Headscale devices is not
-  implemented: grants are registered through `/admin/policy` today.
+- Device discovery is synchronous before each policy issuance; there is no
+  background poller. A Headscale API outage makes `/policy` fail closed
+  (503) rather than serve a stale device list.
 - Policy application is additive; removing a device requires an explicit
-  `revoke-device` on the Node.
+  `revoke-device` on the Node. A device removed from Headscale is therefore
+  not removed from a Node by discovery alone.
+- Discovery uses the same Headscale management API key as PreAuthKey
+  issuance; the key stays on the Control host and never reaches a Node.
 - The E2E is a single-host harness with userspace clients and DERP transport;
   TUN clients and a real 102 deployment of the policy signer were not
   exercised.

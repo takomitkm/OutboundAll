@@ -63,6 +63,9 @@ func runV2ControlServe(args []string) error {
 			return fmt.Errorf("%w: policy key env %s is empty or not 64 hex bytes", errs.ErrUsage, cfg.PolicyKeyEnv)
 		}
 		svc.SetPolicySigner(ed25519.PrivateKey(key), 5*time.Minute)
+		// Automatic device discovery shares the Headscale management API key
+		// with the PreAuthKey issuer; it never reaches a Node.
+		svc.SetNodeLister(&controlv2.HeadscaleNodeLister{BaseURL: cfg.HeadscaleURL, APIKey: apiKey})
 	}
 	handler := controlv2.NewControlMux(svc, issuer,
 		controlv2.EnrollOptions{PersistPath: cfg.Store},
