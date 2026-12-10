@@ -16,7 +16,9 @@ func TestNamedPipeRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, err := NodePipeName(t.TempDir())
+	// One data dir for both sides: the pipe name is data-dir scoped.
+	dataDir := t.TempDir()
+	name, err := NodePipeName(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +31,7 @@ func TestNamedPipeRoundTrip(t *testing.T) {
 	go func() { _ = tr.Serve(ctx) }()
 	defer tr.Close()
 
-	cli, err := NewClient(t.TempDir())
+	cli, err := NewClient(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
