@@ -123,11 +123,11 @@ func TestHardenCAFilesRejectsMissingAndAppliesACL(t *testing.T) {
 // Generated configs must use forward slashes on Windows paths.
 func TestGenerateSSHDConfigNormalizesWindowsPaths(t *testing.T) {
 	cfg := GenerateSSHDConfig(SSHDConfigParams{
-		Port: "19022",
-		HostKey: `S:\data\keys\host_ed25519`,
-		AuthorizedKeys: `S:\data\keys\authorized_keys`,
-		PidFile: `S:\data\state\sshd.pid`,
-		TrustedUserCAKeys: `S:\data\ca\trusted_user_ca.pub`,
+		Port:                     "19022",
+		HostKey:                  `S:\data\keys\host_ed25519`,
+		AuthorizedKeys:           `S:\data\keys\authorized_keys`,
+		PidFile:                  `S:\data\state\sshd.pid`,
+		TrustedUserCAKeys:        `S:\data\ca\trusted_user_ca.pub`,
 		AuthorizedPrincipalsFile: `S:\data\ca\principals`,
 	})
 	for _, bad := range []string{`\data\`, `\keys\`, `\ca\`} {
