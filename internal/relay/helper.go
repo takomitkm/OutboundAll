@@ -10,11 +10,16 @@
 package relay
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -51,11 +56,256 @@ func (h *Helper) TunnelCommand(port int, original string) (string, int) {
 		return h.check(port)
 	case strings.HasPrefix(original, "register "):
 		return h.register(port, strings.TrimPrefix(original, "register "))
+	case original == ControllerKeysCommand:
+		// Node tunnel keys are bound to a forced command that cannot request a
+		// shell; exposing the read-only authoritative key set is safe here and
+		// avoids turning every Node into a B-device registry.
+		return h.controllerKeys()
 	case original == "get openssh":
 		return h.serveFile(h.OpenSSHZip)
 	default:
 		return "DENY: unknown request\n", 1
 	}
+}
+
+// ServiceCommand handles a controller connection authenticated with a normal
+// SSH user key. It is deliberately a READ-ONLY discovery surface: no node
+// registration, no credential issuance, no remote command execution.
+func (h *Helper) ServiceCommand(original string) (string, int) {
+	original = strings.TrimSpace(original)
+	switch {
+	case original == ControllerKeysCommand:
+		return h.controllerKeys()
+	case original == NodeListCommand:
+		return h.nodeList()
+	default:
+		return "DENY: unknown service request\n", 1
+	}
+}
+
+func (h *Helper) controllerKeys() (string, int) {
+	r, err := h.Store.Load()
+	if err != nil {
+		return "DENY: registry unavailable\n", 1
+	}
+	seen := map[string]bool{}
+	keys := make([]ControllerKey, 0, len(r.ControllerKeys))
+	for _, k := range r.ControllerKeys {
+		if k == nil || k.Source == "admin-removed" || seen[k.Fingerprint] {
+			continue
+		}
+		seen[k.Fingerprint] = true
+		keys = append(keys, *k)
+	}
+	if len(keys) == 0 {
+		raw, _ := os.ReadFile(h.AKPath)
+		keys = append(keys, ControllerPublicKeys(string(raw))...)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].Fingerprint < keys[j].Fingerprint })
+	resp := struct {
+		OK    bool            `json:"ok"`
+		Keys  []ControllerKey `json:"keys"`
+		Next  string          `json:"next_sync"`
+		Notes string          `json:"notes,omitempty"`
+	}{true, keys, "60s", "authoritative controller keys from relay SSH user keys"}
+	b, _ := json.Marshal(resp)
+	return string(b) + "\n", 0
+}
+
+func (h *Helper) nodeList() (string, int) {
+	r, err := h.Store.Load()
+	if err != nil {
+		return "DENY: registry unavailable\n", 1
+	}
+	names := make([]string, 0, len(r.Nodes))
+	for name := range r.Nodes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	type nodeView struct {
+		Name       string `json:"name"`
+		State      string `json:"state"`
+		RelayAddr  string `json:"relay_addr"`
+		RelayPort  int    `json:"relay_port"`
+		RelayUser  string `json:"relay_user"`
+		RemotePort int    `json:"remote_port"`
+		NodeUser   string `json:"node_user,omitempty"`
+	}
+	nodes := make([]nodeView, 0, len(names))
+	for _, name := range names {
+		n := r.Nodes[name]
+		if n == nil || n.State != "active" {
+			continue
+		}
+		u := n.Hardware.User
+		if u == "" {
+			u = r.AdvertiseUser
+		}
+		nodes = append(nodes, nodeView{
+			Name: name, State: n.State,
+			RelayAddr: advertiseAddress(r), RelayPort: advertisePortOf(r),
+			RelayUser: r.AdvertiseUser, RemotePort: n.Ports.SSH, NodeUser: u,
+		})
+	}
+	resp := struct {
+		OK    bool       `json:"ok"`
+		Nodes []nodeView `json:"nodes"`
+	}{true, nodes}
+	b, _ := json.Marshal(resp)
+	return string(b) + "\n", 0
+}
+
+func advertiseAddress(r *Registry) string {
+	if r == nil || r.Advertise == "" {
+		return "10.101.54.192"
+	}
+	a := r.Advertise
+	if i := strings.LastIndex(a, ":"); i >= 0 {
+		numeric := true
+		for _, c := range a[i+1:] {
+			if c < '0' || c > '9' {
+				numeric = false
+				break
+			}
+		}
+		if numeric {
+			a = a[:i]
+		}
+	}
+	return a
+}
+
+func advertisePortOf(r *Registry) int {
+	if r == nil || r.Advertise == "" {
+		return 18322
+	}
+	a := r.Advertise
+	if i := strings.LastIndex(a, ":"); i >= 0 {
+		p := 0
+		for _, c := range a[i+1:] {
+			if c < '0' || c > '9' {
+				return 18322
+			}
+			p = p*10 + int(c-'0')
+		}
+		if p > 0 {
+			return p
+		}
+	}
+	return 18322
+}
+
+// CreateInvitation stores a high-entropy one-time token as SHA-256 and returns
+// the plaintext only once, for the administrator to hand to a new Node.
+func (s *Store) CreateInvitation(ttl time.Duration, maxUses int, nodePrefix string) (string, string, error) {
+	token, err := newInviteToken()
+	if err != nil {
+		return "", "", err
+	}
+	if maxUses <= 0 {
+		maxUses = 1
+	}
+	id := "invite-" + randHex(8)
+	now := time.Now().UTC()
+	err = s.WithLock(func(r *Registry) error {
+		r.Invitations[id] = &Invitation{
+			ID: id, TokenHash: hashToken(token), CreatedAt: now.Format(time.RFC3339),
+			ExpiresAt: now.Add(ttl).Format(time.RFC3339), MaxUses: maxUses, NodePrefix: nodePrefix,
+		}
+		return nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return id, token, nil
+}
+
+// ServiceKeyLine renders the restricted authorized_keys line for a dedicated
+// OutboundAll service identity. It lives under the SAME relay account (no root
+// required to create it) but is locked to the read-only helper: no shell, no
+// port forwarding, no pty, no agent forwarding, no X11, no user-rc.
+func ServiceKeyLine(helperPath string, pub crypto.AuthorizedKey) string {
+	return fmt.Sprintf("restrict,command=%s,no-port-forwarding,no-pty,no-user-rc,no-agent-forwarding,no-X11-forwarding %s OutboundAll-service",
+		AKOptionValue(ShellQuote(helperPath)+" relay-helper service"),
+		pub.Type+" "+b64Body(pub))
+}
+
+func InviteKeyLine(helperPath, inviteID string, pub crypto.AuthorizedKey) string {
+	return fmt.Sprintf("restrict,command=%s,no-port-forwarding,no-pty,no-user-rc %s OutboundAll-invite-%s",
+		AKOptionValue(ShellQuote(helperPath)+" relay-helper --invite "+inviteID+" redeem"),
+		pub.Type+" "+b64Body(pub), inviteID)
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func newInviteToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// ControllerPublicKeys derives the authorized controller set from the relay's
+// authorized_keys. Only plain, unrestricted ssh-ed25519 key lines with a
+// non-OutboundAll comment qualify. Restricted/forced-command keys, node tunnel
+// keys and credential keys are excluded by construction.
+func ControllerPublicKeys(akContent string) []ControllerKey {
+	seen := map[string]ControllerKey{}
+	for _, line := range strings.Split(akContent, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.Contains(line, ",") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || strings.HasPrefix(fields[0], "command=") || strings.HasPrefix(fields[0], "restrict") {
+			continue
+		}
+		if strings.ContainsAny(fields[0], "\"'") {
+			continue
+		}
+		pub, err := crypto.ParsePublicKeyLine(line)
+		if err != nil {
+			continue
+		}
+		comment := strings.TrimSpace(pub.Comment)
+		if strings.HasPrefix(comment, "OutboundAll-node-") || strings.HasPrefix(comment, "OutboundAll-credential-") {
+			continue
+		}
+		if strings.Contains(line, "permitlisten=") || strings.Contains(line, "no-port-forwarding") {
+			continue
+		}
+		fp := pub.Fingerprint()
+		if _, exists := seen[fp]; exists {
+			continue
+		}
+		seen[fp] = ControllerKey{Fingerprint: fp, PublicLine: pub.Type + " " + base64.StdEncoding.EncodeToString(pub.Blob), Comment: comment, Source: "authorized_keys"}
+	}
+	out := make([]ControllerKey, 0, len(seen))
+	for _, k := range seen {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Fingerprint < out[j].Fingerprint })
+	return out
+}
+
+// ServiceKeyAuthorized reports whether an SSH public key line belongs to the
+// controller-authorized set (the caller's key was accepted by relay sshd).
+func ServiceKeyAuthorized(akContent, publicLine string) bool {
+	pub, err := crypto.ParsePublicKeyLine(strings.TrimSpace(publicLine))
+	if err != nil {
+		return false
+	}
+	fp := pub.Fingerprint()
+	for _, k := range ControllerPublicKeys(akContent) {
+		if k.Fingerprint == fp {
+			return true
+		}
+	}
+	return false
 }
 
 // EnrollCommand handles a credential connection: `enroll <pubkey-line>`.
@@ -160,6 +410,159 @@ func (h *Helper) helperPathFromArgs() string {
 		return os.Args[0]
 	}
 	return "OutboundAll"
+}
+
+type credentialIssueDoc struct {
+	Version      int    `json:"credential_version"`
+	PrivateKey   string `json:"private_key_openssh"`
+	PortsSSH     int    `json:"ports_ssh"`
+	PortsApp     int    `json:"ports_app"`
+	RelayAddress string `json:"relay_address,omitempty"`
+	RelayPort    int    `json:"relay_port,omitempty"`
+	RelayUser    string `json:"relay_user,omitempty"`
+	ExpiresAt    string `json:"expires_at"`
+}
+
+func issueCredentialForKey(kp crypto.KeyPair, relayAddr, relayUser string, relayPort int, ports relayPorts, exp time.Time) string {
+	doc := credentialIssueDoc{
+		Version: 1, PrivateKey: string(kp.Private),
+		PortsSSH: ports.SSH, PortsApp: ports.App,
+		RelayAddress: relayAddr, RelayPort: relayPort, RelayUser: relayUser,
+		ExpiresAt: exp.UTC().Format(time.RFC3339),
+	}
+	raw, _ := json.Marshal(doc)
+	return base64.StdEncoding.EncodeToString(raw)
+}
+
+type relayPorts struct {
+	SSH int
+	App int
+}
+
+func relayPortFromAdvertise(r *Registry) int {
+	return advertisePortOf(r)
+}
+
+// RedeemInvite consumes a short-lived invitation and issues an enrollment
+// credential for one submitted node public key. It is exposed only through a
+// forced-command key carrying the INVITE ID in its comment; the token itself
+// travels in SSH_ORIGINAL_COMMAND and is never persisted in plaintext.
+func (h *Helper) RedeemInvite(inviteID, original string) (string, int) {
+	original = strings.TrimSpace(original)
+	if !strings.HasPrefix(original, "redeem ") {
+		return "DENY: redeem expects a token\n", 1
+	}
+	parts := strings.Fields(original)
+	if len(parts) < 2 || len(parts) > 3 {
+		return "DENY: redeem expects <token> [node-name]\n", 1
+	}
+	token := parts[1]
+	requested := ""
+	if len(parts) == 3 {
+		requested = sanitizeNodeName(parts[2])
+		if requested == "" {
+			return "DENY: bad node name\n", 1
+		}
+	}
+	kp, err := crypto.Generate("OutboundAll-credential")
+	if err != nil {
+		return "DENY: keygen failed\n", 1
+	}
+	credID := "cred-" + randHex(6)
+	now := h.Now().UTC()
+	exp := now.Add(15 * time.Minute)
+	tokenHash := hashToken(token)
+	credB64 := ""
+	var nodeName string
+	err = h.Store.WithLock(func(r *Registry) error {
+		inv := r.Invitations[inviteID]
+		if inv == nil || inv.Revoked || inv.TokenHash != tokenHash {
+			return fmt.Errorf("%w: unknown invitation", ErrInviteBad)
+		}
+		expAt, perr := time.Parse(time.RFC3339, inv.ExpiresAt)
+		if perr != nil || now.After(expAt) {
+			return fmt.Errorf("%w: expired", ErrInviteBad)
+		}
+		if inv.MaxUses <= 0 || inv.Uses >= inv.MaxUses {
+			return fmt.Errorf("%w: already spent", ErrInviteBad)
+		}
+		nodeName = requested
+		if nodeName == "" {
+			nodeName = sanitizeNodeName(inv.NodePrefix + "-" + randHex(4))
+		}
+		if nodeName == "" {
+			nodeName = "node-" + randHex(6)
+		}
+		if _, exists := r.Nodes[nodeName]; exists && r.Nodes[nodeName].State != "revoked" {
+			return fmt.Errorf("%w: node already exists", ErrInviteBad)
+		}
+		ports, aerr := AllocatePair(r, UsedPorts(r), nil)
+		if aerr != nil {
+			return aerr
+		}
+		n := r.Nodes[nodeName]
+		if n == nil {
+			n = &NodeRecord{Ports: ports, RegisteredAt: now.Format(time.RFC3339)}
+			r.Nodes[nodeName] = n
+		} else {
+			n.Ports = ports
+			n.RegisteredAt = now.Format(time.RFC3339)
+		}
+		n.State = "pending"
+		n.CredentialID = credID
+		r.Credentials[credID] = &Credential{
+			Node: nodeName, PubKeyFP: kp.Public.Fingerprint(),
+			ExpiresAt: exp.Format(time.RFC3339), CreatedAt: now.Format(time.RFC3339),
+		}
+		inv.Uses++
+
+		raw, rerr := os.ReadFile(h.AKPath)
+		if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			return rerr
+		}
+		entries := Parse(string(raw))
+		entries = append(entries, Entry{Raw: CredentialLine(h.helperPathFromArgs(), credID, kp.Public), Kind: "credential", Name: credID})
+		if werr := WriteWithBackup(h.AKPath, Render(entries)); werr != nil {
+			return werr
+		}
+		credB64 = issueCredentialForKey(kp, advertiseAddress(r), r.AdvertiseUser, relayPortFromAdvertise(r),
+			relayPorts{SSH: n.Ports.SSH, App: n.Ports.App}, exp)
+		return nil
+	})
+	if err != nil {
+		return fmt.Sprintf("DENY: %v\n", err), 1
+	}
+	if h.AuditPath != "" {
+		_ = AppendAudit(h.AuditPath, AuditEvent{
+			At: now.Format(time.RFC3339), Event: "invite.redeem", Node: nodeName,
+			Detail: "invite=" + inviteID + " credential=" + credID,
+		})
+	}
+	return "CREDENTIAL-B64=" + credB64 + "\n", 0
+}
+
+var nodeNameRe = regexp.MustCompile(`[^a-zA-Z0-9-]`)
+
+func randHex(n int) string {
+	const hex = "0123456789abcdef"
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	for i := range b {
+		b[i] = hex[int(b[i])%16]
+	}
+	return string(b)
+}
+
+func sanitizeNodeName(s string) string {
+	s = strings.TrimSpace(strings.ToLower(nodeNameRe.ReplaceAllString(strings.TrimSpace(strings.ToLower(s)), "-")))
+	for strings.Contains(s, "--") {
+		s = strings.ReplaceAll(s, "--", "-")
+	}
+	s = strings.Trim(s, "-")
+	if len(s) > 48 {
+		s = s[:48]
+	}
+	return s
 }
 
 func (h *Helper) check(port int) (string, int) {

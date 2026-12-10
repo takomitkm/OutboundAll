@@ -26,7 +26,8 @@ type Anchor struct {
 	Node       string `json:"node,omitempty"`        // OutboundAll node name (kind=OutboundAll)
 	RelayAddr  string `json:"via_relay,omitempty"`   // host:port (kind=OutboundAll)
 	RelayPort  int    `json:"relay_port,omitempty"`  // relay ssh port (kind=OutboundAll)
-	RelayUser  string `json:"relay_user,omitempty"`  // relay ssh user (kind=OutboundAll)
+	RelayUser  string `json:"relay_user,omitempty"`  // relay ssh user (first hop)
+	NodeUser   string `json:"node_user,omitempty"`   // Windows user on the node (final hop)
 	RemotePort int    `json:"remote_port,omitempty"` // node sshd port on the relay loopback (kind=OutboundAll)
 	LocalPort  int    `json:"local_port,omitempty"`  // optional pre-built -L anchor
 	Note       string `json:"note,omitempty"`

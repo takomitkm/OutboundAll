@@ -86,6 +86,14 @@ jobs:
           echo '--- dist ---'
           ls -l dist
 
+      - name: stamp install.ps1 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Inject the real release SHA-256 into the one-command installer so
+          # `irm ... | iex` can never execute an unverified binary.
+          python3 scripts/stamp_installer.py install.ps1 dist "$TAG"
+
       - name: write release notes
         shell: bash
         run: |
@@ -172,9 +180,9 @@ jobs:
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG already exists -- re-uploading assets with --clobber"
-            gh release upload "$TAG" dist/OutboundAll-* dist/SHA256SUMS --clobber
+            gh release upload "$TAG" dist/OutboundAll-* dist/SHA256SUMS dist/install-*.ps1 --clobber
           else
-            gh release create "$TAG" dist/OutboundAll-* dist/SHA256SUMS \
+            gh release create "$TAG" dist/OutboundAll-* dist/SHA256SUMS dist/install-*.ps1 \
               --target "$GITHUB_SHA" \
               --title "OutboundAll ${TAG} (Go edition)" \
               --notes-file RELEASE_NOTES.md

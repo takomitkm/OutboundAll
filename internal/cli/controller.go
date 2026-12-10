@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"github.com/takomitkm/outboundall/internal/crypto"
 	"github.com/takomitkm/outboundall/internal/errs"
 	"github.com/takomitkm/outboundall/internal/platform"
+	"github.com/takomitkm/outboundall/internal/relay"
 )
 
 // controllerPaths resolves the controller config layout.
@@ -36,6 +38,24 @@ func runControllerImpl(args []string) error {
 	}
 	sshExe := "ssh"
 	ctrlDir := platform.DataDir("controller")
+
+	// Pull out global flags regardless of position. Positional form is kept for
+	// backward compatibility with existing scripts/docs.
+	userOverride, relaySpec, args := extractControllerFlags(args)
+
+	// Auto-discovery: --relay USER@HOST:PORT makes the controller query the
+	// Relay's node registry through the caller's normal SSH identity (102 is the
+	// single trust source). Discovered nodes are merged into the local cache.
+	if relaySpec != "" {
+		relayUser, relayAddr, relayPort := parseControllerRelay(relaySpec)
+		if err := discoverAndMerge(reg, machinesPath, sshExe, relayUser, relayAddr, relayPort); err != nil {
+			return err
+		}
+	}
+
+	// anchor argv builders honor --user and fall back to no -i when the legacy
+	// manager key is absent (manager-key-free mode uses B's SSH agent/identity).
+	setAnchorUserOverride(userOverride)
 
 	switch args[0] {
 	case "init":
@@ -253,7 +273,7 @@ func anchorArgs(a controller.Anchor) []string {
 		if a.RemotePort > 0 {
 			args = append(args, "-p", fmt.Sprint(a.RemotePort))
 		}
-		user := a.RelayUser
+		user := finalUser(a)
 		if user == "" {
 			user = "user"
 		}
@@ -282,7 +302,7 @@ func sftpArgs(a controller.Anchor) []string {
 		if a.RemotePort > 0 {
 			args = append(args, "-P", fmt.Sprint(a.RemotePort))
 		}
-		user := a.RelayUser
+		user := finalUser(a)
 		if user == "" {
 			user = "user"
 		}
@@ -343,4 +363,116 @@ func printTrail(trail []controller.ProbeResult) {
 func failoverReport(machine string, err error) error {
 	fmt.Fprintf(os.Stderr, "machine %s: %v\n", machine, err)
 	return fmt.Errorf("%w: all anchors failed (see trail above)", errs.ErrGeneric)
+}
+
+// --- auto-discovery and two-phase user separation -------------------------
+
+var (
+	anchorUserOverride string
+)
+
+func setAnchorUserOverride(u string) { anchorUserOverride = strings.TrimSpace(u) }
+
+// extractControllerFlags removes --user/--relay (and --user=... forms) from
+// the argument list. They may appear before or after the subcommand.
+func extractControllerFlags(args []string) (user, relay string, rest []string) {
+	rest = make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--user" && i+1 < len(args):
+			user = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--user="):
+			user = strings.TrimPrefix(a, "--user=")
+		case a == "--relay" && i+1 < len(args):
+			relay = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--relay="):
+			relay = strings.TrimPrefix(a, "--relay=")
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return user, relay, rest
+}
+
+func parseControllerRelay(spec string) (user, addr string, port int) {
+	user, addr, _ = strings.Cut(spec, "@")
+	addr, portText, _ := strings.Cut(addr, ":")
+	port = 22
+	if portText != "" {
+		for _, r := range portText {
+			if r < '0' || r > '9' {
+				return user, addr, 22
+			}
+			port = port*10 + int(r-'0')
+		}
+	}
+	if user == "" {
+		user = "user"
+	}
+	return user, addr, port
+}
+
+type discoveredNode struct {
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	RelayAddr  string `json:"relay_addr"`
+	RelayPort  int    `json:"relay_port"`
+	RelayUser  string `json:"relay_user"`
+	RemotePort int    `json:"remote_port"`
+	NodeUser   string `json:"node_user"`
+}
+
+func discoverAndMerge(reg *controller.Registry, machinesPath, sshExe, relayUser, relayAddr string, relayPort int) error {
+	addr := relayAddr + ":" + fmt.Sprint(relayPort)
+	args := []string{"-p", fmt.Sprint(relayPort), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", relayUser + "@" + relayAddr, relay.NodeListCommand}
+	out, err := exec.Command(sshExe, args...).Output()
+	if err != nil {
+		return fmt.Errorf("node discovery via %s failed: %w (check your 102 SSH identity)", addr, err)
+	}
+	var resp struct {
+		OK    bool             `json:"ok"`
+		Nodes []discoveredNode `json:"nodes"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil || !resp.OK {
+		return fmt.Errorf("node discovery: invalid response from relay")
+	}
+	for _, n := range resp.Nodes {
+		if n.State != "active" || n.Name == "" {
+			continue
+		}
+		m := reg.Machines[n.Name]
+		anchor := controller.Anchor{
+			Node: n.Name, RelayAddr: addr, RelayPort: n.RelayPort,
+			RelayUser: n.RelayUser, NodeUser: n.NodeUser, RemotePort: n.RemotePort,
+		}
+		found := false
+		for i := range m.Anchors {
+			if m.Anchors[i].Node == n.Name && m.Anchors[i].RemotePort == n.RemotePort {
+				m.Anchors[i] = anchor
+				found = true
+				break
+			}
+		}
+		if !found {
+			m.Anchors = append(m.Anchors, anchor)
+		}
+		if m.Display == "" {
+			m.Display = n.Name
+		}
+		reg.Machines[n.Name] = m
+	}
+	return reg.Save(machinesPath)
+}
+
+func finalUser(a controller.Anchor) string {
+	if anchorUserOverride != "" {
+		return anchorUserOverride
+	}
+	if a.NodeUser != "" {
+		return a.NodeUser
+	}
+	return a.RelayUser
 }
