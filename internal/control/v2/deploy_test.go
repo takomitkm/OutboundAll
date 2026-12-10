@@ -161,3 +161,43 @@ func TestBuildSystemdUnitCarriesAdminTokenEnvName(t *testing.T) {
 		t.Fatal("unit contains an admin token value")
 	}
 }
+
+// The user-level unit is for hosts where the operator has no root (the
+// product's own no-admin philosophy): no User=/Group=, no ProtectSystem
+// (unprivileged), WantedBy=default.target, same ExecStart contract.
+func TestBuildUserSystemdUnit(t *testing.T) {
+	cfg := ControlDeployConfig{
+		Binary: "/home/user/outboundall/bin/outboundall", User: "", Group: "",
+		Listen: "127.0.0.1:18443", Store: "/home/user/.local/share/outboundall/control.json",
+		HeadscaleURL: "https://127.0.0.1:18082",
+		TLSCert:      "/home/user/.config/outboundall/cert.pem", TLSKey: "/home/user/.config/outboundall/key.pem",
+		EnvFile:   "/home/user/.config/outboundall/control.env",
+		APIKeyEnv: "OUTBOUNDALL_HEADSCALE_API_KEY", AdminTokenEnv: "OUTBOUNDALL_ADMIN_TOKEN",
+	}
+	unit, err := BuildUserSystemdUnit(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"ExecStart=" + cfg.Binary + " v2 control serve",
+		"--admin-token-env OUTBOUNDALL_ADMIN_TOKEN",
+		"EnvironmentFile=" + cfg.EnvFile,
+		"NoNewPrivileges=true",
+		"PrivateTmp=true",
+		"UMask=0077",
+		"Restart=on-failure",
+		"WantedBy=default.target",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("user unit missing %q", want)
+		}
+	}
+	for _, bad := range []string{"User=", "Group=", "ProtectSystem", "hskey", "OUTBOUNDALL_ADMIN_TOKEN="} {
+		if strings.Contains(unit, bad) {
+			t.Errorf("user unit contains %q", bad)
+		}
+	}
+	if _, err := BuildUserSystemdUnit(ControlDeployConfig{}); err == nil {
+		t.Fatal("empty user-unit config accepted")
+	}
+}

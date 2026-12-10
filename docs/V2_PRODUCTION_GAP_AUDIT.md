@@ -501,3 +501,18 @@ from `--admin-token-env`:
   token_hash=1 / raw token=0; admin token never echoed.
 
 Remaining: installing the unit on the actual 102 host.
+
+## Progress log — real 102 deployment (user-level) (2026-12-10)
+
+`docs/V2_CONTROL_DEPLOY_102.md` was executed on the actual host. 102 has
+no sudo and no tailnet interface, so the system unit could not be used;
+`BuildUserSystemdUnit` (new, red-first) provides the user-level variant
+(no User=/Group=, no ProtectSystem, WantedBy=default.target, same
+ExecStart contract). Verified live: unit active, `/admin/invite` 200 with
+bearer / 401 without, `/enroll` 200 with a real Headscale v0.29.8
+`hskey-auth-…`, replay 401, store token_hash only, `0.0.0.0` refused by
+policy. Port 18443 was occupied by an unrelated service → 18444.
+Self-signed Headscale required `SSL_CERT_FILE` in the EnvironmentFile
+(H30); a failed issuance consumes the invite (H29/H30 documented). The
+test deployment was stopped, disabled and removed afterwards; the host
+was left clean.

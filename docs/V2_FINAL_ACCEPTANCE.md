@@ -47,7 +47,7 @@ CI run 48526141196 (all jobs green), and the unit suites named below.
 | Durable control store (invites hash-only, revocation/used state, catalog pins) | PASS(unit) | `control.Save`/`LoadService`; tests for hash-only file, replay-after-reload, revoked-after-reload, pin survival; revert checks red |
 | Headscale HTTP PreAuthKey issuance (`HeadscaleIssuer`) | PASS(unit) + PASS(live) | httptest matrix (auth header, single-use/non-ephemeral/expiry/user binding, fail closed) plus env-gated live test creating a real key on Headscale v0.29.7 and v0.29.8 |
 | 102 enrollment HTTP endpoint (`/enroll` + `v2 control serve`) | PASS(unit) + PASS(live endpoint) | handler tests (user derived from invite, header mismatch 403, replay 401, expiry, method, no secret echo, persisted used state) and a live TLS run against real Headscale v0.29.8 returning a real `hskey-auth-...`; replay 401; store had used state and no key material |
-| 102 deployment unit + tailnet-only exposure | PASS(unit) / install UNVERIFIED | hardened unit generator with golden artifact (`internal/control/v2/testdata/outboundall-control.service`), tailnet-only listen policy (loopback + 100.64.0.0/10 + fd7a:115c:a1e0::/48), `systemd-analyze verify` parses; the unit was not installed on 102 |
+| 102 deployment unit + tailnet-only exposure | PASS(unit) + PASS(live user-level install) | hardened **system** unit generator with golden artifact and `systemd-analyze verify`; **user-level** unit (`BuildUserSystemdUnit`) installed and verified on the real 102 host (`systemctl --user active`, `/admin/invite` 200/401, `/enroll` 200 with a real `hskey-auth-…`, replay 401, `0.0.0.0` refused). System unit install not exercised (102 has no sudo); tailnet-IP binding not exercised (no tailnet interface on 102) |
 | Node catalog auto-report | NOT IMPLEMENTED | |
 | `--discover` writing/refreshing the machine cache | NOT IMPLEMENTED | |
 | Short-lived manual enrollment | PASS (real E2E) | one-time 24 h key, env var only |
@@ -128,7 +128,8 @@ not reset promptly (robustness gap; no session, fail closed).
    v0.29.7/v0.29.8, and the 102 enrollment HTTP endpoint is PASS(unit) +
    PASS(live endpoint) (`v2 control serve` over TLS → real PreAuthKey,
    replay rejected, store hash-only). Still NOT IMPLEMENTED: the 102
-   deployment itself (installing the unit on 102). The admin
+   deployment at system level (no root on 102; a user-level unit was
+   installed and verified live). The admin
    invite-creation surface is now PASS(unit)+PASS(live surface): bearer
    authentication (constant-time), 401 on missing/wrong, 503 when
    disabled, token never persisted; the local CLI stays available behind

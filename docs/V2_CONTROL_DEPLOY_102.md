@@ -82,6 +82,49 @@ surface is local CLI only (no network authentication yet).
    outboundall v2 admin invite create --user 1 --control-dir /etc/outboundall
    ```
 
+## User-level install (no root) — verified on the real 102 host
+
+On 2026-12-10 the documented system unit could not be installed because the
+102 account has **no sudo** and the host has **no tailnet interface**. The
+user-level variant was installed and verified instead:
+
+```bash
+# 1. user dirs + binaries
+mkdir -p ~/outboundall/bin ~/.config/outboundall ~/.local/share/outboundall
+install -m 0755 outboundall ~/outboundall/bin/outboundall
+# 2. Headscale v0.29.8 as the user (loopback 18082, embedded DERP required)
+# 3. control TLS cert (self-signed, SAN 127.0.0.1)
+# 4. control.env 0600 with the API key, admin token and, for a self-signed
+#    Headscale, SSL_CERT_FILE pointing at its CA:
+#    OUTBOUNDALL_HEADSCALE_API_KEY=...
+#    OUTBOUNDALL_ADMIN_TOKEN=...
+#    SSL_CERT_FILE=/home/user/outboundall/hs/tls-cert.pem
+# 5. user unit (Built by BuildUserSystemdUnit; WantedBy=default.target):
+install -m 0644 outboundall-control.user.service ~/.config/systemd/user/outboundall-control.service
+systemctl --user daemon-reload && systemctl --user enable --now outboundall-control
+```
+
+Observed on the host (2026-12-10):
+
+- `systemctl --user is-active` → `active`; listener `127.0.0.1:18444`
+  (18443 was occupied by an unrelated service on 102, so the test used 18444).
+- `POST /admin/invite` with the bearer → 200 with a persisted invite;
+  without it → 401.
+- `GET /enroll?token=…` → 200 with a real `hskey-auth-…` minted by the
+  host's Headscale v0.29.8; replay → 401; store had no raw token and the
+  Headscale side listed the key.
+- `--listen 0.0.0.0:18445` → refused by the tailnet-only policy
+  ("binds all interfaces"), before binding.
+
+Not exercised on 102: binding a **tailnet IP** (the host has no tailscale
+interface). The policy is unit-tested; the loopback path is what ran. The
+system-level unit (root) likewise remains uninstalled.
+
+A failed Headscale issuance (e.g. missing `SSL_CERT_FILE` for a
+self-signed control plane) consumes the invite: redeem happens before
+issuance. This is fail-closed but means a transient error needs a fresh
+invite.
+
 ## Invariants enforced in code
 
 - `--listen` must be loopback or inside the tailnet prefixes

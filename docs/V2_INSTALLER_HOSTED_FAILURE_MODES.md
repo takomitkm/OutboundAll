@@ -155,3 +155,10 @@ admin persistence made 'store not written' red. Strengthened once: the
 first CLI test passed for the wrong reason (an unknown flag error
 happened to contain "admin"), so the test now asserts an admin-specific
 error and the check was added behind a real red.
+
+## Live 102 deployment observations (2026-12-10)
+
+| ID | Failure mode | Result class | Injection | Observation |
+|---|---|---|---|---|
+| H29 | Unit restart loop because the listen port is taken | service outage | run with an occupied port (18443 on 102) | journal shows `bind: address already in use` and `Restart=on-failure` loops; operators must pick a free port (test used 18444) |
+| H30 | Self-signed Headscale cert untrusted by the issuer | issuance failure (fail closed) | omit `SSL_CERT_FILE` | `/enroll` → 502 `credential issuance failed`; the invite is already consumed (redeem precedes issuance), so a fresh invite is needed. Fix: put `SSL_CERT_FILE` in the EnvironmentFile |

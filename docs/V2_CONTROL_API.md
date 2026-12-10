@@ -48,6 +48,10 @@ GET /enroll?token=<one-time-token>
 - `HeadscaleIssuer` posts `POST /api/v1/preauthkey` with the API key from
   the environment (`reusable=false`, `ephemeral=false`, user-bound, short
   expiry); non-200/malformed/missing-key fail closed with no secret echo.
+- With a **self-signed** Headscale cert, set `SSL_CERT_FILE` in the
+  service EnvironmentFile so the issuer trusts it; otherwise issuance
+  fails with 502 (and the invite is already consumed: redeem happens
+  before issuance).
 
 Installer side (on A):
 
