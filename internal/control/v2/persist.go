@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	authv3 "github.com/takomitkm/outboundall/internal/authorize/v3"
 	"github.com/takomitkm/outboundall/internal/platform"
 )
 
@@ -25,10 +26,11 @@ type storedInvite struct {
 }
 
 type storeDoc struct {
-	Version int                           `json:"version"`
-	Seq     uint64                        `json:"seq"`
-	Invites []storedInvite                `json:"invites"`
-	Catalog map[string][]NodeCatalogEntry `json:"catalog"`
+	Version       int                              `json:"version"`
+	Seq           uint64                           `json:"seq"`
+	Invites       []storedInvite                   `json:"invites"`
+	Catalog       map[string][]NodeCatalogEntry    `json:"catalog"`
+	PolicyDevices map[string][]authv3.PolicyDevice `json:"policy_devices,omitempty"`
 }
 
 const storeVersion = 1
@@ -40,7 +42,8 @@ func (s *Service) Save(path string) error {
 		return fmt.Errorf("control: store path required")
 	}
 	s.mu.Lock()
-	doc := storeDoc{Version: storeVersion, Seq: s.seq, Catalog: map[string][]NodeCatalogEntry{}}
+	doc := storeDoc{Version: storeVersion, Seq: s.seq, Catalog: map[string][]NodeCatalogEntry{},
+		PolicyDevices: map[string][]authv3.PolicyDevice{}}
 	for _, inv := range s.invites {
 		doc.Invites = append(doc.Invites, storedInvite{
 			ID: inv.ID, TokenHash: inv.TokenHash, UserID: inv.UserID,
@@ -51,6 +54,9 @@ func (s *Service) Save(path string) error {
 	}
 	for uid, list := range s.catalog {
 		doc.Catalog[uid] = append([]NodeCatalogEntry(nil), list...)
+	}
+	for key, list := range s.policyDevices {
+		doc.PolicyDevices[key] = append([]authv3.PolicyDevice(nil), list...)
 	}
 	s.mu.Unlock()
 
@@ -100,6 +106,9 @@ func LoadService(path string) (*Service, error) {
 	s.seq = doc.Seq
 	if doc.Catalog != nil {
 		s.catalog = doc.Catalog
+	}
+	if doc.PolicyDevices != nil {
+		s.policyDevices = doc.PolicyDevices
 	}
 	for _, st := range doc.Invites {
 		inv := &Invite{

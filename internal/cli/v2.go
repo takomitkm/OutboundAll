@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -166,6 +167,8 @@ func runV2Node(args []string) error {
 	sshdPath := fs.String("sshd", envOr("OUTBOUNDALL_SSHD", ""), "sshd binary (default: search PATH / pinned locations)")
 	allowUsers := fs.String("allow-users", os.Getenv("USERNAME"), "sshd AllowUsers value (default: current user)")
 	verbose := fs.Bool("verbose", false, "log tsnet/transport diagnostics (includes hybrid handshake lines)")
+	policyURL := fs.String("policy-url", "", "Control policy URL for automatic device admission")
+	policyKey := fs.String("policy-key", "", "pinned Control policy public key file (hex ed25519)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -229,6 +232,20 @@ func runV2Node(args []string) error {
 		return err
 	}
 
+	var policyPuller noderuntime.PolicyPuller
+	var policyPub ed25519.PublicKey
+	if *policyURL != "" || *policyKey != "" {
+		if *policyURL == "" || *policyKey == "" {
+			return fmt.Errorf("%w: --policy-url and --policy-key are required together", errs.ErrUsage)
+		}
+		pub, perr := loadPolicyPublicKey(*policyKey)
+		if perr != nil {
+			return perr
+		}
+		policyPub = pub
+		policyPuller = &noderuntime.HTTPPolicyPuller{URL: *policyURL}
+	}
+
 	rt := noderuntime.New(noderuntime.Config{
 		Config:        cfg,
 		Registry:      reg,
@@ -239,6 +256,8 @@ func runV2Node(args []string) error {
 		RevokeService: revokeSvc,
 		CAFiles:       caFiles,
 		HybridSink:    hybridSink,
+		PolicyPubKey:  policyPub,
+		PolicyPuller:  policyPuller,
 		Logf:          logf,
 	})
 	revokeSvc.Sessions = runtimeSessionCloser{rt: rt}

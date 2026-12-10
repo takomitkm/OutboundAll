@@ -1,6 +1,7 @@
 package control
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	authv3 "github.com/takomitkm/outboundall/internal/authorize/v3"
 )
 
 var (
@@ -29,14 +32,20 @@ type Service struct {
 	catalog map[string][]NodeCatalogEntry
 	now     func() time.Time
 	seq     uint64
+
+	policyPriv    ed25519.PrivateKey
+	policyTTL     time.Duration
+	policyDevices map[string][]authv3.PolicyDevice // "user|node" -> device grants
+	policySerial  uint64
 }
 
 func NewService() *Service {
 	return &Service{
-		invites: map[string]*Invite{},
-		byHash:  map[string]string{},
-		catalog: map[string][]NodeCatalogEntry{},
-		now:     time.Now,
+		invites:       map[string]*Invite{},
+		byHash:        map[string]string{},
+		catalog:       map[string][]NodeCatalogEntry{},
+		policyDevices: map[string][]authv3.PolicyDevice{},
+		now:           time.Now,
 	}
 }
 

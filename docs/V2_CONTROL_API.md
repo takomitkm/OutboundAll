@@ -88,6 +88,39 @@ returned 200 and a persisted invite, without the bearer 401, with
 `--admin-token-env` omitted 503 even when presenting any token, and the
 store held `token_hash` with zero occurrences of the raw token.
 
+## Policy distribution endpoints (signed admission policy)
+
+When `v2 control serve` is started with `--policy-key-env ENV` (64 hex
+bytes = ed25519 private key in the environment), the same listener exposes:
+
+```
+GET /policy?user=<user-id>&node=<node-id>
+→ 200 {"doc":<canonical policy document>,"sig":"<hex ed25519 signature>"}
+→ 400 missing user/node | 503 policy signer not configured
+
+POST /admin/policy
+    Authorization: Bearer <token from $ENV>
+    {"user_id":"1","node_id":"A-alice","stable_id":"42","node_key":"nodekey:..."}
+→ 200 {"ok":true} | 401 missing/wrong bearer | 400 bad body | 503 admin surface disabled
+```
+
+`/policy` is public-read because the document is self-authenticating: a
+Node only trusts its pinned Control public key, and the signature covers
+the exact canonical document bytes. The document carries
+`user_id`, `node_id`, `devices[]`, `issued_at`, `expires_at` and a
+monotonic `serial` per user+node. Device grants persist in the store
+(`policy_devices`) and the serial uses a time-based floor, so a Control
+restart neither loses grants nor issues a stale serial. The signing key is
+read from the environment only and never stored.
+
+The Node side is configured with
+`v2 node run --policy-url 'https://.../policy?node=A-alice' --policy-key policy.pub`;
+on a fail-closed admission of an unknown device it pulls once (5 s rate
+limit), verifies, applies and retries. Hard denials (revoked user/device,
+PQ cap floor) never trigger a pull. Full design, failure modes and real
+E2E evidence: `docs/V2_POLICY_PUSH.md` and
+`docs/V2_POLICY_PUSH_FAILURE_MODES.md`.
+
 ## Discovery / catalog
 
 `DiscoveryRegistry(service, userID)` converts the requesting user's catalog
@@ -119,4 +152,7 @@ key material; `TestHeadscaleIssuerLive` against v0.29.7 and v0.29.8.
   protected by OS-level access to the control dir.
 - Automatic Node Catalog reporting from Nodes; the catalog is populated by
   Control-side code and tests.
-- Multi-B automatic device admission (signed Control→Node policy push).
+- Automatic device discovery from Headscale: policy device grants are
+  registered through the authenticated `POST /admin/policy` surface today;
+  the policy is delivered by pull on demand (see
+  `docs/V2_POLICY_PUSH.md`).

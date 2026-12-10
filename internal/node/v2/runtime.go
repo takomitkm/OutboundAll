@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net"
@@ -85,6 +86,8 @@ type Config struct {
 	RevokeService       *revoke.Service            // four distinct revoke operations
 	CAFiles             CAFiles                    // SSH User CA files to harden before sshd start
 	HybridSink          *probes.HybridEvidenceSink // captures tsnet hybrid-handshake log lines
+	PolicyPubKey        ed25519.PublicKey          // pinned Control policy signing key
+	PolicyPuller        PolicyPuller               // fetches signed policy on demand
 	Logf                func(format string, args ...any)
 	AfterSSHDConfigTest func()
 }
@@ -545,7 +548,20 @@ func (r *Runtime) registryAuthorizer() bridgev2.Authorizer {
 	// User-level v3 authorization takes precedence: it is the same registry
 	// the revoke IPC/CLI path mutates, so revocations take effect here.
 	if r.cfg.AuthorizeV3 != nil {
-		return &v3Authorizer{nodeID: r.cfg.Config.Node.Transport.NodeIdentity, reg: r.cfg.AuthorizeV3}
+		base := &v3Authorizer{nodeID: r.cfg.Config.Node.Transport.NodeIdentity, reg: r.cfg.AuthorizeV3}
+		// Automatic admission: when a Control public key and a puller are
+		// configured, a denied (unknown-device) peer triggers one signed
+		// policy fetch and a single retry. Hard denials (revoked user/device,
+		// cap floor) are returned by the inner authorizer and never trigger a
+		// pull, so a policy can never override a revocation.
+		if len(r.cfg.PolicyPubKey) == ed25519.PublicKeySize && r.cfg.PolicyPuller != nil {
+			return &SyncingAuthorizer{
+				Inner: base, Registry: r.cfg.AuthorizeV3, Pub: r.cfg.PolicyPubKey,
+				NodeID: base.nodeID, Puller: r.cfg.PolicyPuller,
+				MinInterval: 5 * time.Second, OnApplied: r.markPolicySync,
+			}
+		}
+		return base
 	}
 	if r.cfg.Registry == nil {
 		return nil

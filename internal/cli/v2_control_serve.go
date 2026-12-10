@@ -16,6 +16,7 @@ type controlServeConfig struct {
 	HeadscaleURL  string
 	APIKeyEnv     string
 	AdminTokenEnv string
+	PolicyKeyEnv  string
 	TLSCert       string
 	TLSKey        string
 }

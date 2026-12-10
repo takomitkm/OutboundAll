@@ -66,6 +66,7 @@ type Registry struct {
 	Users         map[string]User   `json:"users"`
 	Nodes         map[string]Node   `json:"nodes"`
 	Devices       map[string]Device `json:"devices"`
+	PolicySerial  map[string]uint64 `json:"policy_serial,omitempty"` // "user|node" -> last applied serial
 	Audit         []AuditEvent      `json:"audit,omitempty"`
 	mu            sync.RWMutex
 }
@@ -86,6 +87,7 @@ func NewRegistry() *Registry {
 		Users:         map[string]User{},
 		Nodes:         map[string]Node{},
 		Devices:       map[string]Device{},
+		PolicySerial:  map[string]uint64{},
 	}
 }
 

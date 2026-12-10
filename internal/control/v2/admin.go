@@ -22,6 +22,8 @@ func NewControlMux(svc *Service, issuer KeyIssuer, enroll EnrollOptions, admin A
 	mux := http.NewServeMux()
 	mux.Handle("/enroll", NewEnrollHandler(svc, issuer, enroll))
 	mux.HandleFunc("/admin/invite", adminInviteHandler(svc, admin))
+	mux.HandleFunc("/policy", policyHandler(svc))
+	mux.HandleFunc("/admin/policy", adminPolicyHandler(svc, admin))
 	return mux
 }
 

@@ -38,12 +38,16 @@ device owner matches the claimed UserID → node key matches when recorded →
 node exists and is active → the user is listed in the node's
 `authorized_users`. Any miss fails closed with a typed error.
 
-A new device of an already-granted user is **not** admitted until it is
-enrolled as a `devices` record (three alice devices + one bob device were
-verified end to end in `V2_E2E_MULTI_B.md`); `TestUnenrolledSiblingDeviceFailsClosed`
-pins that boundary. Automatic enrollment of new devices requires the
-signed Control→Node policy push (not implemented; see the acceptance
-report).
+A new device of an already-granted user is **not** admitted by default: it
+must be named in the Node's `devices` registry (three alice devices + one
+bob device were verified end to end in `V2_E2E_MULTI_B.md`), and
+`TestUnenrolledSiblingDeviceFailsClosed` pins that boundary. Automatic
+admission of a new device is now provided by the signed Control→Node
+policy: on a fail-closed denial the Node pulls a Control-signed
+`PolicyDocument` for `(user_id, node_id)`, verifies it against its pinned
+key, applies the listed devices (monotonic serial, revocation precedence)
+and retries once. See `docs/V2_POLICY_PUSH.md`; the real E2E in that
+document admits B2/B3 with no action on the Node.
 
 ## Grant and revoke operations
 
