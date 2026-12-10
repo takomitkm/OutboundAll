@@ -4,6 +4,15 @@ Status: **manual, explicit, no Headscale API automation**. This document closes
 the loop between a Headscale enrollment key, the Node's tsnet state, the
 Controller's anchor, the SSH host-key pin, and the application allowlist.
 
+> **Correction (2026-12-10):** `v2 node status`, `v2 node stop` and the
+> protected IPC live revoke commands (`v2 access revoke-device/revoke-user/
+> revoke-node/uninstall`) are now implemented and were exercised in the real
+> Windows E2E (`docs/V2_E2E_PHASE10_WINDOWS.md`). Headscale API automation and
+> automatic enrollment from Control API remain NOT IMPLEMENTED; this
+> document's manual PreAuthKey path is therefore still the supported
+> enrollment route. Nothing below was rewritten — the original scope note
+> is retained as a historical record.
+
 > Scope note (2026-12-05): `OutboundAll v2 node run` starts the Stage E runtime
 > (sshd → tsnet → bridge). Headscale API automation, a `v2 node status` command,
 > and a hot `v2 node revoke` CLI are **NOT IMPLEMENTED**; the manual steps below

@@ -598,3 +598,29 @@ tailnet Node 未复测、`v2 node status|revoke` 热撤销 CLI 未实现。故�
 102 上部署中转，DERP 至少在用户自控的机器上；若要真正省中转，需要进一步改善
 NAT（UPnP/公网端口/IPv6）或用专门的直连方案，不能假定 tailnet 一定 direct。
 `school-guest` SSH 连接仅用于启动/读回该探测，测试后仍正常，未改动任何现有隧道。
+
+## 2026-12-10 errata for historical status claims
+
+The status claims in §§10/12/16 were accurate at the time written
+(2026-12-05/08) but are now superseded. Kept as history; corrected here
+rather than silently rewritten:
+
+- `v2 node status`, `v2 node stop` and the hot revoke CLI
+  (`v2 access revoke-device|revoke-user|revoke-node|uninstall`) **are
+  implemented** (protected IPC with named-pipe/UDS peer checks). They were
+  exercised in the real Windows E2E: `revoke-user` closed the active
+  session, denied reconnects, wrote the audit line and persisted the
+  revocation (`docs/V2_E2E_PHASE10_WINDOWS.md`).
+- The Windows complete `v2 node run` path **has now been run end to end**
+  on a standard user account with portable Win32-OpenSSH 10.4p1,
+  Headscale+DERP, tsnet, bridge, SSH User CA, exec/PTY and revocation —
+  see the same E2E document. The six defects that path exposed were fixed
+  in commit `4463d54`.
+- Two independent Node instances on one host with separate data dirs,
+  ports, pipes, tailnet identities and grants were verified in
+  `docs/V2_E2E_DUAL_NODE_SAME_HOST.md` (mutual authorization denial,
+  stop and revoke isolation). Two *distinct Windows logons* remain
+  UNVERIFIED.
+- Headscale HTTP enrollment automation, hosted/signed one-line installer
+  and persistent Control store remain NOT IMPLEMENTED; the Production
+  NO-GO verdict in `docs/V2_FINAL_ACCEPTANCE.md` still stands.
