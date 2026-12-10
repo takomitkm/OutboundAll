@@ -151,6 +151,9 @@ cross-platform unit paths). Evidence: handler/store/issuer unit tests;
 `HTTPEnroller` ↔ handler wire test; live run against Headscale v0.29.8
 returning a real `hskey-auth-…`, replay 401, store with `used_at` and no
 key material; `TestHeadscaleIssuerLive` against v0.29.7 and v0.29.8.
+Policy discovery failure modes: `docs/V2_POLICY_PUSH_FAILURE_MODES.md`
+D1–D12 (cross-user filtering, keyless nodes, fail-closed discovery,
+secret-free errors, persistence).
 
 ## Not implemented
 
