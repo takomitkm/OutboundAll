@@ -14,7 +14,7 @@ Status classes (task book §10.4):
 
 Evidence references: `docs/V2_E2E_PHASE10_WINDOWS.md` (real single-Node run,
 2026-12-10), `formal/TLC-OutboundAllV2.log`, `docs/V2_TRANSPORT_LADDER_STATUS.md`,
-CI run 48526141196 (all jobs green), and the unit suites named below.
+CI run 48640250035 (all jobs green), and the unit suites named below.
 
 ## 1. Identity and authorization
 
@@ -105,7 +105,8 @@ PASS: standard user, no UAC, portable OpenSSH 10.4p1, Headscale enrollment
 (short-lived key, env var only), tsnet, bridge, user-level authorization,
 SSH User CA, exec, PTY, user revocation (close + deny + audit + persistence),
 graceful stop with process-tree cleanup, restart recovery with state reuse,
-dry-run purity.
+dry-run purity. Re-run on **Headscale v0.29.8** (2026-12-11): **PASS** — see
+`docs/V2_E2E_PHASE10_WINDOWS.md` § "Re-run on Headscale v0.29.8".
 
 Not PASS in this run: one-line installer + enrollment integration
 (NOT IMPLEMENTED), OutboundAll controller CLI as the data path (UNVERIFIED;
@@ -160,9 +161,12 @@ not reset promptly (robustness gap; no session, fail closed).
    a TUN-mode client, a direct (non-DERP) path, and 102 in the PQ run
    (the Headscale in that run was v0.29.7; v0.29.8 is verified for the
    enrollment API only).
-7. Headscale version floor v0.29.8+ — the PreAuthKey API path is now verified
-   against real v0.29.8; the full single-Node E2E still has v0.29.7 evidence
-   only (not re-run on 0.29.8).
+7. Headscale version floor v0.29.8+ — **CLOSED (PASS)**: the PreAuthKey API
+   path is verified against real v0.29.8, and the full single-Node E2E was
+   re-run on **Headscale v0.29.8** (commit `5aeae67c551d`) on 2026-12-11:
+   enrollment, DERP, SSH User CA/PQ KEX, exec/PTY, revocation + persistence,
+   graceful stop and restart recovery all passed
+   (`docs/V2_E2E_PHASE10_WINDOWS.md` § "Re-run on Headscale v0.29.8").
 8. Phase 11 documentation sync — PASS(unit): all ten listed documents now
    carry a dated `Current status (2026-12-10)` banner with the real v2
    commands and links, the three new documents

@@ -19,9 +19,9 @@ relay. This is the run that found the defects listed at the end.
 | Controller SSH | Ubuntu OpenSSH **10.2p1**, KEX `mlkem768x25519-sha256`, through `nc -X 5` SOCKS5 |
 | Auth | SSH User CA: Ed25519 CA signs a 30-minute user cert, principal `takomi`; node sshd has `TrustedUserCAKeys` + `AuthorizedPrincipalsFile`, `AuthorizedKeysFile` empty |
 
-Note on headscale version: the task book asks for v0.29.8+. The only binary in
-the workspace was v0.29.7; the version floor is recorded as a deviation
-(does not change the protocol paths exercised here).
+Note on headscale version: the task book asks for v0.29.8+. This initial run
+used v0.29.7; the full chain was re-run on **v0.29.8** on 2026-12-11 (see the
+re-run section at the end), closing that deviation.
 
 ## Sequence and results
 
@@ -103,3 +103,38 @@ the workspace was v0.29.7; the version floor is recorded as a deviation
 `node-a/logs/sshd.log` (accepted cert lines), `node-a/logs/audit.jsonl`,
 `node-a/authorize-v3.json`, `ssh-success.log`, `ssh-pty.log`,
 `revoke-e2e.sh`. Headscale state: WSL `/tmp/hs` (db, TLS cert).
+
+## Re-run on Headscale v0.29.8 (2026-12-11) — closes NO-GO #7
+
+Purpose: re-run the complete single-Node chain on the required **v0.29.8**
+control plane (the 2026-12-10 run above used v0.29.7).
+
+Environment: Windows standard user `takomi`; Node `e2e-node-hs298`, built
+from branch `v2` @ `b5beb8e` (`GOOS=windows GOARCH=amd64`), portable
+OpenSSH 10.4p1 on `127.0.0.1:19023`; Headscale **v0.29.8** (commit
+`5aeae67c551d681f79e14be45eddac093c604de8`) in WSL at
+`https://127.0.0.1:18083` with embedded DERP region 998 (`hs298`);
+controller `b1` = official tailscale 1.106.4 userspace, SOCKS `1071`,
+`100.64.0.1`; SSH User CA Ed25519, principal `takomi`; Node tailnet IP
+`100.64.0.2`.
+
+Results (raw evidence in `.tmp/e2e-hs298/evidence/`):
+
+| Step | Result |
+|---|---|
+| Control plane / enrollment | `headscale version v0.29.8`; `nodes list` shows `b1` and `e2e-node-hs298`, both user `e2e-alice`, IPs `100.64.0.1` / `100.64.0.2`, online; one-time PreAuthKey passed via `OUTBOUNDALL_TAILNET_AUTHKEY` only; Node printed `V2 NODE READY ... state=ready` |
+| Tailnet + DERP | `pong from e2e-node-hs298 (100.64.0.2) via DERP(hs298) in 1-3ms` (3 pings), `direct connection not established` |
+| SSH User CA / PQ KEX | client `kex: algorithm: mlkem768x25519-sha256`, `Authenticated to 100.64.0.2 (via proxy) using "publickey"`; sshd log 5 × `Accepted publickey for takomi ... ED25519-CERT ... ID e2e-hs298-b1 (serial 0) CA ED25519 ...` |
+| exec | `EXEC_OK`; `hostname` = `tkmnopc`; `whoami` = `tkmnopc\takomi` |
+| PTY | `PTY_OK`, `pty_bytes=382 has_esc=True` (real console allocation) |
+| User revocation | `SESSIONS active=1 users=1` → `USER REVOKED user_id=1 closed_sessions=1` → `active=0 users=0`; new connection produces no output (`denied_output=0`, timeout exit 124 — the known denied-reconnect hang); audit `{"action":"revoke-user",...,"detail":"closed=1 devices=1"}`; registry persists `"status": "revoked"` |
+| Revocation across restart | restart without any auth key reuses tsnet state, same IP `100.64.0.2`; reconnect still produces no output |
+| Graceful stop | `V2 NODE STOP ACCEPTED`; `stop_ack_ms=131`; `node_process_alive=False`; `port_19023_listeners=0`; `sshd_procs_for_data_dir=0` |
+| Restart recovery | `V2 NODE READY`, `TAILNET ready=true ips=[100.64.0.2]`, sshd ready |
+| Dry-run purity | `dryrun_exit=0`; `dryrun_target_exists_after=False`; plan printed with `reuse-state=false` and no files written |
+
+Verdict: **PASS** for the full single-Node chain on Headscale v0.29.8. This
+closes the version-floor deviation; the known gaps listed above (denied
+reconnect hang, installer auto-enrollment not used, OutboundAll controller
+CLI not the data path, no hybrid WireGuard evidence in this run) remain
+unchanged.
