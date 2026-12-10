@@ -23,8 +23,7 @@ import (
 	"github.com/takomitkm/outboundall/internal/nodebuild"
 	"github.com/takomitkm/outboundall/internal/platform"
 	tv2 "github.com/takomitkm/outboundall/internal/transport/v2"
-	tier3prober "github.com/takomitkm/outboundall/internal/transport/v2/probes"
-	"github.com/takomitkm/outboundall/internal/transport/v2/tier2"
+	"github.com/takomitkm/outboundall/internal/transport/v2/probes"
 )
 
 // runV2Impl routes the next-generation (tailnet/bridge) role commands. v1
@@ -155,46 +154,21 @@ func runV2Node(args []string) error {
 		logf = func(format string, args ...any) { log.Printf(format, args...) }
 	}
 
-	// The three-tier path control loop is optional for legacy acceptance runs,
+	// The transport path control loop is optional for legacy acceptance runs,
 	// but production (persistent mode) requires it: without a signed decision
 	// the bridge admits no sessions.
 	var pathRunner *tv2.Runner
-	var tier2Tunnel *tier2.Tunnel
+	var hybridSink *probes.HybridEvidenceSink
 	if cfg.Node.Mode == "persistent" {
 		inputs, err := nodebuild.LoadInputs(cfg)
 		if err != nil {
 			return fmt.Errorf("v2 node: transport inputs: %w", err)
 		}
-		var extra []tv2.Prober
-		if inputs.Tier2 != nil {
-			tier2Tunnel, err = nodebuild.StartTier2(inputs.Tier2)
-			if err != nil {
-				return fmt.Errorf("v2 node: tier2 tunnel: %w", err)
-			}
-			extra = append(extra, tier2Tunnel)
-		}
-		if inputs.Tier3RelayAddr != "" {
-			tun := tier2Tunnel
-			extra = append(extra, &tier3prober.Tier3Prober{
-				RelayAddr: inputs.Tier3RelayAddr,
-				OuterPQ: func(ctx context.Context) tv2.PQVerdict {
-					if tun == nil {
-						return tv2.PQVerdict{Status: tv2.PQUnverified}
-					}
-					return tun.Probe(ctx).PQ
-				},
-			})
-		}
-		pathRunner, err = nodebuild.BuildRunner(cfg, inputs, extra...)
+		hybridSink = inputs.HybridSink
+		pathRunner, err = nodebuild.BuildRunner(cfg, inputs)
 		if err != nil {
-			if tier2Tunnel != nil {
-				tier2Tunnel.Stop()
-			}
 			return fmt.Errorf("v2 node: transport runner: %w", err)
 		}
-	}
-	if tier2Tunnel != nil {
-		defer tier2Tunnel.Stop()
 	}
 
 	rt := noderuntime.New(noderuntime.Config{
@@ -203,6 +177,7 @@ func runV2Node(args []string) error {
 		SSHdExe:    sshd,
 		AllowUsers: *allowUsers,
 		PathRunner: pathRunner,
+		HybridSink: hybridSink,
 		Logf:       logf,
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

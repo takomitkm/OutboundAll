@@ -8,11 +8,11 @@
 
 ## 0. Mission and non-negotiable decisions
 
-Implement OutboundAll v2 as a transport/topology migration with an explicit three-tier fallback ladder:
+Implement OutboundAll v2 as a transport/topology migration with a PQ-gated path-selection framework (Tier 1 Tailscale, Tier 3 delay relay; Tier 2 is a permanent retired gap):
 
 - Tier 1 (default): userspace Tailscale `tsnet` listener + local TCP bridge, replacing reverse SSH as the preferred path. Prefer direct WireGuard; DERP is an accepted Tier 1 sub-path because it preserves Tailscale semantics and hybrid WireGuard PQ.
-- Tier 2 (fallback): PQ-only SSH reverse tunnel via a configured delay machine. The delay machine performs L4 mapping only; it does not terminate the Controller↔Node Shell SSH.
-- Tier 3 (last resort): delay-machine application relay. The delay machine terminates the transport and relays the SSH byte stream; audit/status must label it as a middlebox.
+- Tier 2 (permanently retired): v1-style SSH `-N -R` reverse loop is not implemented in v2; its numeric ID is a gap only.
+- Tier 3 (fallback): delay-machine application relay. The delay machine terminates the transport and relays the SSH byte stream; it reaches the Node over the tailnet (direct/DERP), never by publishing the Node's loopback sshd. Audit/status must label it as a middlebox.
 - Path selection is distributed: Node agents report tier reachability/PQ evidence; the delay machine validates reports and selects the active tier. No tier is eligible without a passing PQ assertion; no classical fallback is allowed to preserve connectivity.
 - Keep the existing Node rootless OpenSSH `sshd` bound only to `127.0.0.1`.
 - Keep the existing Controller external `ssh.exe` / `ssh` invocation.
@@ -79,8 +79,8 @@ Produce a short `docs/V2_REPO_AUDIT.md` before broad refactoring. It must identi
 - Existing SSHD configuration and current Windows OpenSSH package version/hash.
 - Existing process supervision and Windows child-process cleanup behavior.
 - Existing configuration migration and data directory patterns.
-- All Relay / reverse-tunnel assumptions that must be replaced by Tier 1, and the subset that must be reintroduced deliberately for Tier 2/3.
-- Existing `internal/openssh` pinned portable package acquisition (version + SHA-256, user-directory extraction) to reuse for Tier 2/3 PQ KEX capability; note that current v2 config only stores paths and does not yet invoke acquisition.
+- All Relay / reverse-tunnel assumptions that must be replaced by Tier 1/Tier 3; none of them are reintroduced.
+- Existing `internal/openssh` pinned portable package acquisition (version + SHA-256) and `CheckClientPQKEX` to reuse for the signed path control channel and Tier 3 SSH legs.
 - Existing tests that prove Shell, PTY, exec, key-only authentication, autostart, and cleanup.
 - Every place where the code assumes a Relay address or remote port.
 - Any existing encryption/crypto package that is unused or not on the active data path.
@@ -95,7 +95,7 @@ Before implementation, validate the real test infrastructure.
 
 - Tier 1 default path: Node embedded `tailscale.com/tsnet` v1.106 or newer. First reproduce with the previously tested v1.106.3 dependency, then select a reviewed patched compatible version.
 - Tier 1 Controller official Tailscale client: v1.106 or newer.
-- Tier 2 outer and inner SSH, and Tier 3 every terminated SSH leg: OpenSSH PQ hybrid KEX only.
+- Tier 3 the Controller↔delay and delay↔Node SSH legs: OpenSSH PQ hybrid KEX only; the delay↔Node leg travels over the tailnet.
 - Delay machine: the configurable host running the path registry and (for Tier 3) the application relay. The current deployment may be Linux `102`, but no code may hardcode that identity; configuration and credentials define it.
 - Signed/authenticated Node path reports and delay-machine path decisions; no stale/forged decisions may authorize a session.
 - Headscale: **v0.29.8 or newer**. Upgrade the former v0.29.7 test instance before using it for PQ tests.
@@ -125,9 +125,8 @@ For a two-peer session, collect evidence from both endpoints that hybrid handsha
 
 Required negative test:
 
-- Tier 2/3 fail-closed PQ assertion: outer and inner SSH (`ssh -vvv`) must show an approved PQ KEX; classical-only peers/tunnels are rejected. No "connected" claim without the KEX line.
+- Tier 3 fail-closed PQ assertion: every SSH leg (`ssh -vvv`) and the tailnet hybrid handshake must show an approved PQ signal; classical-only peers are rejected. No "connected" claim without evidence.
 - Tier 1 negative test: connect a pre-v1.106 peer; demonstrate the classic fallback or failed compatibility behavior that the pinned code actually produces, then confirm deployment policy marks it non-compliant and blocks it from the Shell service.
-- Tier 2/3 negative test: force an outer or inner SSH session to a classical-only KEX and verify the connection is refused with `PQCUnsupported`; verify no tier is selected when only classical connectivity remains.
 
 If an explicit per-peer negotiated hybrid indicator cannot be obtained, report the data-plane PQ gate as **UNVERIFIED / NO-GO**. Do not paper over the gap with a log message that merely says “connected”.
 
@@ -416,7 +415,7 @@ Update / add:
 
 - `docs/ARCHITECTURE.md` — v2 topology and a clear v1/v2 section.
 - `docs/SECURITY_MODEL.md` — peer identity vs SSH identity, bridge trust boundary, tailnet ACL, active revoke, secrets.
-- `docs/PROTOCOL.md` — mark reverse-SSH protocol v1 legacy; document v2's Tier 1 upstream Tailscale/OpenSSH protocols and the explicit Tier 2/3 SSH fallback protocols. Do not invent an OutboundAll cryptographic protocol.
+- `docs/PROTOCOL.md` — mark reverse-SSH protocol v1 legacy; document v2's Tier 1 upstream Tailscale/OpenSSH protocol and the explicit Tier 3 delay-relay fallback. Do not invent an OutboundAll cryptographic protocol.
 - `docs/CONFIG_SCHEMA.md` — version 2 fields and validation.
 - `docs/MANUAL.md` — enrollment, Controller usage, revoke, troubleshooting, PQ version floor.
 - `docs/SSH_BACKEND_MATRIX.md` — exact OpenSSH versions / Windows / Linux / PQ KEX outcomes.
@@ -450,15 +449,16 @@ README must not claim that the system is PQ-secure without saying it refers to t
 | A18 | Race / fuzz | Run race tests and bridge fuzz corpus | No data races, panics, unbounded resource growth, or leaked sockets |
 | A19 | Secret handling | Scan logs/config/backups/repo | No PreAuthKey/private keys/tsnet state leaked |
 | A20 | v1 compatibility | Run main branch baseline tests | v1 remains unchanged and operational |
-| A21 | Three-tier transport | Node probes all tiers; delay machine selects active tier | Tier 1 preferred; Tier 2/3 selected only on Tier 1 failure; tier identity visible in status |
+| A21 | Transport selection | Node probes Tier 1 and Tier 3; delay machine selects active tier | Tier 1 preferred; Tier 3 selected only on Tier 1 failure; Tier 2 never selected (retired gap); tier identity visible in status |
 | A22 | Distributed path control | Stale/forged path decisions, missing Node report | Rejected; no new session admitted; `NO_TRANSPORT` when no eligible tier |
-| A23 | Tier 2 PQ SSH | Outer reverse tunnel and inner Shell KEX captured | Both show approved PQ KEX; delay machine has no inner SSH plaintext |
 | A24 | Tier 3 relay labelling | Relay path through delay machine | Status/audit marks delay machine as application middlebox; every terminated KEX shows PQ |
 | A25 | OpenSSH acquisition | Replace PATH ssh with pinned portable package | Node/delay use pinned SHA-256-verified PQ-capable `ssh.exe`; system 9.5p2 is never selected |
 
+Tier 2 is a retired numeric gap, not a selectable tier. Historical Tier 2 evidence remains in git history only.
+
 See `docs/V2_TRANSPORT_LADDER_STATUS.md` for which of A21–A25 are implemented in the current branch state. Do not mark A21–A25 PASS from unit tests alone; E2E evidence is required.
 
-A09, A10, A23, and A24 are independent PQ gates. Passing one gate does not prove the others.
+A09, A10, and A24 are independent PQ gates. Passing one gate does not prove the others.
 
 ## 14. Suggested implementation order
 
@@ -473,10 +473,10 @@ Do not attempt every subsystem in a single unreviewable patch. Use small commits
 7. `enrollment: add short-lived Headscale enrollment and app registry`
 8. `session: add active bridge session revoke and cleanup`
 9. `transport: add Transport abstraction, Node tier probes, and delay-machine path registry/decision protocol`
-10. `transport: add Tier 2 PQ-only SSH reverse tunnel and Tier 3 labelled delay-machine relay`
+10. `transport: add Tier 3 labelled delay-machine relay reachable over the tailnet`
 11. `openssh: wire v2 Node/delay acquisition to pinned portable OpenSSH and verify PQ KEX capability`
 12. `formal: add TLA+ lifecycle, authorization, and path-selection model`
-13. `test: add hybrid WireGuard, SSH PQ, and three-tier downgrade/negative acceptance suite`
+13. `test: add hybrid WireGuard, SSH PQ, and transport downgrade/negative acceptance suite`
 14. `docs: finalize security assurance, operation, migration, and release docs`
 
 Do not merge a later phase if an earlier security invariant is still failing. Avoid giant mechanical rewrites: retain packages that already satisfy the v2 requirement.

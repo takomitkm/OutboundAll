@@ -186,9 +186,9 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
 > watcher，因此 `close_on_policy_change` 字段已删除（它此前从未实现，保留会
 > 误导为热生效）。
 
-### 7.1.1 三层传输配置（`transport`，v2）
+### 7.1.1 传输路径配置（`transport`，v2）
 
-`transport` 描述三层梯度的运行参数与 delay 机角色。**delay 机是角色不是固定
+`transport` 描述 Tier 1 / Tier 3 两条路径的运行参数与 delay 机角色；Tier 2 是已退役的 SSH 回环数字空档。**delay 机是角色不是固定
 主机**：当前部署可以是 Linux `102`，换机器只改配置与凭据，不改代码。
 
 | 字段 | 含义 | 校验 |

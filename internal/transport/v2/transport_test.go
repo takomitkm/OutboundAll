@@ -24,13 +24,12 @@ func fixedTime() time.Time {
 func sampleTiers() []TierReport {
 	return []TierReport{
 		{Tier: TierTailnet, Reachability: ReachUp, PQ: PQVerdict{Status: PQPass, Evidence: "kex: algorithm: mlkem768x25519-sha256"}},
-		{Tier: TierSSHReverse, Reachability: ReachDown, PQ: PQVerdict{Status: PQUnverified}},
 		{Tier: TierDelayRelay, Reachability: ReachDown, PQ: PQVerdict{Status: PQUnverified}},
 	}
 }
 
 func TestTierParse(t *testing.T) {
-	for _, s := range []string{"tailnet", "ssh-reverse", "delay-relay", "1", "2", "3"} {
+	for _, s := range []string{"tailnet", "delay-relay", "1", "3"} {
 		if _, err := ParseTier(s); err != nil {
 			t.Fatalf("ParseTier(%q): %v", s, err)
 		}
@@ -95,7 +94,6 @@ func TestSelectorPrefersLowestEligibleTier(t *testing.T) {
 	now := fixedTime()
 	tiers := []TierReport{
 		{Tier: TierTailnet, Reachability: ReachDown, PQ: PQVerdict{Status: PQUnverified}},
-		{Tier: TierSSHReverse, Reachability: ReachUp, PQ: PQVerdict{Status: PQPass, Evidence: "ssh kex pq"}},
 		{Tier: TierDelayRelay, Reachability: ReachUp, PQ: PQVerdict{Status: PQPass, Evidence: "relay kex pq"}},
 	}
 	r, err := NewReport("n", 1, now, time.Minute, tiers)
@@ -112,8 +110,8 @@ func TestSelectorPrefersLowestEligibleTier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != TierSSHReverse {
-		t.Fatalf("selected %v, want TierSSHReverse", got)
+	if got != TierDelayRelay {
+		t.Fatalf("selected %v, want TierDelayRelay", got)
 	}
 }
 
@@ -121,7 +119,7 @@ func TestSelectorRejectsNoPQC(t *testing.T) {
 	now := fixedTime()
 	tiers := []TierReport{
 		{Tier: TierTailnet, Reachability: ReachUp, PQ: PQVerdict{Status: PQFail, Evidence: "kex: algorithm: curve25519-sha256"}},
-		{Tier: TierSSHReverse, Reachability: ReachUp, PQ: PQVerdict{Status: PQUnverified}},
+		{Tier: TierDelayRelay, Reachability: ReachUp, PQ: PQVerdict{Status: PQUnverified}},
 	}
 	r, err := NewReport("n", 1, now, time.Minute, tiers)
 	if err != nil {
@@ -136,10 +134,10 @@ func TestDecisionSignVerifyAndChecks(t *testing.T) {
 	pub, priv := testKey(t)
 	now := fixedTime()
 	d := PathDecision{
-		NodeID: "n", Seq: 2, ReportSeq: 9, Selected: TierSSHReverse,
+		NodeID: "n", Seq: 2, ReportSeq: 9, Selected: TierDelayRelay,
 		PQ:         PQVerdict{Status: PQPass, Evidence: "ssh kex pq"},
 		DecisionID: "dec-1",
-		ExpiresAt:  now.Add(time.Minute).Format(time.RFC3339), Middlebox: false,
+		ExpiresAt:  now.Add(time.Minute).Format(time.RFC3339), Middlebox: true,
 	}
 	if err := d.Sign(priv); err != nil {
 		t.Fatal(err)
@@ -160,8 +158,8 @@ func TestDecisionSignVerifyAndChecks(t *testing.T) {
 		t.Fatalf("expected stale error, got %v", err)
 	}
 	tampered := d
-	tampered.Selected = TierDelayRelay
-	tampered.Middlebox = true
+	tampered.Selected = TierTailnet
+	tampered.Middlebox = false
 	if err := tampered.Verify(pub); !errors.Is(err, ErrDecisionSignature) {
 		t.Fatalf("tamper not detected: %v", err)
 	}
@@ -193,7 +191,7 @@ func TestDelayMachineReportDecisionAndNodeManager(t *testing.T) {
 	}
 	r, err := NewReport("node-1", 4, now, time.Minute, []TierReport{
 		{Tier: TierTailnet, Reachability: ReachUp, PQ: PQVerdict{Status: PQPass, Evidence: "wg hybrid both ends"}},
-		{Tier: TierSSHReverse, Reachability: ReachUp, PQ: PQVerdict{Status: PQPass, Evidence: "ssh kex pq"}},
+		{Tier: TierDelayRelay, Reachability: ReachUp, PQ: PQVerdict{Status: PQPass, Evidence: "ssh kex pq"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +281,7 @@ func TestManagerAdmitAndReplay(t *testing.T) {
 	if err := m.ApplyDecision(d1); !errors.Is(err, ErrDecisionReplay) {
 		t.Fatalf("expected replay, got %v", err)
 	}
-	d2 := mk(2, TierSSHReverse, now.Add(time.Minute))
+	d2 := mk(2, TierDelayRelay, now.Add(time.Minute))
 	if err := m.ApplyDecision(d2); err != nil {
 		t.Fatal(err)
 	}

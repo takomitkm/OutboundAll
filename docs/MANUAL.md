@@ -8,7 +8,7 @@
 | 分支/角色 | 拓扑 | 手册 |
 |---|---|---|
 | `main` / v1 | 反向 SSH：节点出站 `ssh -N -R` 到 relay，Controller 经 relay 回环回拨 | `docs/NODE_MANUAL.md`（v1 部分）、`docs/CONTROLLER_MANUAL.md`（v1 部分）、`docs/RELAY_MANUAL.md` |
-| `v2` | `tsnet` tailnet 监听 + WhoIs 门控 TCP 桥 → 127.0.0.1 rootless sshd；并有三层传输梯度（tailnet → SSH PQ 反向 → delay 应用转发） | `docs/NODE_MANUAL.md`（v2 补充）、`docs/CONTROLLER_MANUAL.md`（v2 补充）、`docs/V2_TRANSPORT_LADDER_STATUS.md` |
+| `v2` | `tsnet` tailnet 监听 + WhoIs 门控 TCP 桥 → 127.0.0.1 rootless sshd；并有 PQ 门控的路径选择（Tier 1 tailnet → Tier 3 delay 应用转发；Tier 2 SSH 回环已退役） | `docs/NODE_MANUAL.md`（v2 补充）、`docs/CONTROLLER_MANUAL.md`（v2 补充）、`docs/V2_TRANSPORT_LADDER_STATUS.md` |
 
 ## 通用约束（两个版本共同）
 
@@ -31,7 +31,7 @@
 6. PQ 要求：两端 Tailscale v1.106+、OpenSSH PQ-only KEX；低于门槛的 peer
    （CapabilityVersion < 152）一律拒绝，不会静默降级。签名/控制面仍为经典算法。
 
-## v2 三层传输梯度（Tier 1/2/3）
+## v2 传输路径（Tier 1 / Tier 3；Tier 2 已退役）
 
 当 Tier 1（tailnet 直连或 DERP）不可用时，Node 可以回退到经过 delay 机的
 两层。delay 机是**角色**：当前部署可用 Linux `102`，换机器只改配置与凭据。
@@ -39,7 +39,7 @@
 | 层 | 流量是否过 delay 机 | delay 机能否读 Shell 明文 |
 |---|---|---|
 | Tier 1 tailnet | 否 | — |
-| Tier 2 SSH 反向隧道 | 过，仅 L4 端口映射 | 否（内层 SSH 端到端） |
+| Tier 2 SSH 反向隧道 | 已退役，v2 不创建 | — |
 | Tier 3 delay 应用转发 | 过，终止并重新封装 | **是**（协议层中间人） |
 
 运维要点：
@@ -76,18 +76,14 @@ stdout 上处理签名报告/决策，绝不承载 Shell 数据：
 OutboundAll v2 delay path-control --store <...> --max-age 1m --decision-ttl 30s
 ```
 
-Tier 2 / Tier 3 是可选的数据面，按需用环境变量开启（不设置时只有 Tier 1）：
+Tier 3 是可选的数据面，按需用环境变量开启（不设置时只有 Tier 1）：
 
 | 环境变量 | 含义 | 对应层 |
 |---|---|---|
-| `OUTBOUNDALL_TIER2_TARGET` | delay 机 SSH 目标 `user@host`（设置后才启动 Tier 2 反向隧道） | Tier 2 |
-| `OUTBOUNDALL_TIER2_PORT` | delay 机 SSH 端口（默认 22） | Tier 2 |
-| `OUTBOUNDALL_TIER2_REMOTE_BIND` | delay 机回环映射 `127.0.0.1:<port>` | Tier 2 |
-| `OUTBOUNDALL_TIER2_LOCAL_TARGET` | Node 本地 sshd `127.0.0.1:<port>` | Tier 2 |
 | `OUTBOUNDALL_TIER3_RELAY_ADDR` | delay 应用转发监听地址（设置后才探测 Tier 3） | Tier 3 |
 
-Tier 2 隧道启动时解析 `ssh -v` 的 KEX 行，遇到 classical 算法直接拒绝；
-Tier 3 只有在 Tier 2 的 PQ 证据通过后才可能被选中。delay 侧启动 Tier 3：
+Tier 3 只有在 Tier 1 的混合 WireGuard 握手证据通过后才可能被选中；
+delay 机必须已加入同一 tailnet，能够直接经 tailnet 到达 Node。delay 侧启动 Tier 3：
 
 ```bash
 OutboundAll v2 delay relay --listen 127.0.0.1:PORT --target 127.0.0.1:PORT
@@ -114,4 +110,4 @@ Node 的私有材料**不进配置 JSON**，通过环境变量提供（值本身
 - `ssh -V` / `ssh -Q kex` / `sshd -T -f <config>` / `ssh -G <alias>` — PQ KEX 能力与实际生效配置。
 - 形式化模型：`formal/README.md`（TLA+/TLC，日志 `formal/TLC-OutboundAllV2.log`）。
 - 验收状态：`docs/V2_IMPLEMENTATION_REPORT.md`（A01–A20）。
-- 三层传输进度：`docs/V2_TRANSPORT_LADDER_STATUS.md`（A21–A25 尚未 E2E）。
+- 传输路径进度：`docs/V2_TRANSPORT_LADDER_STATUS.md`（A21–A25 尚未 E2E）。

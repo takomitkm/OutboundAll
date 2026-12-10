@@ -26,12 +26,12 @@ func TestTier3ProberRequiresPQOuter(t *testing.T) {
 
 	p := &Tier3Prober{
 		RelayAddr: ln.Addr().String(),
-		OuterPQ: func(context.Context) tv2.PQVerdict {
+		PQSource: func(context.Context) tv2.PQVerdict {
 			return tv2.PQVerdict{Status: tv2.PQFail, Evidence: "curve25519"}
 		},
 	}
 	r := p.Probe(context.Background())
-	if r.PQ.Status != tv2.PQFail || r.ErrorCategory != "outer_tunnel_not_pq" {
+	if r.PQ.Status != tv2.PQFail || r.ErrorCategory != "tailnet_leg_not_pq" {
 		t.Fatalf("rep = %+v", r)
 	}
 	if r.Reachability != tv2.ReachUp {
@@ -57,7 +57,7 @@ func TestTier3ProberPQPass(t *testing.T) {
 
 	p := &Tier3Prober{
 		RelayAddr: ln.Addr().String(),
-		OuterPQ: func(context.Context) tv2.PQVerdict {
+		PQSource: func(context.Context) tv2.PQVerdict {
 			return tv2.PQVerdict{Status: tv2.PQPass, Evidence: "kex: algorithm: mlkem768x25519-sha256"}
 		},
 	}

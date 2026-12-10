@@ -130,15 +130,15 @@ func TestRunnerRequiresConfig(t *testing.T) {
 func TestRunnerSwitchLoopChangesTier(t *testing.T) {
 	tailnet := &fakeProber{tier: TierTailnet, rep: TierReport{
 		Tier: TierTailnet, Reachability: ReachDown, PQ: PQVerdict{Status: PQUnverified}}}
-	relay := &fakeProber{tier: TierSSHReverse, rep: TierReport{
-		Tier: TierSSHReverse, Reachability: ReachUp,
+	relay := &fakeProber{tier: TierDelayRelay, rep: TierReport{
+		Tier: TierDelayRelay, Reachability: ReachUp,
 		PQ: PQVerdict{Status: PQPass, Evidence: "ssh kex pq"}}}
 	runner, _ := newTestRunner(t, []Prober{tailnet, relay})
 	d, err := runner.Cycle(context.Background())
 	if err != nil {
 		t.Fatalf("cycle: %v", err)
 	}
-	if d.Selected != TierSSHReverse {
+	if d.Selected != TierDelayRelay {
 		t.Fatalf("selected %v", d.Selected)
 	}
 	// Tier1 recovers; after the stability window the runner switches back.

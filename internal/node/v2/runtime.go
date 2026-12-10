@@ -25,6 +25,7 @@ import (
 	shpp "github.com/takomitkm/outboundall/internal/sshpolicy/v2"
 	v2tailnet "github.com/takomitkm/outboundall/internal/tailnet/v2"
 	v2transport "github.com/takomitkm/outboundall/internal/transport/v2"
+	"github.com/takomitkm/outboundall/internal/transport/v2/probes"
 )
 
 // State is the runtime state machine.
@@ -77,7 +78,8 @@ type Config struct {
 	AllowUsers          string
 	TailnetListen       func(network, addr string) (net.Listener, error) // injectable for tests
 	ProviderFactory     func(cfg *canonical.Config, logf func(string, ...any)) (*v2tailnet.Provider, error)
-	PathRunner          *v2transport.Runner // optional transport control loop; gates admissions when set
+	PathRunner          *v2transport.Runner        // optional transport control loop; gates admissions when set
+	HybridSink          *probes.HybridEvidenceSink // captures tsnet hybrid-handshake log lines
 	Logf                func(format string, args ...any)
 	AfterSSHDConfigTest func()
 }
@@ -417,6 +419,14 @@ func (r *Runtime) startTailnet(ctx context.Context) error {
 	logf := r.cfg.Logf
 	if logf == nil {
 		logf = func(string, ...any) {}
+	}
+	if r.cfg.HybridSink != nil {
+		sink := r.cfg.HybridSink
+		base := logf
+		logf = func(format string, args ...any) {
+			sink.Logf(format, args...)
+			base(format, args...)
+		}
 	}
 	prov, err := factory(r.cfg.Config, logf)
 	if err != nil {

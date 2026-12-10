@@ -102,18 +102,19 @@ v2 在 v1 的三重身份之外引入 **Tailnet peer 身份**，并新增一个�
   应用身份 / session ID 是不同类型、不同存储、不同轮换语义（见
   `docs/01-V2-ARCHITECTURE.md` §7 与 `internal/identity/v2`）。
 
-## v2 补充：三层传输与路径控制信任边界
+## v2 补充：传输层与路径控制信任边界（Tier 1 + Tier 3）
 
-三层梯度引入新的信任边界（详见 `docs/01-V2-ARCHITECTURE.md` §1、§4.5）：
+两条可用路径引入新的信任边界（详见 `docs/01-V2-ARCHITECTURE.md` §1、§4.5）：
 
 - **delay 机是配置角色，不是固定主机**：当前部署可用 Linux `102`，换机器
   只改配置与凭据。delay 机的身份由 ed25519 公钥绑定，不能只靠地址。
-- **三层的数据面可见性不同，必须在状态与审计中显式标注**：
+- **两条数据面的可见性不同，必须在状态与审计中显式标注**：
   - Tier 1（tailnet 直连/DERP）：delay 机不在路径上；
-  - Tier 2（SSH 反向隧道）：delay 机只做 L4 端口映射，**不解密**内层
-    Controller↔Node 的 Shell SSH；
-  - Tier 3（应用转发）：delay 机终止并重新封装，**是协议层中间人**，
-    PQ 只对每段被终止的 SSH 腿成立，没有穿过 delay 机的端到端 SSH。
+  - Tier 2 已退役：v2 不创建 SSH 反向回环，也不把 Node loopback sshd
+    发布到 delay 机；
+  - Tier 3（应用转发）：delay 机终止并重新封装，**是协议层中间人**；
+    delay 机经 tailnet 到达 Node，PQ 来自混合 WireGuard 握手与每条
+    SSH 腿的 PQ KEX，没有穿过 delay 机的端到端 SSH。
 - **路径控制是独立的授权通道**，不承载 Shell 数据：
   - Node 报告用 Node 自己的报告私钥签名；delay 机用 delay 私钥签发决策；
   - 报告需验签、验新鲜度、防重放（单调 `seq`）；决策需验签、绑定 node、

@@ -95,14 +95,14 @@ v2 不定义 OutboundAll 自己的加密/握手/SSH 线协议：
 
 详见 `docs/ARCHITECTURE.md` §7 与 `docs/01-V2-ARCHITECTURE.md`。
 
-## v2 三层传输与路径控制协议
+## v2 传输层与路径控制协议（Tier 1 + Tier 3；Tier 2 已退役）
 
-三层梯度（详见 `docs/01-V2-ARCHITECTURE.md` §1、§4.5）：
+两条可用路径（详见 `docs/01-V2-ARCHITECTURE.md` §1、§4.5）：
 
 | 层 | 数据面 | 是否过 delay 机 | PQ 来源 |
 |---|---|---|---|
 | Tier 1 | Tailscale/tsnet 直连或 DERP | 否 | WireGuard 混合握手（双端 v1.106+） |
-| Tier 2 | SSH 反向隧道 | 过（仅 L4 映射，不解密内层 Shell SSH） | 外层隧道 KEX + 内层端到端 KEX |
+| Tier 2 | （退役的数字空档） | — | v2 不创建 `ssh -N -R` 反向回环 |
 | Tier 3 | delay 机应用转发 | 过（终止并重新封装，是中间人） | 每段被终止的 SSH 腿各自的 KEX |
 
 ### 路径控制（新增，非加密协议）

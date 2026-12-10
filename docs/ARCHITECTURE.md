@@ -136,7 +136,7 @@ v2 packages implemented on this branch:
 - `internal/openssh` — pinned portable OpenSSH acquisition plus
   `CheckClientPQKEX` capability probe (`ssh -Q kex`), so a PATH `ssh.exe`
   without PQ KEX (e.g. Windows System32 9.5p2) is never selected.
-- `internal/transport/v2` — three-tier ladder types, structured PQ verdicts,
+- `internal/transport/v2` — transport tier types (Tier 1 + Tier 3; Tier 2 retired), structured PQ verdicts,
   signed path reports/decisions, free-switch arbiter (Tailscale-style
   hysteresis + failover), and the Node-side control-loop `Runner`.
 - `internal/transport/v2/control` — PQ-only SSH control channel (Node→delay)
@@ -147,7 +147,7 @@ v2 packages implemented on this branch:
   the transport control loop.
 - `formal/` — TLA+ lifecycle/authorization model.
 
-## 7.1 v2 三层传输梯度（three-tier transport ladder）
+## 7.1 v2 传输路径（Tier 1 tailnet + Tier 3 delay relay；Tier 2 退役）
 
 The Controller→Node path has three tiers, selected by a delay machine from
 signed Node path reports. The delay machine is a **role, not a fixed host**
@@ -155,13 +155,12 @@ signed Node path reports. The delay machine is a **role, not a fixed host**
 
 ```text
 Tier 1 (default)  Controller -> tailnet (direct WireGuard or DERP) -> Node
-Tier 2 (fallback) Controller -> delay machine (L4 map) -> Node sshd
-                           ^ delay machine does NOT terminate the Shell SSH
-Tier 3 (last)     Controller -> delay machine (terminates + relays) -> Node sshd
-                           ^ real application middlebox; per-leg PQ only
+Tier 2           (retired gap) no SSH -N -R loop in v2
+Tier 3 (fallback) Controller -> delay machine (terminates + relays) -> Node over tailnet -> Node sshd
+                           ^ real application middlebox; PQ from hybrid WireGuard + per-leg SSH KEX
 ```
 
-Selection rules (see `docs/PROTOCOL.md` "v2 三层传输与路径控制协议"):
+Selection rules (see `docs/PROTOCOL.md` "v2 传输层与路径控制协议"):
 
 - a tier is eligible only with `pq_assertion=pass` **and** concrete evidence;
 - failure of the active tier fails over immediately;

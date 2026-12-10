@@ -19,7 +19,6 @@ import (
 	tv2 "github.com/takomitkm/outboundall/internal/transport/v2"
 	controlv2 "github.com/takomitkm/outboundall/internal/transport/v2/control"
 	"github.com/takomitkm/outboundall/internal/transport/v2/probes"
-	"github.com/takomitkm/outboundall/internal/transport/v2/tier2"
 )
 
 var (
@@ -36,12 +35,9 @@ type Inputs struct {
 	KnownHosts   string // dedicated known_hosts with strict host key pinning
 	HybridSink   *probes.HybridEvidenceSink
 
-	// Tier2, when non-nil, is started as a warm standby reverse tunnel and its
-	// prober is added to the Runner.
-	Tier2 *tier2.Spec
-
 	// Tier3RelayAddr, when set, enables the delay-machine application relay
-	// prober. It requires the Tier2 tunnel to have a PQPass verdict.
+	// prober. Its PQ evidence is the Node's tailnet hybrid handshake with the
+	// delay machine; the relay itself is a TCP middlebox.
 	Tier3RelayAddr string
 }
 
@@ -57,52 +53,12 @@ func LoadInputs(cfg *canonical.Config) (Inputs, error) {
 		HybridSink:     probes.NewHybridEvidenceSink(0),
 		Tier3RelayAddr: os.Getenv("OUTBOUNDALL_TIER3_RELAY_ADDR"),
 	}
-	if spec := loadTier2Spec(in); spec != nil {
-		in.Tier2 = spec
-	}
 	return in, nil
 }
 
-// loadTier2Spec reads the optional Tier 2 reverse-tunnel settings. It is
-// enabled only when both the remote bind and local target are present; partial
-// configuration is ignored rather than half-started.
-func loadTier2Spec(in Inputs) *tier2.Spec {
-	remote := os.Getenv("OUTBOUNDALL_TIER2_REMOTE_BIND")
-	local := os.Getenv("OUTBOUNDALL_TIER2_LOCAL_TARGET")
-	target := os.Getenv("OUTBOUNDALL_TIER2_TARGET")
-	if remote == "" || local == "" || target == "" {
-		return nil
-	}
-	return &tier2.Spec{
-		SSHExe:        in.SSHExe,
-		IdentityKey:   in.IdentityKey,
-		KnownHosts:    in.KnownHosts,
-		Target:        target,
-		Port:          os.Getenv("OUTBOUNDALL_TIER2_PORT"),
-		RemoteBind:    remote,
-		LocalTarget:   local,
-		KexAlgorithms: openssh.ApprovedPQKEXAlgorithms,
-	}
-}
-
-// StartTier2 starts the optional Tier 2 reverse tunnel.
-func StartTier2(spec *tier2.Spec) (*tier2.Tunnel, error) {
-	if spec == nil {
-		return nil, nil
-	}
-	t, err := tier2.New(*spec)
-	if err != nil {
-		return nil, err
-	}
-	if err := t.Start(context.Background()); err != nil {
-		return nil, err
-	}
-	return t, nil
-}
-
 // BuildRunner constructs the Node transport Runner. Environment variables take
-// precedence; delay identity comes from config. Extra probers (for example a
-// started Tier 2 tunnel) are added after the Tier 1 prober.
+// precedence; delay identity comes from config. Extra probers are added after
+// the built-in Tier 1 prober.
 func BuildRunner(cfg *canonical.Config, in Inputs, extra ...tv2.Prober) (*tv2.Runner, error) {
 	return buildRunner(cfg, in, openssh.CheckClientPQKEX, extra...)
 }
@@ -157,6 +113,12 @@ func buildRunner(cfg *canonical.Config, in Inputs, checkKEX func(string) ([]stri
 	)
 
 	probers := []tv2.Prober{tailnetProbe}
+	if in.Tier3RelayAddr != "" {
+		probers = append(probers, &probes.Tier3Prober{
+			RelayAddr: in.Tier3RelayAddr,
+			PQSource:  func(context.Context) tv2.PQVerdict { return sinkVerdict(sink) },
+		})
+	}
 	probers = append(probers, extra...)
 	runner, err := tv2.NewRunner(tv2.RunnerConfig{
 		NodeID:    cfg.Node.Transport.NodeIdentity,
@@ -171,6 +133,17 @@ func buildRunner(cfg *canonical.Config, in Inputs, checkKEX func(string) ([]stri
 		return nil, err
 	}
 	return runner, nil
+}
+
+func sinkVerdict(s *probes.HybridEvidenceSink) tv2.PQVerdict {
+	if s == nil {
+		return tv2.PQVerdict{Status: tv2.PQUnverified}
+	}
+	both, evidence, last := s.Snapshot()
+	if both && evidence != "" {
+		return tv2.PQVerdict{Status: tv2.PQPass, Evidence: evidence, CheckedAt: last.UTC().Format(time.RFC3339)}
+	}
+	return tv2.PQVerdict{Status: tv2.PQUnverified}
 }
 
 func decodePriv(s string) (ed25519.PrivateKey, error) {

@@ -1,11 +1,14 @@
-// Package v2 defines the OutboundAll three-tier transport contract.
+// Package v2 defines the OutboundAll transport contract.
 //
 // The package is deliberately transport-agnostic: it contains the typed tier
 // model, structured PQ verdicts, signed path reports and decisions, the
 // deterministic selection policy, and the Node-side state machine that gates
 // admissions on a currently valid decision from the delay machine.
 //
-// It does not open sockets, start SSH processes, or parse SSH packets.
+// Tier 2 (the v1-style SSH `-N -R` reverse loop) was deliberately retired: the
+// product does not re-introduce that topology. The ladder is Tier 1 (Tailscale
+// direct/DERP) and Tier 3 (delay-machine application relay); the tier schema
+// keeps the numeric gap so existing reports/decisions stay unambiguous.
 package v2
 
 import (
@@ -23,10 +26,6 @@ const (
 	// TierTailnet is the default userspace Tailscale/tsnet path. Traffic does
 	// not traverse the delay machine.
 	TierTailnet Tier = 1
-	// TierSSHReverse is a PQ-only SSH reverse tunnel through the delay machine.
-	// The delay machine performs L4 port mapping only and does not terminate
-	// the end-to-end Controller↔Node Shell SSH session.
-	TierSSHReverse Tier = 2
 	// TierDelayRelay is an application relay on the delay machine. The delay
 	// machine terminates the transport and relays the SSH byte stream; it is a
 	// real middlebox and must be labelled as such.
@@ -38,7 +37,7 @@ var ErrBadTier = errors.New("transport: invalid tier")
 // Valid reports whether t is one of the defined tiers.
 func (t Tier) Valid() bool {
 	switch t {
-	case TierTailnet, TierSSHReverse, TierDelayRelay:
+	case TierTailnet, TierDelayRelay:
 		return true
 	default:
 		return false
@@ -50,8 +49,6 @@ func (t Tier) String() string {
 	switch t {
 	case TierTailnet:
 		return "tailnet"
-	case TierSSHReverse:
-		return "ssh-reverse"
 	case TierDelayRelay:
 		return "delay-relay"
 	default:
@@ -64,8 +61,6 @@ func ParseTier(s string) (Tier, error) {
 	switch s {
 	case "tailnet", "1":
 		return TierTailnet, nil
-	case "ssh-reverse", "2":
-		return TierSSHReverse, nil
 	case "delay-relay", "3":
 		return TierDelayRelay, nil
 	default:

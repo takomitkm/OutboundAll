@@ -13,11 +13,12 @@ import (
 // the inner Controller↔Node SSH, so this prober requires a PQ source.
 type Tier3Prober struct {
 	RelayAddr string
-	// OuterPQ returns the Tier 2 tunnel's PQ verdict. Without a PQPass outer
-	// tunnel, the relay cannot be considered PQ-protected.
-	OuterPQ func(ctx context.Context) tv2.PQVerdict
-	Dial    func(ctx context.Context, network, addr string) (net.Conn, error)
-	Timeout time.Duration
+	// PQSource returns the PQ verdict of the tailnet leg to the delay machine.
+	// Without a PQPass tailnet handshake, the relay cannot be considered
+	// PQ-protected.
+	PQSource func(ctx context.Context) tv2.PQVerdict
+	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
+	Timeout  time.Duration
 }
 
 // Tier identifies this prober as Tier 3.
@@ -29,12 +30,12 @@ func (p *Tier3Prober) Probe(ctx context.Context) tv2.TierReport {
 	r := tv2.TierReport{Tier: tv2.TierDelayRelay, Reachability: tv2.ReachDown,
 		PQ: tv2.PQVerdict{Status: tv2.PQUnverified}}
 	pq := tv2.PQVerdict{Status: tv2.PQUnverified}
-	if p.OuterPQ != nil {
-		pq = p.OuterPQ(ctx)
+	if p.PQSource != nil {
+		pq = p.PQSource(ctx)
 	}
 	if pq.Status != tv2.PQPass || pq.Evidence == "" {
 		r.PQ = tv2.PQVerdict{Status: pq.Status, Evidence: pq.Evidence}
-		r.ErrorCategory = "outer_tunnel_not_pq"
+		r.ErrorCategory = "tailnet_leg_not_pq"
 		// Still probe reachability so status can distinguish "relay down" from
 		// "relay up but no PQ outer tunnel".
 		if p.dialOK(ctx) {
