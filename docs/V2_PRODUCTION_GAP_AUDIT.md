@@ -401,3 +401,13 @@ Continued NO-GO #2 with red-first tests:
 
 Still NOT IMPLEMENTED: the 102-side HTTP endpoint that serves enrollment
 (combining the store, the issuer and the invite flow) and its deployment.
+
+## Progress log — Headscale v0.29.8 version-floor check (2026-12-10)
+
+Downloaded the real v0.29.8 release binary (`headscale_0.29.8_linux_amd64`,
+`.e2e-deps/` — gitignored) and ran a second Headscale instance (port
+18082, own DB/TLS/DERP region) in WSL. The env-gated live issuer test
+created a real PreAuthKey through `POST /api/v1/preauthkey` on **v0.29.8**
+(`--- PASS, 0.50s`), closing the "used v0.29.7" deviation for the
+enrollment API path. The full single-Node E2E was not re-run on 0.29.8;
+its evidence remains v0.29.7 and is labelled as such.

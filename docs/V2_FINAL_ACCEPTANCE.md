@@ -132,7 +132,9 @@ not reset promptly (robustness gap; no session, fail closed).
 5. Headscale/DERP outage and recovery E2E — UNVERIFIED.
 6. Dual-end hybrid WireGuard handshake evidence (PQ acceptance §10.3) —
    UNVERIFIED.
-7. Headscale version floor v0.29.8+ — this run used v0.29.7 (deviation).
+7. Headscale version floor v0.29.8+ — the PreAuthKey API path is now verified
+   against real v0.29.8; the full single-Node E2E still has v0.29.7 evidence
+   only (not re-run on 0.29.8).
 8. Phase 11 documentation sync (the listed manuals are not all updated) —
    PARTIAL.
 
