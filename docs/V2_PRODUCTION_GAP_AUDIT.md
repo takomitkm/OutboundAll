@@ -90,3 +90,35 @@ Remaining Phase 1.2/1.3 work: full background Node lifecycle (start/uninstall),
 Control API grant persistence (local IPC grant currently records a policy-sync
 intent only), and CLI revoke commands wired through the IPC to runtime and
 audit log.
+
+## Progress log — Phase 1.3 (four distinct revocations)
+
+Implemented `internal/revoke`: `RevokeDevice`, `RevokeUser`,
+`RevokeHeadscaleNode` (expire/remove), and `UninstallNode`, each audited and
+kept distinct. User/device revoke persists through `authorize/v3`
+`Revoke*AndSave`; active Bridge sessions are closed through
+`revoke.SessionCloser` before the registry is marked revoked. Audit events are
+appended to `<data>/logs/audit.jsonl` by `FileAuditor` (0600, one JSON object
+per line). IPC gained `revoke-node` and `uninstall-node` ops; CLI added
+`OutboundAll v2 access revoke-device|revoke-user|revoke-node|uninstall`.
+
+Testing (writing-tests discipline):
+- Failure modes covered: sibling device survives device revoke; user revoke
+  closes all devices and persists; Headscale node revoke does not change app
+  authorization; uninstall does not change app authorization; audit failure
+  fails the operation; missing targets rejected; audit file contains complete
+  JSON lines.
+- Red-green evidence (behavior disabled, symbols preserved):
+  `TestRevokeUserClosesAllDevicesAndPersists` failed with
+  `closed=0 want 2` when the device-loop was disabled;
+  `TestFileAuditorAppendsProtectedJSONL` failed with `incomplete audit event`
+  when the event fields were disabled;
+  `TestV2RevokeNodeModeValidation` failed with a clear assertion when mode
+  validation was disabled. Restored tests are green.
+- `go test ./... -count=1`, `GOOS=windows go build ./...`, and
+  `GOOS=linux go build ./...` all pass.
+
+Remaining: Headscale client and local uninstaller are still injected as nil
+in `v2 node run`, so `revoke-node` and `uninstall` correctly fail with
+`NOT IMPLEMENTED` until the Control API/installer phases supply them. This is
+not counted as production acceptance.

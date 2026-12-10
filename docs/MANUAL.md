@@ -104,6 +104,19 @@ Node 的私有材料**不进配置 JSON**，通过环境变量提供（值本身
 
 当前实现进度与未完成项见 `docs/V2_TRANSPORT_LADDER_STATUS.md`。
 
+## v2 授权撤销（四类操作，互不混用）
+
+```bash
+OutboundAll v2 access revoke-device <peer-stable-id>      # 只撤销一台 B 设备
+OutboundAll v2 access revoke-user <headscale-user-id>     # 撤销用户及全部设备会话
+OutboundAll v2 access revoke-node <node-id> --mode expire|remove  # Headscale 中的 A 节点
+OutboundAll v2 access uninstall <node-id> [--keep-data]   # 本地卸载
+```
+
+所有操作留下 `<data>/logs/audit.jsonl` 审计记录。前两项通过运行中的 Node IPC
+生效；Headscale 节点撤销与本地卸载在 Control API / 安装器阶段接入前显式
+NOT IMPLEMENTED，不会伪造成功。
+
 ## 诊断命令
 
 - `go version -m <binary>` — 检查构建元数据（含 `DefaultGODEBUG=tlsmlkem=0` 审计）。

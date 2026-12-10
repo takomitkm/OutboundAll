@@ -18,12 +18,14 @@ var (
 
 // Operations supported by the protected local IPC.
 const (
-	OpStatus       = "status"
-	OpGrant        = "grant"
-	OpRevokeDevice = "revoke-device"
-	OpRevokeUser   = "revoke-user"
-	OpStop         = "stop"
-	OpPolicyReload = "policy-reload"
+	OpStatus        = "status"
+	OpGrant         = "grant"
+	OpRevokeDevice  = "revoke-device"
+	OpRevokeUser    = "revoke-user"
+	OpRevokeNode    = "revoke-node"
+	OpUninstallNode = "uninstall-node"
+	OpStop          = "stop"
+	OpPolicyReload  = "policy-reload"
 )
 
 // Request is a control request. Args are operation-specific and never contain
@@ -71,6 +73,8 @@ type Backend interface {
 	Status() NodeStatus
 	RevokeDevice(stableID string) (int, error)
 	RevokeUser(userID string) (int, error)
+	RevokeNode(nodeID, mode string) error
+	UninstallNode(nodeID string, keepData bool) error
 	Grant(userID, nodeID string) error
 	PolicyReload() error
 	GracefulStop() error
@@ -126,7 +130,7 @@ func (s *Server) Handle(caller Identity, req Request) Response {
 		resp.OK = true
 		resp.Status = &st
 		return resp
-	case OpGrant, OpRevokeDevice, OpRevokeUser, OpStop, OpPolicyReload:
+	case OpGrant, OpRevokeDevice, OpRevokeUser, OpRevokeNode, OpUninstallNode, OpStop, OpPolicyReload:
 		// Serialize mutations with revoke/stop/reload so no session can slip
 		// in while a policy change or shutdown is in flight.
 		s.mu.Lock()
@@ -147,6 +151,10 @@ func (s *Server) Handle(caller Identity, req Request) Response {
 			if err == nil {
 				resp.Status = &NodeStatus{ActiveSessions: n}
 			}
+		case OpRevokeNode:
+			err = s.backend.RevokeNode(req.Args["node_id"], req.Args["mode"])
+		case OpUninstallNode:
+			err = s.backend.UninstallNode(req.Args["node_id"], req.Args["keep_data"] == "true")
 		case OpStop:
 			err = s.backend.GracefulStop()
 		case OpPolicyReload:

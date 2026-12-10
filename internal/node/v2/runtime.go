@@ -23,6 +23,7 @@ import (
 	enrollv2 "github.com/takomitkm/outboundall/internal/enroll/v2"
 	v2identity "github.com/takomitkm/outboundall/internal/identity/v2"
 	"github.com/takomitkm/outboundall/internal/platform"
+	"github.com/takomitkm/outboundall/internal/revoke"
 	shpp "github.com/takomitkm/outboundall/internal/sshpolicy/v2"
 	v2tailnet "github.com/takomitkm/outboundall/internal/tailnet/v2"
 	v2transport "github.com/takomitkm/outboundall/internal/transport/v2"
@@ -81,6 +82,7 @@ type Config struct {
 	ProviderFactory     func(cfg *canonical.Config, logf func(string, ...any)) (*v2tailnet.Provider, error)
 	PathRunner          *v2transport.Runner        // optional transport control loop; gates admissions when set
 	AuthorizeV3         *authv3.Registry           // user-level authorization source
+	RevokeService       *revoke.Service            // four distinct revoke operations
 	HybridSink          *probes.HybridEvidenceSink // captures tsnet hybrid-handshake log lines
 	Logf                func(format string, args ...any)
 	AfterSSHDConfigTest func()
@@ -648,4 +650,26 @@ func canonicalTo(c *canonical.Config) *cfgv2.NodeConfig {
 			AllowedSSHKEX:               c.Node.Security.AllowedSSHKEX,
 		},
 	}
+}
+
+// RevokePeer closes active bridge sessions for a stable peer ID.
+func (r *Runtime) RevokePeer(stableID string) int {
+	r.mu.Lock()
+	br := r.bridge
+	r.mu.Unlock()
+	if br == nil {
+		return 0
+	}
+	return br.RevokePeer(stableID)
+}
+
+// RevokeAll closes every active bridge session.
+func (r *Runtime) RevokeAll() int {
+	r.mu.Lock()
+	br := r.bridge
+	r.mu.Unlock()
+	if br == nil {
+		return 0
+	}
+	return br.RevokeAll()
 }

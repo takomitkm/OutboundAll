@@ -9,6 +9,7 @@ import (
 
 	authv3 "github.com/takomitkm/outboundall/internal/authorize/v3"
 	"github.com/takomitkm/outboundall/internal/node/v2/ipc"
+	"github.com/takomitkm/outboundall/internal/revoke"
 )
 
 // IPCBackend adapts the live Node Runtime to the protected control IPC.
@@ -85,9 +86,37 @@ func (b *IPCBackend) Status() ipc.NodeStatus {
 	return st
 }
 
+func (b *IPCBackend) RevokeNode(nodeID, mode string) error {
+	svc := b.runtime.cfg.RevokeService
+	if svc == nil {
+		return fmt.Errorf("%w: no revoke service", revoke.ErrNotImplemented)
+	}
+	if err := svc.RevokeHeadscaleNode(nodeID, mode); err != nil {
+		return err
+	}
+	b.runtime.markPolicySync()
+	return nil
+}
+
+func (b *IPCBackend) UninstallNode(nodeID string, keepData bool) error {
+	svc := b.runtime.cfg.RevokeService
+	if svc == nil {
+		return fmt.Errorf("%w: no revoke service", revoke.ErrNotImplemented)
+	}
+	return svc.UninstallNode(nodeID, keepData)
+}
+
 func (b *IPCBackend) RevokeDevice(stableID string) (int, error) {
 	if stableID == "" {
 		return 0, errors.New("node-ipc: stable_id required")
+	}
+	if svc := b.runtime.cfg.RevokeService; svc != nil {
+		closed, err := svc.RevokeDevice(stableID)
+		if err != nil {
+			return closed, err
+		}
+		b.runtime.markPolicySync()
+		return closed, nil
 	}
 	closed := 0
 	if b.runtime.bridge != nil {
@@ -105,6 +134,14 @@ func (b *IPCBackend) RevokeDevice(stableID string) (int, error) {
 func (b *IPCBackend) RevokeUser(userID string) (int, error) {
 	if userID == "" {
 		return 0, errors.New("node-ipc: user_id required")
+	}
+	if svc := b.runtime.cfg.RevokeService; svc != nil {
+		closed, err := svc.RevokeUser(userID)
+		if err != nil {
+			return closed, err
+		}
+		b.runtime.markPolicySync()
+		return closed, nil
 	}
 	reg := b.runtime.cfg.AuthorizeV3
 	if reg == nil {

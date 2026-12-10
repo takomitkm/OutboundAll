@@ -23,6 +23,7 @@ import (
 	"github.com/takomitkm/outboundall/internal/node/v2/ipc"
 	"github.com/takomitkm/outboundall/internal/nodebuild"
 	"github.com/takomitkm/outboundall/internal/platform"
+	"github.com/takomitkm/outboundall/internal/revoke"
 	tv2 "github.com/takomitkm/outboundall/internal/transport/v2"
 	"github.com/takomitkm/outboundall/internal/transport/v2/probes"
 )
@@ -43,8 +44,10 @@ func runV2Impl(args []string) error {
 		return runV2Controller(args[1:])
 	case "delay":
 		return runV2Delay(args[1:])
+	case "access":
+		return runV2Access(args[1:])
 	default:
-		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller|delay)", errs.ErrUsage, args[0])
+		return fmt.Errorf("%w: unknown v2 role %q (expected node|controller|delay|access)", errs.ErrUsage, args[0])
 	}
 }
 
@@ -62,6 +65,11 @@ func v2Usage() error {
   OutboundAll v2 delay register     [--store FILE] --node ID (--pubkey-file FILE | --pubkey KEY)
   OutboundAll v2 delay show         [--store FILE]
   OutboundAll v2 delay path-control [--store FILE] [--max-age 1m] [--decision-ttl 30s]
+  OutboundAll v2 access revoke-device <peer-stable-id>
+  OutboundAll v2 access revoke-user <headscale-user-id>
+  OutboundAll v2 access revoke-node <node-id> [--mode expire|remove]
+  OutboundAll v2 access uninstall <node-id> [--keep-data]
+
   OutboundAll v2 delay relay     --listen 127.0.0.1:PORT --target 127.0.0.1:PORT
 
 v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).
@@ -188,15 +196,34 @@ func runV2Node(args []string) error {
 		}
 	}
 
+	// App authorization registry and protected revoke service. The Headscale
+	// client and uninstaller are supplied by the Control API / installer in
+	// later phases; nil means the corresponding CLI op fails explicitly.
+	authReg := loadOrCreateV3Registry(cfg)
+	auditPath := filepath.Join(cfg.DataDir, "logs", "audit.jsonl")
+	auditor, err := revoke.NewFileAuditor(auditPath)
+	if err != nil {
+		return fmt.Errorf("v2 node: audit: %w", err)
+	}
+	revokeSvc := &revoke.Service{
+		Registry:     authReg,
+		RegistryPath: v3RegistryPath(cfg),
+		Sessions:     nil, // set after Runtime is constructed
+		Auditor:      auditor,
+	}
+
 	rt := noderuntime.New(noderuntime.Config{
-		Config:     cfg,
-		Registry:   reg,
-		SSHdExe:    sshd,
-		AllowUsers: *allowUsers,
-		PathRunner: pathRunner,
-		HybridSink: hybridSink,
-		Logf:       logf,
+		Config:        cfg,
+		Registry:      reg,
+		SSHdExe:       sshd,
+		AllowUsers:    *allowUsers,
+		PathRunner:    pathRunner,
+		AuthorizeV3:   authReg,
+		RevokeService: revokeSvc,
+		HybridSink:    hybridSink,
+		Logf:          logf,
 	})
+	revokeSvc.Sessions = runtimeSessionCloser{rt: rt}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := rt.Start(ctx); err != nil {

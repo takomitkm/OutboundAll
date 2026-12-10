@@ -40,6 +40,9 @@ func (b *stubBackend) RevokeUser(id string) (int, error) {
 	return b.closedSessions, b.err
 }
 
+func (b *stubBackend) RevokeNode(nodeID, mode string) error             { return b.err }
+func (b *stubBackend) UninstallNode(nodeID string, keepData bool) error { return b.err }
+
 func (b *stubBackend) Grant(user, node string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
