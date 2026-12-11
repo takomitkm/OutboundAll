@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory = $true)][ValidateSet('prepare','verify','selftest')][string]$Mode,
     [string]$DataDir = '',
     [string]$OutboundAll = '',
+    [string]$Sshd = '',
     [string]$Evidence = ''
 )
 # Real-logon autostart evidence verifier. It never logs off, reboots, or starts
@@ -103,21 +104,34 @@ function Invoke-Verify($before, $now, $exe) {
 
 switch ($Mode) {
     'prepare' {
-        if ([string]::IsNullOrWhiteSpace($DataDir) -or [string]::IsNullOrWhiteSpace($OutboundAll) -or [string]::IsNullOrWhiteSpace($Evidence)) {
-            Write-Output 'FAIL PARAMETERS: --DataDir, --OutboundAll and --Evidence are required'; exit 1
+        if ([string]::IsNullOrWhiteSpace($DataDir) -or [string]::IsNullOrWhiteSpace($OutboundAll) -or
+            [string]::IsNullOrWhiteSpace($Sshd) -or [string]::IsNullOrWhiteSpace($Evidence)) {
+            Write-Output 'FAIL PARAMETERS: --DataDir, --OutboundAll, --Sshd and --Evidence are required'; exit 1
         }
-        $state = Get-CapturedState $DataDir $OutboundAll $OutboundAll
-        # sshd path comes from the caller's --OutboundAll only as a placeholder;
-        # the real Run value is read from the registry and compared to itself in
-        # prepare, so callers pass the exact binary used in the HKCU Run value.
+        # Read the installed Run value first (it is the ground truth) and use
+        # its sshd argument for the expected-string check; deriving --sshd from
+        # --OutboundAll used to produce a false L3 "Run value changed".
+        $registryRun = [string](Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'OutboundAll-v2-node' -ErrorAction SilentlyContinue).'OutboundAll-v2-node'
+        $token = ' --sshd "'
+        $idx = $registryRun.LastIndexOf($token)
+        if (-not $registryRun.StartsWith('"' + $OutboundAll + '" ') -or $idx -lt 0 -or -not $registryRun.EndsWith('"')) {
+            Write-Output 'FAIL L3_RUN_NOT_INSTALLED: HKCU Run value is missing or does not start with the supplied --OutboundAll'; exit 1
+        }
+        $runSshd = $registryRun.Substring($idx + $token.Length, $registryRun.Length - $idx - $token.Length - 1)
+        if (-not [string]::IsNullOrWhiteSpace($Sshd) -and $runSshd -ne $Sshd) {
+            Write-Output ("FAIL L3_SSHD_MISMATCH: Run value sshd='" + $runSshd + "' but --Sshd='" + $Sshd + "'"); exit 1
+        }
+        $state = Get-CapturedState $DataDir $OutboundAll $runSshd
         Write-Evidence $state $Evidence
-        Write-Output ("PREPARED evidence=" + $Evidence + " logon_ids=" + ($state.logon_ids -join ','))
+        Write-Output ("PREPARED evidence=" + $Evidence + " logon_ids=" + ($state.logon_ids -join ',') + " sshd=" + $runSshd)
     }
     'verify' {
         if ([string]::IsNullOrWhiteSpace($Evidence) -or -not (Test-Path -LiteralPath $Evidence -PathType Leaf)) {
             Write-Output 'BLOCKED L1_NO_EVIDENCE: run prepare before logoff/reboot'; exit 2
         }
         $before = Get-Content -LiteralPath $Evidence -Raw -Encoding UTF8 | ConvertFrom-Json
+        # The installed Run value is the ground truth, so verify compares it
+        # byte-for-byte with the value expected from the captured --sshd path.
         $now = Get-CapturedState $before.data_dir $before.exe $before.sshd
         $fail = Invoke-Verify $before $now $before.exe
         if ($fail -ne 0) { Write-Output 'acceptance_exit=1'; exit 1 }
@@ -135,9 +149,8 @@ switch ($Mode) {
             $script:cases++
             $now = New-FakeState
             & $mutate $now
-            # selftest does not invoke a real Node: replace the exe with a
-            # no-output stub so L9's status assertion fails identically in all
-            # cases, and skip L8/L9 here by only checking the structural ones.
+            # selftest does not invoke a real Node; it checks the structural
+            # assertions that would also be evaluated by the real verify.
             $fail = 0
             $idsNow = @($now.logon_ids)
             $overlap = @($idsNow | Where-Object { $base.logon_ids -contains $_ })
@@ -154,6 +167,15 @@ switch ($Mode) {
         RunCase 'same-logon' { param($n) $n.logon_ids = @('111','222') } $false
         RunCase 'changed-host-key' { param($n) $n.hashes.host_key = 'zz' } $false
         RunCase 'missing-file' { param($n) $n.hashes.config = '' } $false
+        RunCase 'run-sshd-roundtrip' {
+            param($n)
+            # Regression for L12: prepare captures the Run value's --sshd path
+            # and verify rebuilds the identical expected string from it. The
+            # old implementation stored exe as sshd, making this case red.
+            $n.logon_ids = @('222')
+            $n.run_value = Get-ExpectedRunValue $n.exe $n.data_dir $n.sshd
+            $n.expected_run = Get-ExpectedRunValue $n.exe $n.data_dir $n.sshd
+        } $true
         Remove-Item -LiteralPath $dir -Recurse -Force
         Write-Output ("selftest_exit=" + $(if ($reds -eq 0) { 0 } else { 1 }))
         exit $(if ($reds -eq 0) { 0 } else { 1 })

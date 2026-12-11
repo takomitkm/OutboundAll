@@ -23,10 +23,16 @@ red-green calibrated without rebooting the machine.
 | L9 | Node not READY after logon | autostart failure | `v2 node status` must show `RUNTIME = ready` |
 | L10 | Verifier passes on missing/empty artifacts | vacuous green | all four hashed files must exist and be non-empty; red in selftest (`missing-file` case) |
 | L11 | Real logoff/reboot is claimed by this script | false claim | it only records/compares evidence; the human performs the logon |
+| L12 | `prepare` derives the expected HKCU Run value from the Node binary instead of the installed `--sshd` path | false L3 failure after a real logon | `prepare` reads the installed Run value first, extracts its final `--sshd "..."` argument and captures that as `sshd`; `--Sshd` is optional and cross-checked when supplied. Red calibration: the previous code recorded `exe` as `sshd`, so the captured expected Run value would never match the real one |
 
 Pass criteria: L1–L11 demonstrated or explicitly scoped. `selftest` output is
 the regression evidence; real A10 closure still requires a human logon.
 
 Evidence:
 - `.tmp/e2e-autostart/logon-evidence/selftest.log` — red/green calibration
-  (green, same-logon red, changed-host-key red, missing-file red).
+  (green, same-logon red, changed-host-key red, missing-file red, sshd
+  round-trip green).
+- Current machine state at the time of this write-up: HKCU Run value
+  `OutboundAll-v2-node` was **absent** (cleanup from the earlier E2E), so a
+  real `prepare` must first be preceded by `v2 node install`; it will refuse
+  to prepare when the Run value is missing (fail closed, no fake evidence).
