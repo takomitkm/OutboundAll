@@ -81,7 +81,10 @@ func v2Usage() error {
   OutboundAll v2 delay relay     --listen 127.0.0.1:PORT --target 127.0.0.1:PORT
 
   OutboundAll v2 admin invite create --user <headscale-user> --control-dir DIR
-  OutboundAll v2 control serve --listen ADDR --store FILE --headscale-url URL       --api-key-env ENV --tls-cert FILE --tls-key FILE
+  OutboundAll v2 control install-user --base-dir DIR --unit-dir DIR --listen ADDR
+       --headscale-url URL --tls-cert FILE --tls-key FILE --api-key-file FILE
+  OutboundAll v2 control serve --listen ADDR --store FILE --headscale-url URL
+       --api-key-env ENV --tls-cert FILE --tls-key FILE
   OutboundAll v2 release verify --manifest FILE --payload FILE --trusted-signer HEX
 
 v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).

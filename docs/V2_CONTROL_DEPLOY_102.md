@@ -125,6 +125,27 @@ self-signed control plane) consumes the invite: redeem happens before
 issuance. This is fail-closed but means a transient error needs a fresh
 invite.
 
+## Automated user-level install (2026-12-11)
+
+`v2 control install-user` (wrapped by `scripts/install-control-102.sh`)
+automates the no-root path:
+
+- validates loopback/tailnet listen, HTTPS Headscale, cert/key/CA files;
+- copies the binary into `<base>/bin/outboundall` (0755, atomic);
+- reads the Headscale API key and optional admin/policy secrets from
+  protected files, writes a 0600 `control.env` (values never on argv/unit);
+- writes the `BuildUserSystemdUnit` artifact (0644);
+- runs `systemctl --user daemon-reload`, `enable`, `restart`;
+- `--no-start` writes files without systemctl for dry verification.
+
+The installer/CLI have red-green tests (placeholder produced no files and no
+systemctl calls; restored implementation passes), including public-listen,
+HTTP Headscale, insecure secret file, missing TLS, and systemctl-failure
+cases. A local Linux wrapper install (`--no-start`) produced binary 0755,
+env 0600, unit 0644. The new script has **not** been run against the real 102
+systemd instance yet; the manual user-level install above remains the real
+102 evidence. See `docs/V2_CONTROL_DEPLOY_AUTOMATION_FAILURE_MODES.md`.
+
 ## Invariants enforced in code
 
 - `--listen` must be loopback or inside the tailnet prefixes
@@ -141,5 +162,7 @@ invite.
 
 - Network authentication for the admin invite-creation surface (today it
   is a local CLI; remote administration would need its own authn).
-- An automated install/uninstall script for the 102 host; the steps above
-  are manual.
+- A real 102 execution of `v2 control install-user` and an automated
+  uninstall/rollback path; the install command and local harness are
+  implemented and tested, but the manual user-level install above is still
+  the real 102 evidence.

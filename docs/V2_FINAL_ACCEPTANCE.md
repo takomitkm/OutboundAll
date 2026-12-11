@@ -84,6 +84,7 @@ run 48640250035 (all jobs green), and the unit suites named below.
 | Local public-interface HTTPS release endpoint + real ed25519 signing | PASS (real local E2E) | `v2 release sign` (PKCS#8/hex key, canonical URL+SHA signature), `v2 release verify-manifest` before payload fetch, `scripts/release_static_server.py` TLS static host, `scripts/install.ps1` end-to-end: `MANIFEST VERIFIED` → `RELEASE VERIFIED` → payload; URL swap rejected with no payload request (server log), wrong signer/tampered/expired/HTTP/traversal/POST all fail closed. Red/green: signer signs SHA-only and precheck-shape-only are assertion-red; failure modes `docs/V2_HOSTED_PUBLIC_ENDPOINT_FAILURE_MODES.md` |
 | Release manifest signer distribution/rotation (multi-key trust set) | PASS(unit + CLI + bootstrap argument propagation) | `VerifyReleaseWithTrustedSigners`: empty/malformed/duplicate trust set rejected; old-only, old+new overlap, new-only rotation matrix; signer must be in set; case/space normalized. CLI accumulates repeated/comma `--trusted-signer`; `install.ps1 -TrustedSigner` passes one flag per key. Red: first-only placeholder failed overlap/malformed/duplicate/CLI tests (`docs/V2_RELEASE_SIGNER_ROTATION_FAILURE_MODES.md`, `.tmp/e2e-release-rotation/evidence/`) |
 | 102 Headscale HTTP automation behind `KeyIssuer` | PASS(unit composition) + PASS(live endpoint) | `TestEnrollerControlHeadscaleIssuerIntegration`: real `HTTPEnroller` → real Control `/enroll` handler → real `HeadscaleIssuer` → HTTP(S) Headscale API; verifies path/method, bearer, `user`, `reusable=false`, `ephemeral=false`, short expiry, replay 401, header mismatch 403, malformed-key fail-closed; red by changing the issuer path (assertion 502). Live 102 `control serve` → real Headscale v0.29.8 PreAuthKey is in `docs/V2_CONTROL_DEPLOY_102.md`; failure modes `docs/V2_CONTROL_HTTP_AUTOMATION_FAILURE_MODES.md` |
+| 102 user-level control deployment automation | PASS(unit + local wrapper harness) | `v2 control install-user` + `scripts/install-control-102.sh`: validates loopback/tailnet listen and HTTPS; copies binary 0755 atomically; secrets from protected files only → 0600 env; hardened user unit 0644; daemon-reload/enable/restart; `--no-start` dry. Red: placeholder wrote no files/no systemctl and four tests were assertion-red; green after implementation. Failure modes `docs/V2_CONTROL_DEPLOY_AUTOMATION_FAILURE_MODES.md`. Real 102 execution/uninstall not run yet |
 | Published public-internet HTTPS endpoint (public DNS/CA) + production key custody/HSM + key distribution infrastructure/rotation ceremony + 102 system-level deployment | NOT IMPLEMENTED | local E2E used a local static HTTPS host and local ed25519 key; public hosting, production custody/HSM, distribution infrastructure/rotation ceremony and system-level 102 deployment remain |
 | Real autostart install/restart-on-logon | UNVERIFIED | not exercised (installer path not used end-to-end) |
 
@@ -169,9 +170,16 @@ not reset promptly (robustness gap; no session, fail closed).
    `HeadscaleIssuer` is PASS(unit)+PASS(live) against real Headscale
    v0.29.7/v0.29.8, and the 102 enrollment HTTP endpoint is PASS(unit) +
    PASS(live endpoint) (`v2 control serve` over TLS → real PreAuthKey,
-   replay rejected, store hash-only). Still NOT IMPLEMENTED: the 102
-   deployment at system level (no root on 102; a user-level unit was
-   installed and verified live). The admin
+   replay rejected, store hash-only). The no-root **user-level deployment
+   automation** is PASS(unit + local wrapper harness): `v2 control
+   install-user` / `scripts/install-control-102.sh` validate listen/HTTPS,
+   copy the binary 0755, write a 0600 env from protected files, install the
+   hardened user unit 0644 and run daemon-reload/enable/restart
+   (`docs/V2_CONTROL_DEPLOY_AUTOMATION_FAILURE_MODES.md`). Still NOT
+   IMPLEMENTED: the **system-level/root** deployment (no root on 102), and
+   the new script has not yet been executed against the real 102 systemd
+   instance (the manual user-level install remains the live 102 evidence).
+   The admin
    invite-creation surface is now PASS(unit)+PASS(live surface): bearer
    authentication (constant-time), 401 on missing/wrong, 503 when
    disabled, token never persisted; the local CLI stays available behind
