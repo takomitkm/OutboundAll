@@ -86,7 +86,8 @@ run 48640250035 (all jobs green), and the unit suites named below.
 | External/HSM release signer custody boundary | PASS(unit + CLI) | `ReleaseSigner` + `ExecSigner`: OutboundAll never reads the private key; external command receives only canonical `URL+"\n"+SHA` on stdin; hex signature pinned/verified against `--signer-pub`; nonzero/malformed/wrong-key/timeout/oversize fail closed; `--key` and `--signer-command` mutually exclusive. Fake-command red/green: `docs/V2_RELEASE_KEY_CUSTODY_FAILURE_MODES.md`, `.tmp/e2e-custody/evidence/`. Actual HSM hardware/custody ceremony NOT IMPLEMENTED |
 | 102 Headscale HTTP automation behind `KeyIssuer` | PASS(unit composition) + PASS(live endpoint) | `TestEnrollerControlHeadscaleIssuerIntegration`: real `HTTPEnroller` → real Control `/enroll` handler → real `HeadscaleIssuer` → HTTP(S) Headscale API; verifies path/method, bearer, `user`, `reusable=false`, `ephemeral=false`, short expiry, replay 401, header mismatch 403, malformed-key fail-closed; red by changing the issuer path (assertion 502). Live 102 `control serve` → real Headscale v0.29.8 PreAuthKey is in `docs/V2_CONTROL_DEPLOY_102.md`; failure modes `docs/V2_CONTROL_HTTP_AUTOMATION_FAILURE_MODES.md` |
 | 102 user-level control deployment automation | PASS(unit + local wrapper harness) | `v2 control install-user` + `scripts/install-control-102.sh`: validates loopback/tailnet listen and HTTPS; copies binary 0755 atomically; secrets from protected files only → 0600 env; hardened user unit 0644; daemon-reload/enable/restart; `--no-start` dry. Red: placeholder wrote no files/no systemctl and four tests were assertion-red; green after implementation. Failure modes `docs/V2_CONTROL_DEPLOY_AUTOMATION_FAILURE_MODES.md`. Real 102 execution/uninstall not run yet |
-| Published public-internet HTTPS endpoint (public DNS/CA) + actual production HSM hardware/custody ceremony + key distribution infrastructure/rotation ceremony + 102 system-level deployment | NOT IMPLEMENTED | local E2E used a local static HTTPS host and local ed25519 key; the external-signer boundary exists and is tested with a fake command, but production HSM custody/ceremony, public hosting, distribution infrastructure/rotation ceremony and system-level 102 deployment remain |
+| 102 system-level control deployment automation (root) | PASS(unit + local root-path harness) | `v2 control install-system` + `scripts/install-control-102-system.sh`: refuses non-Linux and non-root before any write; creates the `outboundall` system group/user when missing (`groupadd`/`useradd`, re-verified by lookup); binary 0755, env 0600 root-only, TLS cert 0644 and key 0640 chowned to the service user before the rename; hardened unit (`User=`/`Group=`, `ProtectSystem=strict`, `ReadWritePaths=<state dir>`, `WantedBy=multi-user.target`); `systemctl daemon-reload/enable/restart`; secrets only in the env file. Local harness ran the real install as root inside an unprivileged user namespace: every mode/unit assertion PASS and the non-root run refused without writing anything (`evidence/harness.log`). Failure modes `docs/V2_CONTROL_SYSTEM_DEPLOY_AUTOMATION_FAILURE_MODES.md`. Real root execution on 102 stays BLOCKED (no root on that host) |
+| Published public-internet HTTPS endpoint (public DNS/CA) + actual production HSM hardware/custody ceremony + key distribution infrastructure/rotation ceremony | NOT IMPLEMENTED | local E2E used a local static HTTPS host and local ed25519 key; the external-signer boundary exists and is tested with a fake command, but production HSM custody/ceremony, public hosting and distribution infrastructure/rotation ceremony remain |
 | Real autostart install/restart-on-logon | BLOCKED (install + HKCU Run command replay PASS; actual logoff/reboot not run) | `v2 node install` end-to-end now reaches READY after fixes (valid config, host key/authorized_keys, portable PQ sshd, `enroll-v2.json` registry): `.tmp/e2e-autostart/evidence/install6.log`. Exact HKCU Run value includes `--sshd` and `enroll-v2.json`; replay of that value reached Node READY (`accept-replay.log` A1–A5, A9). **BLOCKED A10_REAL_LOGON**: no logoff/reboot in this session, so a real logon restart is not claimed. Failure modes `docs/V2_AUTOSTART_INSTALL_FAILURE_MODES.md` |
 
 ## 6. Transport ladder and PQ
@@ -185,10 +186,20 @@ not reset promptly (robustness gap; no session, fail closed).
    install-user` / `scripts/install-control-102.sh` validate listen/HTTPS,
    copy the binary 0755, write a 0600 env from protected files, install the
    hardened user unit 0644 and run daemon-reload/enable/restart
-   (`docs/V2_CONTROL_DEPLOY_AUTOMATION_FAILURE_MODES.md`). Still NOT
-   IMPLEMENTED: the **system-level/root** deployment (no root on 102), and
-   the new script has not yet been executed against the real 102 systemd
-   instance (the manual user-level install remains the live 102 evidence).
+   (`docs/V2_CONTROL_DEPLOY_AUTOMATION_FAILURE_MODES.md`). The **root
+   system-level deployment automation** is PASS(unit + local root-path
+   harness): `v2 control install-system` /
+   `scripts/install-control-102-system.sh` refuse non-Linux and non-root
+   before any write, create the service group/user when missing, install the
+   binary 0755, a 0600 root-only env, TLS material 0644/0640 (chowned before
+   the rename), a hardened system unit and then run
+   daemon-reload/enable/restart; the harness ran the real install as root
+   inside an unprivileged user namespace and the non-root run wrote nothing
+   (`docs/V2_CONTROL_SYSTEM_DEPLOY_AUTOMATION_FAILURE_MODES.md`). Still NOT
+   IMPLEMENTED: executing the **system-level/root** deployment on the real
+   102 host (no root there), and the new script has not yet been executed
+   against the real 102 systemd instance (the manual user-level install
+   remains the live 102 evidence).
    The admin
    invite-creation surface is now PASS(unit)+PASS(live surface): bearer
    authentication (constant-time), 401 on missing/wrong, 503 when

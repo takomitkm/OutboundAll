@@ -85,6 +85,8 @@ func v2Usage() error {
   OutboundAll v2 admin invite create --user <headscale-user> --control-dir DIR
   OutboundAll v2 control install-user --base-dir DIR --unit-dir DIR --listen ADDR
        --headscale-url URL --tls-cert FILE --tls-key FILE --api-key-file FILE
+  OutboundAll v2 control install-system --base-dir DIR --state-dir DIR --unit-dir DIR
+       --listen ADDR --headscale-url URL --tls-cert FILE --tls-key FILE --api-key-file FILE
   OutboundAll v2 control serve --listen ADDR --store FILE --headscale-url URL
        --api-key-env ENV --tls-cert FILE --tls-key FILE
   OutboundAll v2 release sign --url URL --payload FILE (--key FILE | --signer-command CMD --signer-pub HEX) --expires RFC3339

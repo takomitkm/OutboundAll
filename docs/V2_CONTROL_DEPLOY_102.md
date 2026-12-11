@@ -146,6 +146,34 @@ env 0600, unit 0644. The new script has **not** been run against the real 102
 systemd instance yet; the manual user-level install above remains the real
 102 evidence. See `docs/V2_CONTROL_DEPLOY_AUTOMATION_FAILURE_MODES.md`.
 
+## Automated system-level install (root, 2026-12-11)
+
+`v2 control install-system` (wrapped by
+`scripts/install-control-102-system.sh`) automates the root path:
+
+- refuses non-Linux hosts and non-root operators **before** writing anything
+  (a non-root operator gets "root is required"; use the user-level install);
+- creates the service group/user when missing (`groupadd --system`,
+  `useradd --system --gid … --no-create-home --shell /usr/sbin/nologin`) and
+  re-verifies the lookup afterwards, so a command that "succeeds" without
+  creating the account aborts the install;
+- copies the binary 0755, writes a 0600 root-owned `control.env` with the
+  secrets, installs the TLS certificate 0644 and the TLS key 0640 (chowned to
+  the service user on the temp file, before the rename);
+- writes the `BuildSystemdUnit` artifact 0644 (`User=`/`Group=`,
+  `ProtectSystem=strict`, `ReadWritePaths=<state dir>`,
+  `WantedBy=multi-user.target`);
+- runs `systemctl daemon-reload`, `enable`, `restart`; `--no-start` skips
+  them for dry verification.
+
+Tests cover the write contract, the user/group creation path, the abort on a
+failed `useradd`, the non-root refusal, the insecure-input table and the
+non-Linux refusal. A local harness ran the real command as root inside an
+unprivileged user namespace (`unshare -r`) and asserted every file mode plus
+the unit contract, and confirmed the non-root run wrote nothing. The command
+has **not** been run against the real 102 host: the agent has no root there.
+See `docs/V2_CONTROL_SYSTEM_DEPLOY_AUTOMATION_FAILURE_MODES.md`.
+
 ## Invariants enforced in code
 
 - `--listen` must be loopback or inside the tailnet prefixes
@@ -166,3 +194,5 @@ systemd instance yet; the manual user-level install above remains the real
   uninstall/rollback path; the install command and local harness are
   implemented and tested, but the manual user-level install above is still
   the real 102 evidence.
+- A real 102 execution of `v2 control install-system`; the automation and its
+  tests exist, but the 102 host is not reachable with root from here.

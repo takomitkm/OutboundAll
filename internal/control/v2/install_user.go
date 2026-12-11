@@ -142,13 +142,11 @@ func validateUserInstall(cfg UserInstallConfig, secrets map[string]string) error
 	}); err != nil {
 		return fmt.Errorf("control install: %w", err)
 	}
-	if strings.TrimSpace(cfg.APIKeyEnv) == "" || strings.TrimSpace(secrets[cfg.APIKeyEnv]) == "" {
-		return fmt.Errorf("control install: %s is empty", cfg.APIKeyEnv)
+	if strings.TrimSpace(cfg.APIKeyEnv) == "" {
+		return fmt.Errorf("control install: api-key-env is required")
 	}
-	for _, name := range []string{cfg.AdminTokenEnv, cfg.PolicyKeyEnv} {
-		if strings.TrimSpace(name) != "" && strings.TrimSpace(secrets[name]) == "" {
-			return fmt.Errorf("control install: %s is empty", name)
-		}
+	if err := validateControlSecrets(cfg.APIKeyEnv, cfg.AdminTokenEnv, cfg.PolicyKeyEnv, secrets); err != nil {
+		return fmt.Errorf("control install: %w", err)
 	}
 	for _, p := range []string{cfg.TLSCert, cfg.TLSKey} {
 		if st, err := os.Stat(p); err != nil || st.IsDir() {
@@ -160,18 +158,47 @@ func validateUserInstall(cfg UserInstallConfig, secrets map[string]string) error
 			return fmt.Errorf("control install: CA file %s is missing", cfg.SSLCAFile)
 		}
 	}
+	return nil
+}
+
+// validateControlSecrets enforces that every named secret has a value with no
+// embedded newlines. The API key is mandatory; admin/policy secrets are only
+// required when their env name is set.
+func validateControlSecrets(apiKeyEnv, adminTokenEnv, policyKeyEnv string, secrets map[string]string) error {
+	if strings.TrimSpace(secrets[apiKeyEnv]) == "" {
+		return fmt.Errorf("%s is empty", apiKeyEnv)
+	}
+	for _, name := range []string{adminTokenEnv, policyKeyEnv} {
+		if strings.TrimSpace(name) != "" && strings.TrimSpace(secrets[name]) == "" {
+			return fmt.Errorf("%s is empty", name)
+		}
+	}
 	for name, value := range secrets {
 		if value == "" {
 			continue
 		}
 		if strings.ContainsAny(value, "\r\n") {
-			return fmt.Errorf("control install: secret %s contains a newline", name)
+			return fmt.Errorf("secret %s contains a newline", name)
 		}
 	}
 	return nil
 }
 
 func renderControlEnv(cfg UserInstallConfig, secrets map[string]string) ([]byte, error) {
+	return renderControlEnvSpec(controlEnvSpec{
+		APIKeyEnv: cfg.APIKeyEnv, AdminTokenEnv: cfg.AdminTokenEnv,
+		PolicyKeyEnv: cfg.PolicyKeyEnv, SSLCAFile: cfg.SSLCAFile,
+	}, secrets)
+}
+
+type controlEnvSpec struct {
+	APIKeyEnv     string
+	AdminTokenEnv string
+	PolicyKeyEnv  string
+	SSLCAFile     string
+}
+
+func renderControlEnvSpec(spec controlEnvSpec, secrets map[string]string) ([]byte, error) {
 	var b strings.Builder
 	write := func(name, value string) {
 		if strings.TrimSpace(name) == "" || value == "" {
@@ -179,11 +206,11 @@ func renderControlEnv(cfg UserInstallConfig, secrets map[string]string) ([]byte,
 		}
 		fmt.Fprintf(&b, "%s=%s\n", name, value)
 	}
-	write(cfg.APIKeyEnv, secrets[cfg.APIKeyEnv])
-	write(cfg.AdminTokenEnv, secrets[cfg.AdminTokenEnv])
-	write(cfg.PolicyKeyEnv, secrets[cfg.PolicyKeyEnv])
-	if cfg.SSLCAFile != "" {
-		write("SSL_CERT_FILE", cfg.SSLCAFile)
+	write(spec.APIKeyEnv, secrets[spec.APIKeyEnv])
+	write(spec.AdminTokenEnv, secrets[spec.AdminTokenEnv])
+	write(spec.PolicyKeyEnv, secrets[spec.PolicyKeyEnv])
+	if spec.SSLCAFile != "" {
+		write("SSL_CERT_FILE", spec.SSLCAFile)
 	}
 	if b.Len() == 0 {
 		return nil, errors.New("control install: empty env file")
