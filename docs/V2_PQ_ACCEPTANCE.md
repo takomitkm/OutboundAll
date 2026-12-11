@@ -83,15 +83,50 @@ Control with the 1.106.4 client (cap 152) using the same certificate:
 initiation/response above. So the denial is the PQ capability floor, not
 the identity/authorization path.
 
+## TUN-mode client extension (2026-12-11)
+
+The remaining userspace-only limitation was partially closed with a real
+TUN-mode client running as root in WSL (mirrored networking, `cap_net_admin`):
+`tailscaled --tun=tailscale0` with a real `tailscale0` interface, Headscale
+v0.29.8, and a Node built from branch `v2`. Failure modes and the fail-closed
+acceptance script are in `docs/V2_PQ_TUN_FAILURE_MODES.md` and
+`.tmp/e2e-pq-tun/accept-tun.sh`.
+
+Results (evidence: `.tmp/e2e-pq-tun/evidence/`):
+
+- TUN device: `tailscale0` UP; `ip route get 100.64.0.2` → `dev tailscale0 table 52`.
+- Client status: `TUN=true` in `tailscale status --json`; verbose status showed
+  `100.64.0.2 ... active; hybrid-pq` (the earlier status dump predates login
+  and is not used as evidence).
+- WireGuard: `wg: [pNW25] - Sending handshake initiation (hybrid)` and
+  `Received handshake response (hybrid)` on the TUN client; both ends use
+  CapabilityVersion 152 semantics via Tailscale 1.106.4 / 1.106.3.
+- SSH over the TUN interface (not SOCKS): `ssh -vvv` negotiated
+  `mlkem768x25519-sha256`, authenticated with the SSH User CA certificate,
+  and printed `TUN_PQ_OK`.
+- Node still enforces `PQ-WIREGUARD require=true`; `sshd -T` effective config
+  remains the PQ-only KEX pair from section 4.
+- Acceptance script: 8/9 checks PASS; the single failure is **T3 direct path**:
+  `tailscale ping -c 5` reported `via DERP(hs298)` for all 5 pongs and
+  `direct connection not established`. `tailscale netcheck` confirmed UDP
+  works, but both peers are on the same host/network namespace, so WSL's
+  magicsock selected DERP. This is a genuine environment limitation, not a
+  TUN-mode or PQ failure; the script deliberately fails rather than
+  substituting a DERP result for a direct-path claim.
+
+Verdict: **TUN-mode PQ PASS; direct (non-DERP) path UNVERIFIED on this
+harness**. The direct-path criterion must be run on two hosts with reachable
+UDP endpoints; no proxy evidence is counted as direct.
+
 ## Limits / not claimed
 
-- The path used was **DERP** (region `multi`); direct UDP was not
-  established on this host. Hybrid WireGuard evidence is for the DERP
-  path.
-- Clients ran in `--tun=userspace-networking` mode (no TUN privileges in
-  WSL); a TUN-mode client was not exercised.
+- The original DERP-path run above used region `multi`; the TUN-mode run used
+  the local Headscale embedded DERP `hs298` because direct UDP was not
+  established between the same-host peers.
+- Clients in the original run used `--tun=userspace-networking`; the TUN
+  extension above is a separate run with a real `tailscale0`.
 - This is a single-host harness; 102 was not part of this run, and the
-  Headscale version here is v0.29.7 (v0.29.8 is separately verified for
-  the enrollment API only).
+  original Headscale was v0.29.7 (v0.29.8 is verified in the TUN run and for
+  the enrollment API).
 - Version numbers alone are not presented as proof: the evidence is the
   negotiation logs, effective configs, and the negative test.
