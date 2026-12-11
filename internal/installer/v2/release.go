@@ -72,6 +72,20 @@ func VerifyRelease(m ReleaseManifest, payload []byte, now time.Time) error {
 	return nil
 }
 
+// VerifyReleaseWithTrustedSigner requires the manifest signer to equal the
+// pinned release public key before applying the normal signature/digest
+// checks. Without this binding any attacker could put their own key in the
+// manifest's Signer field and sign their payload.
+func VerifyReleaseWithTrustedSigner(m ReleaseManifest, payload []byte, trustedSignerHex string, now time.Time) error {
+	if strings.TrimSpace(trustedSignerHex) == "" {
+		return fmt.Errorf("%w: trusted release signer is required", ErrBadRelease)
+	}
+	if !strings.EqualFold(strings.TrimSpace(m.Signer), strings.TrimSpace(trustedSignerHex)) {
+		return fmt.Errorf("%w: manifest signer does not match the pinned release key", ErrBadRelease)
+	}
+	return VerifyRelease(m, payload, now)
+}
+
 func isHex(s string) bool {
 	for _, r := range s {
 		if r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F' {

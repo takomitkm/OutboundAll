@@ -162,3 +162,24 @@ error and the check was added behind a real red.
 |---|---|---|---|---|
 | H29 | Unit restart loop because the listen port is taken | service outage | run with an occupied port (18443 on 102) | journal shows `bind: address already in use` and `Restart=on-failure` loops; operators must pick a free port (test used 18444) |
 | H30 | Self-signed Headscale cert untrusted by the issuer | issuance failure (fail closed) | omit `SSL_CERT_FILE` | `/enroll` → 502 `credential issuance failed`; the invite is already consumed (redeem precedes issuance), so a fresh invite is needed. Fix: put `SSL_CERT_FILE` in the EnvironmentFile |
+
+## Hosted bootstrap chain (2026-12-11)
+
+The PowerShell bootstrap (`scripts/install.ps1`) downloads a manifest and
+payload over HTTPS and calls the Go verifier (`v2 release verify` →
+`installer.VerifyReleaseWithTrustedSigner`) before executing anything.
+
+| ID | Failure mode | Result class | Injection | Observation |
+|---|---|---|---|---|
+| H31 | Manifest chooses its own trust anchor (attacker signer + signature) | supply chain / RCE | sign a manifest with a fresh ed25519 key and put that key in `Signer` | the pinned `--trusted-signer` comparison rejects; ordinary `VerifyRelease` alone would accept, so the CLI uses `VerifyReleaseWithTrustedSigner` |
+| H32 | Payload executes before signature/hash verification | RCE / supply chain | tamper payload byte with a valid manifest | verifier exits non-zero; bootstrap throws before `& payloadPath`; marker file absent |
+| H33 | Missing/empty trusted signer | false acceptance | omit `--trusted-signer` | CLI refuses; no payload executed |
+| H34 | Manifest or payload URL downgraded to HTTP | MITM | serve `http://` manifest or payload URL | PowerShell rejects before fetch; Go verifier also rejects non-HTTPS manifest URL |
+| H35 | Expired or malformed manifest fields | stale/malformed release | expire `expires_at`, remove signature/sha/signer | bootstrap rejects before payload execution |
+| H36 | Token leaks into temp files/logs/argv | credential leak | run bootstrap with a one-time token | token is passed only as the payload parameter; manifest/payload temp files contain no token; bootstrap never prints it |
+| H37 | Bootstrap uses stale/wrong verifier binary | supply chain | point `-OutboundAll` at a non-existent path | bootstrap fails before any fetch/execution |
+
+Red-first evidence: `TestVerifyReleaseWithTrustedSignerPinsKey` and
+`TestTrustedSignerIsRequired` were assertion-red against a stub that
+trusted the manifest's own signer; `TestReleaseVerifyCLI*` was red against
+the `not implemented` CLI stub. After implementation both pass.
