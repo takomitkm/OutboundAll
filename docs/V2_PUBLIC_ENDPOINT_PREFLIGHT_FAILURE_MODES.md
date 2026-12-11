@@ -21,9 +21,10 @@ Tests: `internal/installer/v2/public_endpoint_test.go`; CLI
 | P8 | Manifest signer is outside the trusted set | key confusion | `VerifyReleaseManifest` against the out-of-band trust set |
 | P9 | Served payload digest differs from the manifest/expectation | tampering | `--expect-sha256` and `manifest.sha256` must match the served bytes |
 | P10 | URL carries credentials | leak | `https://user:pass@host/...` is rejected |
-| P11 | A real public endpoint is claimed without one | false claim | this slice is PASS(unit + CLI); no public DNS/CA endpoint is deployed, so the row stays NOT IMPLEMENTED |
+| P11 | Endpoint redirects to HTTP or to a private address | scheme/address policy bypass (SSRF) | redirects are not followed (`CheckRedirect` returns `ErrUseLastResponse`), so a 3xx is rejected as a non-200 and the target is never fetched |
+| P12 | A real public endpoint is claimed without one | false claim | this slice is PASS(unit + CLI); no public DNS/CA endpoint is deployed, so the row stays NOT IMPLEMENTED |
 
-Pass criteria: P1–P11 demonstrated or explicitly scoped. A green preflight is
+Pass criteria: P1–P12 demonstrated or explicitly scoped. A green preflight is
 necessary but not sufficient: the endpoint still has to be deployed.
 
 Evidence:
@@ -32,8 +33,11 @@ Evidence:
   ("private-CA certificate accepted", caught by the VerifiedChains guard).
 - `.tmp/e2e-public-endpoint/evidence/red-address.log` — the
   publicly-routable guard was removed; every non-public address case goes red.
-- `.tmp/e2e-public-endpoint/evidence/green.log` — all eight verifier tests
-  green after restoring both guards.
+- `.tmp/e2e-public-endpoint/evidence/red-redirect.log` — the redirect guard
+  was removed; the redirect test goes red (a 3xx is no longer rejected as
+  such).
+- `.tmp/e2e-public-endpoint/evidence/green.log` — the verifier tests green
+  after restoring the guards (including the redirect test).
 - CLI tests: missing `--url`, `--manifest-url` without a signer, and plain
   HTTP are rejected (`v2_release_preflight_test.go`).
 - The test endpoints use a test CA/leaf for `releases.example.com` plus an

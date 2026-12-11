@@ -249,6 +249,29 @@ func TestVerifyPublicReleaseEndpointRejectsDigestMismatch(t *testing.T) {
 	}
 }
 
+func TestVerifyPublicReleaseEndpointDoesNotFollowRedirects(t *testing.T) {
+	targetHits := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	pool, dialer := newTestPublicEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	})
+	_, err := VerifyPublicReleaseEndpoint(context.Background(), "https://releases.example.com/install.ps1", PublicEndpointOptions{
+		Resolver: publicResolver("93.184.216.34"),
+		Dialer:   dialer,
+		RootCAs:  pool,
+	})
+	if err == nil || !strings.Contains(err.Error(), "302") {
+		t.Fatalf("redirect accepted: %v", err)
+	}
+	if targetHits != 0 {
+		t.Fatalf("redirect target fetched %d times", targetHits)
+	}
+}
+
 func TestVerifyPublicReleaseEndpointRejectsNonOKStatus(t *testing.T) {
 	pool, dialer := newTestPublicEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)

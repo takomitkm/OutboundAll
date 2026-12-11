@@ -91,15 +91,23 @@ func VerifyPublicReleaseEndpoint(ctx context.Context, rawURL string, opts Public
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	client := opts.Client
-	if client == nil {
+	// Redirects are not followed: a public endpoint could otherwise redirect
+	// the fetch to http:// or to a private address and bypass the address and
+	// scheme policy. A 3xx is treated as a non-200 and rejected.
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var client *http.Client
+	if opts.Client != nil {
+		clone := *opts.Client
+		clone.CheckRedirect = noRedirect
+		client = &clone
+	} else {
 		transport := &http.Transport{
 			TLSClientConfig: &tls.Config{RootCAs: opts.RootCAs, MinVersion: tls.VersionTLS12},
 		}
 		if opts.Dialer != nil {
 			transport.DialContext = opts.Dialer
 		}
-		client = &http.Client{Transport: transport, Timeout: timeout}
+		client = &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: noRedirect}
 	}
 
 	payload, tlsState, err := fetchPublicBody(ctx, client, rawURL)
