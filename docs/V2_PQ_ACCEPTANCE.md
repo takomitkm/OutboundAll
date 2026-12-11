@@ -124,9 +124,10 @@ Two UDP-reachable peers were created as separate Linux network namespaces on
 the same WSL host, connected by a bridge (`10.200.0.10/24` and
 `10.200.0.11/24`). Each namespace runs a **TUN-mode** `tailscaled`
 1.106.4; Headscale v0.29.8 runs in the root namespace at
-`10.200.0.254:18083`. The embedded DERP server is present only as an unused
-map entry; the acceptance script rejects any DERP/relay line in the measured
-path.
+`10.200.0.254:18083`. Headscale serves a custom DERP map with one
+deliberately dead region (`dead-direct`, host `127.0.0.1`, no 443 listener;
+`derp.server.enabled: false`), so DERP fallback cannot mask the direct path.
+The acceptance script rejects any DERP/relay line in the measured path.
 
 Failure modes and the fail-closed acceptance script are in
 `docs/V2_PQ_DIRECT_FAILURE_MODES.md` and

@@ -22,7 +22,7 @@ with PQ-only KEX and SSH User CA authentication.
 | DIR7 | SSH User CA bypassed | identity regression | sshd must enforce `TrustedUserCAKeys` + `AuthorizedPrincipalsFile`; a key without a cert is rejected (negative test) |
 | DIR8 | Capability below 152 | downgrade | both clients must be Tailscale 1.106.4 (Cap 152); status must show active peer, not below-floor denial |
 | DIR9 | Control endpoint unreachable from namespace | environment failure | Headscale TLS SAN must include bridge IP `10.200.0.254`; clients fail to login otherwise |
-| DIR10 | Stale DERP map used | false evidence | Headscale config disables embedded DERP (`derp.server.enabled=false`) and script records DERP latency section absence / no relay in ping |
+| DIR10 | Stale DERP map used | false evidence | Headscale serves a custom dead DERP region (`dead-direct`, host `127.0.0.1`, no 443 listener; `derp.server.enabled=false`); the script records the map and rejects any relay in ping |
 | DIR11 | sshd effective KEX not PQ-only | policy drift | `sshd -T` inside server namespace must show the exact PQ-only KEX list |
 | DIR12 | Authorization not bound to direct peer | admission failure | SSH over tailnet IP must succeed only with the CA-signed cert for principal `takomi`; unrelated cert/key denied |
 

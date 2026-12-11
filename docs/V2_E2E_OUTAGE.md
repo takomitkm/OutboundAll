@@ -43,9 +43,10 @@ Controller must recover afterwards.
 - Same-host harness: the control plane is a WSL process on the same
   machine; a remote 102 outage and real network partitions were not
   exercised.
-- The data path was DERP-only (direct UDP not established on this host), so
-  this proves the DERP outage case; a direct-path outage (peer-to-peer end)
-  was not isolated.
+- The data path in this run was DERP-only (direct UDP not established on
+  this host), so this proves the DERP outage case. The direct-path
+  (peer-to-peer) outage is isolated separately in
+  `docs/V2_E2E_DIRECT_OUTAGE.md`.
 - During the outage `TAILNET=ready` still reports the cached netmap; status
   alone does not detect the stale control plane — the observable
   fail-closed signal is the frozen data plane and the refused new session.
@@ -53,10 +54,15 @@ Controller must recover afterwards.
   resumes when the path returns. This matches the bridge's design (sessions
   are data-plane objects), and is recorded here explicitly rather than
   claimed as "sessions closed on outage".
+- The separate **direct-path** outage is covered by
+  `docs/V2_E2E_DIRECT_OUTAGE.md` (two-netns harness, dead DERP map,
+  blackhole on the peer underlay): control stayed healthy, the session
+  froze, new connections were denied, and recovery resumed the session.
 
 ## Verdict
 
 Outage/recovery E2E: **PASS** for the local harness (fail-closed data plane
 during the outage, process survival, automatic reconnection of Node and
 Controller, new sessions after recovery, existing session resumption).
-Remote (102) outage and direct-path outage remain UNVERIFIED.
+Remote (102) outage/real network partition remains UNVERIFIED; the local
+direct-path (non-DERP) outage is PASS in `docs/V2_E2E_DIRECT_OUTAGE.md`.

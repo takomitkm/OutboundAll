@@ -95,7 +95,7 @@ and the unit suites named below.
 | TUN-mode client PQ evidence | PASS (real E2E, non-direct path) | `docs/V2_PQ_ACCEPTANCE.md` TUN section: root WSL `tailscaled --tun=tailscale0`, `TUN=true`, `ip route ... dev tailscale0`, hybrid WireGuard initiation/response, `ssh -vvv` PQ KEX and `TUN_PQ_OK`; `accept-tun.sh` 8/9 PASS with only the direct-path check failing |
 | Direct (non-DERP) path PQ | PASS (two-namespace real E2E) | `docs/V2_PQ_ACCEPTANCE.md` direct section: two TUN tailscaled peers on bridge `10.200.0.0/24`; measured `pong ... via 10.200.0.11:45031` (no DERP), `active; hybrid-pq; direct ...`, hybrid handshake both ends, PQ SSH KEX and `DIRECT_PQ_OK`, `NO_CERT_DENIED`; `accept-direct.sh` all checks PASS |
 | Below-capability negative test | PASS(unit) | `ErrCapTooOld` paths |
-| Headscale/DERP outage recovery E2E | PASS (local, DERP path) | `docs/V2_E2E_OUTAGE.md`: Headscale+DERP killed → `/health` 000, session output frozen (11 lines over 10 s), new connection runs no command and creates no session; restart → health 200 in 2 s, new SSH works in 2 s, reconnect logs both ends (`netmap received` / `lite map update` / `new contact via derp`), and the pre-outage session resumes (11 → 38 lines). Remote 102 outage and direct-path outage UNVERIFIED |
+| Headscale/DERP outage recovery E2E | PASS (local DERP + direct path) | `docs/V2_E2E_OUTAGE.md`: Headscale+DERP killed → `/health` 000, session output frozen (11 lines over 10 s), new connection runs no command and creates no session; restart → health 200 in 2 s, new SSH works in 2 s, reconnect logs both ends (`netmap received` / `lite map update` / `new contact via derp`), and the pre-outage session resumes (11 → 38 lines). Direct-path outage: `docs/V2_E2E_DIRECT_OUTAGE.md` — blackhole on `10.200.0.11`, control `/health` 200 throughout, no pong/DERP, frozen `53→53` over 12 s, new SSH rc 124; recovery direct ping, new SSH rc 0, session resumed `53→106` after 21 s. Remote 102 outage/real network partition UNVERIFIED |
 
 ## 7. Formal model and CI
 
@@ -171,9 +171,14 @@ not reset promptly (robustness gap; no session, fail closed).
    (`docs/V2_E2E_TUN_TEARDOWN.md`). The userspace-SOCKS controller path
    remains a documented limitation (no local EOF), not the production
    client path.
-5. Headscale/DERP outage and recovery E2E — PASS on the local harness
+5. Headscale/DERP outage and recovery E2E — **direct-path outage now
+   PASS (real E2E)**: `docs/V2_E2E_DIRECT_OUTAGE.md` cuts
+   `10.200.0.11/32` on `directA`, keeps control `/health` 200 throughout,
+   shows no pong/DERP and a frozen session, denies the new connection, then
+   restores the direct path (new SSH rc 0; pre-outage session resumes
+   `53→106` after 21 s). The control/DERP outage remains PASS
    (`docs/V2_E2E_OUTAGE.md`). Still UNVERIFIED: a remote 102 outage/real
-   network partition, and a direct-path (non-DERP) outage.
+   network partition.
 6. PQ acceptance evidence is collected (`docs/V2_PQ_ACCEPTANCE.md`) for
    the DERP path with userspace-networking clients. A **TUN-mode client**
    was additionally verified on Headscale v0.29.8 with a real `tailscale0`
