@@ -13,8 +13,10 @@ Status classes (task book §10.4):
 - **NOT IMPLEMENTED** — the capability does not exist yet.
 
 Evidence references: `docs/V2_E2E_PHASE10_WINDOWS.md` (real single-Node run,
-2026-12-10), `formal/TLC-OutboundAllV2.log`, `docs/V2_TRANSPORT_LADDER_STATUS.md`,
-CI run 48640250035 (all jobs green), and the unit suites named below.
+2026-12-10), `docs/V2_E2E_TUN_TEARDOWN.md` (real TUN client revocation
+teardown, 2026-12-11), `formal/TLC-OutboundAllV2.log`,
+`docs/V2_TRANSPORT_LADDER_STATUS.md`, CI run 48640250035 (all jobs green),
+and the unit suites named below.
 
 ## 1. Identity and authorization
 
@@ -61,7 +63,7 @@ CI run 48640250035 (all jobs green), and the unit suites named below.
 | Windows named pipe: create, round trip, per-data-dir scoping | PASS (real E2E) + Windows round-trip test | status/stop/revoke over the pipe; `TestNamedPipeRoundTrip`, `TestNodeIPCNameIsPerDataDir` |
 | `v2 node status/logs/stop/uninstall` CLI | PASS (real E2E for status/stop; unit for logs/uninstall) | E2E: stop acked in 0.36 s, process exited, port freed, no sshd orphan |
 | `v2 access revoke-user` over IPC | PASS (real E2E) | `closed_sessions=1`, audit, persisted |
-| Multi-B devices under one user (B1/B2/B3 → Bob control) | PASS (server-side) | `docs/V2_E2E_MULTI_B.md`: 3 alice certs + bob via independent SOCKS controllers; `active=4 users=2` → revoke → `closed=3`, `active=1 users=1`, alice streams frozen, bob stream growing, B1/B2/B3 new connections denied, bob new connection OK, audit `closed=3 devices=3`. Client-side prompt exit with userspace-SOCKS controllers is a known gap (no EOF); TUN clients UNVERIFIED |
+| Multi-B devices under one user (B1/B2/B3 → Bob control) | PASS (server-side) + PASS (real TUN client teardown) | `docs/V2_E2E_MULTI_B.md`: 3 alice certs + bob via independent SOCKS controllers; `active=4 users=2` → revoke → `closed=3`, `active=1 users=1`, alice streams frozen, bob stream growing, B1/B2/B3 new connections denied, bob new connection OK, audit `closed=3 devices=3`. Client-side prompt exit with userspace-SOCKS controllers is a known gap (no EOF). The production TUN client is now measured in a network namespace: `closed_sessions=1`, `active=0`, SSH exited in 57 ms with `closed by remote host`, new connection denied (`docs/V2_E2E_TUN_TEARDOWN.md`; root-namespace reproduction 8 ms) |
 | Signed policy distribution for automatic multi-B admission | PASS(unit) + PASS (real E2E) | `docs/V2_POLICY_PUSH.md`: registry starts with `devices: {}`; a Control-signed policy holds four device grants; B1/B2/B3 (alice) and BOB (bob) admitted with **no action on the Node**; revoke alice → `closed_sessions=3`, `active=1 users=1`, three new alice connections denied, bob still granted; persisted registry has 3+1 policy-applied devices and exactly two `policy-apply` events (no post-revoke pull). Failure modes/tests: `docs/V2_POLICY_PUSH_FAILURE_MODES.md` |
 | B1 re-login on a new computer | PASS (real E2E) | `docs/V2_E2E_B1_RELOGIN.md`: new independent controller state `b1-new` (Headscale id 2, new NodeKey) + new SSH User CA certificate; Node registry had only old device id 1; Control `/policy` auto-discovered devices 1/2/3; new-computer SSH returned `NEW_COMPUTER_OK` and Node `POLICY-SYNC` was set; old B1 baseline `OLD_OK` |
 | Second Windows user isolation on one machine | UNVERIFIED (two independent Node instances: PASS) | `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`: two Nodes on one host with separate data dirs / ports / pipes / identities / grants, mutual authorization denial, stop isolation and revoke isolation all PASS. The two-distinct-Windows-logon variant was not run: `tkmta` is an admin, never logged on, password unknown; no guessing (lockout threshold 10). |
@@ -154,18 +156,21 @@ not reset promptly (robustness gap; no session, fail closed).
 3. Two-distinct-Windows-logon isolation E2E — UNVERIFIED (two independent
    Node instances on one host: PASS in `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`;
    `tkmta` is an admin with no logon and no available credentials).
-4. Multi-B device E2E — the three-device scenario is PASS(server-side)
-   (`docs/V2_E2E_MULTI_B.md`), and automatic admission of a new device of
-   an already-granted user is now PASS(unit) + PASS (real E2E): a signed
-   Control policy was pulled and applied with no action on the Node
+4. Multi-B device E2E — **CLOSED (PASS)**. The three-device scenario is
+   PASS(server-side) (`docs/V2_E2E_MULTI_B.md`), automatic admission of a
+   new device of an already-granted user is PASS(unit) + PASS (real E2E)
    (`docs/V2_POLICY_PUSH.md`; failure modes in
    `docs/V2_POLICY_PUSH_FAILURE_MODES.md`). Control-side automatic device
    discovery from Headscale is PASS(unit) + PASS(live) as well (`GET
-   /api/v1/node` → `policy_devices`, see `docs/V2_POLICY_PUSH.md`). B1
-   re-login on a new computer is **PASS (real E2E)**
-   (`docs/V2_E2E_B1_RELOGIN.md`: new controller state + new SSH User CA
-   cert, auto-discovered and admitted; `NEW_COMPUTER_OK`). Still open:
-   prompt client teardown with TUN clients UNVERIFIED.
+   /api/v1/node` → `policy_devices`, see `docs/V2_POLICY_PUSH.md`), and
+   B1 re-login on a new computer is PASS (real E2E) (`docs/V2_E2E_B1_RELOGIN.md`). Prompt client
+   teardown with a production TUN client is now **PASS (real E2E)**: a TUN
+   client in a network namespace (`td0`, `tailscale0`) was closed remotely
+   after `revoke-user` in 57 ms, exit 255, with `closed_sessions=1` and
+   `active=0`; new connections were denied
+   (`docs/V2_E2E_TUN_TEARDOWN.md`). The userspace-SOCKS controller path
+   remains a documented limitation (no local EOF), not the production
+   client path.
 5. Headscale/DERP outage and recovery E2E — PASS on the local harness
    (`docs/V2_E2E_OUTAGE.md`). Still UNVERIFIED: a remote 102 outage/real
    network partition, and a direct-path (non-DERP) outage.
