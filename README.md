@@ -1,7 +1,11 @@
 # OutboundAll
 
 > **Current status (2026-12-10):** the v2 productionization line is on branch
-> `v2`. Start with [docs/V2_FINAL_ACCEPTANCE.md](docs/V2_FINAL_ACCEPTANCE.md)
+> `v2`. **To resume work, start with
+> [docs/V2_RESUME_HANDOFF.md](docs/V2_RESUME_HANDOFF.md)** — it lists exactly
+> what is done, what is deliberately deferred, and the next action for each
+> remaining NO-GO/NOT IMPLEMENTED item. Then read
+> [docs/V2_FINAL_ACCEPTANCE.md](docs/V2_FINAL_ACCEPTANCE.md)
 > (status classes and the remaining NO-GO list), then
 > [docs/V2_USER_AUTHORIZATION.md](docs/V2_USER_AUTHORIZATION.md),
 > [docs/V2_SSH_CA.md](docs/V2_SSH_CA.md),
