@@ -197,6 +197,36 @@ func TestInstallSystemControlCreatesMissingServiceUser(t *testing.T) {
 	}
 }
 
+func TestInstallSystemControlCreatesMissingGroupForExistingUser(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("systemd system units are Linux-only")
+	}
+	cfg, secrets, runCalls, _ := systemInstallFixture(t)
+	cfg.LookupUser = func(string) (int, int, bool) { return 2345, 3456, true }
+	groupLookups := 0
+	cfg.LookupGroup = func(string) (int, bool) {
+		groupLookups++
+		if groupLookups == 1 {
+			return 0, false
+		}
+		return 4567, true
+	}
+	res, err := InstallSystemControl(cfg, secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.CreatedUser {
+		t.Fatal("CreatedUser=true without a useradd call")
+	}
+	joined := strings.Join(*runCalls, "\n")
+	if !strings.Contains(joined, "groupadd-test --system "+cfg.ServiceGroup) {
+		t.Fatalf("missing groupadd call:\n%s", joined)
+	}
+	if strings.Contains(joined, "useradd-test") {
+		t.Fatalf("useradd ran for an existing user:\n%s", joined)
+	}
+}
+
 func TestInstallSystemControlAbortsWhenUserCreationFails(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("systemd system units are Linux-only")

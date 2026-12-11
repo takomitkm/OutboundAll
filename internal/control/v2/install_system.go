@@ -294,11 +294,9 @@ func ensureServiceIdentity(cfg SystemInstallConfig) (uid, gid int, created bool,
 	if run == nil {
 		run = runCommand
 	}
-	uid, gid, ok := lookupUser(cfg.ServiceUser)
-	if ok {
-		return uid, gid, false, nil
-	}
-	if _, ok := lookupGroup(cfg.ServiceGroup); !ok {
+	uid, gid, userExists := lookupUser(cfg.ServiceUser)
+	groupGID, groupExists := lookupGroup(cfg.ServiceGroup)
+	if !groupExists {
 		groupadd := cfg.Groupadd
 		if strings.TrimSpace(groupadd) == "" {
 			groupadd = "groupadd"
@@ -306,10 +304,15 @@ func ensureServiceIdentity(cfg SystemInstallConfig) (uid, gid int, created bool,
 		if err := run(groupadd, "--system", cfg.ServiceGroup); err != nil {
 			return 0, 0, false, fmt.Errorf("control install-system: create service group: %w", err)
 		}
+		groupGID, groupExists = lookupGroup(cfg.ServiceGroup)
+		if !groupExists {
+			return 0, 0, false, fmt.Errorf("control install-system: service group %s is missing after groupadd", cfg.ServiceGroup)
+		}
 	}
-	groupGID, gok := lookupGroup(cfg.ServiceGroup)
-	if !gok {
-		return 0, 0, false, fmt.Errorf("control install-system: service group %s is missing after groupadd", cfg.ServiceGroup)
+	if userExists {
+		// The unit runs with Group=<ServiceGroup>, so the state dir must be
+		// owned by that group even when the user already exists.
+		return uid, groupGID, false, nil
 	}
 	useradd := cfg.Useradd
 	if strings.TrimSpace(useradd) == "" {
@@ -320,14 +323,11 @@ func ensureServiceIdentity(cfg SystemInstallConfig) (uid, gid int, created bool,
 		"--shell", "/usr/sbin/nologin", cfg.ServiceUser); err != nil {
 		return 0, 0, false, fmt.Errorf("control install-system: create service user: %w", err)
 	}
-	uid, gid, ok = lookupUser(cfg.ServiceUser)
+	uid, _, ok := lookupUser(cfg.ServiceUser)
 	if !ok {
 		return 0, 0, false, fmt.Errorf("control install-system: service user %s is missing after useradd", cfg.ServiceUser)
 	}
-	if gid != groupGID {
-		gid = groupGID
-	}
-	return uid, gid, true, nil
+	return uid, groupGID, true, nil
 }
 
 // copyFileAtomic copies src to dest with the given mode, optionally chowning
