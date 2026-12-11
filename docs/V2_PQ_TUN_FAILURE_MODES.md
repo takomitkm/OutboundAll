@@ -26,3 +26,7 @@ Pass criteria (all required):
 4. Client and Node logs both contain `(hybrid)` WireGuard initiation/response.
 5. SSH through the TUN interface negotiates `mlkem768x25519-sha256`, authenticates with the SSH User CA certificate, and executes a command.
 6. `sshd -T` on the Node shows the PQ-only KEX pair.
+
+The direct-path criterion in T3/T8 is covered by a separate two-namespace
+bridge run (`docs/V2_PQ_DIRECT_FAILURE_MODES.md`), not by this same-host
+TUN client.

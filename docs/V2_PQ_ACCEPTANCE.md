@@ -115,8 +115,47 @@ Results (evidence: `.tmp/e2e-pq-tun/evidence/`):
   substituting a DERP result for a direct-path claim.
 
 Verdict: **TUN-mode PQ PASS; direct (non-DERP) path UNVERIFIED on this
-harness**. The direct-path criterion must be run on two hosts with reachable
-UDP endpoints; no proxy evidence is counted as direct.
+harness**. The direct-path criterion is covered by the separate two-namespace
+run below; no proxy evidence is counted as direct.
+
+## Direct (non-DERP) path extension (2026-12-11)
+
+Two UDP-reachable peers were created as separate Linux network namespaces on
+the same WSL host, connected by a bridge (`10.200.0.10/24` and
+`10.200.0.11/24`). Each namespace runs a **TUN-mode** `tailscaled`
+1.106.4; Headscale v0.29.8 runs in the root namespace at
+`10.200.0.254:18083`. The embedded DERP server is present only as an unused
+map entry; the acceptance script rejects any DERP/relay line in the measured
+path.
+
+Failure modes and the fail-closed acceptance script are in
+`docs/V2_PQ_DIRECT_FAILURE_MODES.md` and
+`.tmp/e2e-direct/accept-direct.sh`; raw evidence is in
+`.tmp/e2e-direct/evidence/`.
+
+Observed results (all script assertions PASS, `acceptance_exit=0`):
+
+- Namespaces/bridge: `directA 10.200.0.10/24`, `directB 10.200.0.11/24`.
+- Client status: `direct-a` sees peer `direct-b` as
+  `active; hybrid-pq; direct 10.200.0.11:45031` (no DERP in the measured
+  `tailscale ping` round).
+- `tailscale ping` measured round:
+  `pong from direct-b (100.64.0.2) via 10.200.0.11:45031 in 0s`.
+- Hybrid WireGuard on both ends, same handshake IDs:
+  client `wg: [IqVim] - Sending handshake initiation (hybrid)` /
+  `Received handshake response (hybrid)`; peer
+  `wg: [ss2Ye] - Received handshake initiation (hybrid)` /
+  `Sending handshake response (hybrid)`.
+- SSH over the direct tailnet path: `ssh -vvv` negotiated
+  `mlkem768x25519-sha256`, authenticated with the SSH User CA certificate,
+  and printed `DIRECT_PQ_OK`; `sshd -T` shows the PQ-only KEX pair.
+- Negative auth check: the same client key without a certificate is
+  rejected (`Permission denied (publickey)`; `NO_CERT_DENIED`).
+- Capability/version: both tailscaled daemons are
+  `v1.106.4-t88274021a-g0d21e28df`.
+
+Verdict: **direct (non-DERP) path PASS on the two-namespace harness**. The
+102 deployment is still not part of this run and remains UNVERIFIED.
 
 ## Limits / not claimed
 
