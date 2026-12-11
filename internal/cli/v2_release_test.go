@@ -66,3 +66,34 @@ func TestReleaseVerifyCLIRejectsTamperedPayload(t *testing.T) {
 		t.Fatal("tampered payload accepted")
 	}
 }
+
+func TestReleaseVerifyCLIAcceptsSignerRotationOverlap(t *testing.T) {
+	payload := []byte("Write-Output ROTATION_OK")
+	oldManifest, oldPayload, oldPub := writeReleaseFixture(t, "https://example.com/install.ps1", payload)
+	_, _, newPub := writeReleaseFixture(t, "https://example.com/install.ps1", payload)
+	// The old manifest remains valid during the overlap window.
+	if err := runV2ReleaseVerify([]string{
+		"--manifest", oldManifest, "--payload", oldPayload,
+		"--trusted-signer", hex.EncodeToString(oldPub),
+		"--trusted-signer", hex.EncodeToString(newPub),
+		"--now", time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("old signer rejected during overlap: %v", err)
+	}
+	// Comma-separated form of the same overlap window is equivalent.
+	if err := runV2ReleaseVerify([]string{
+		"--manifest", oldManifest, "--payload", oldPayload,
+		"--trusted-signer", hex.EncodeToString(oldPub) + "," + hex.EncodeToString(newPub),
+		"--now", time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("comma-separated overlap rejected: %v", err)
+	}
+	// Once the old key is retired, the old manifest must be refused.
+	if err := runV2ReleaseVerify([]string{
+		"--manifest", oldManifest, "--payload", oldPayload,
+		"--trusted-signer", hex.EncodeToString(newPub),
+		"--now", time.Now().UTC().Format(time.RFC3339),
+	}); err == nil {
+		t.Fatal("retired signer accepted after rotation")
+	}
+}

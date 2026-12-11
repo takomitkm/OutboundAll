@@ -8,15 +8,16 @@
 #   1. HTTPS fetch of manifest.json
 #   2. HTTPS fetch of the manifest's payload URL
 #   3. `OutboundAll v2 release verify --manifest ... --payload ... --trusted-signer ...`
+#      (one or more pinned signers; old+new during rotation overlap)
 #   4. only if exit code 0, execute the verified PowerShell payload.
 #
-# The trusted signer is a pin supplied by the operator; a manifest cannot
+# The trusted signers are pins supplied by the operator; a manifest cannot
 # choose its own trust anchor. The one-time enrollment token is passed to the
 # payload only at execution time and is never written to logs or temp files.
 param(
     [Parameter(Mandatory = $true)][string]$ManifestUrl,
     [Parameter(Mandatory = $true)][string]$OutboundAll,
-    [Parameter(Mandatory = $true)][string]$TrustedSigner,
+    [Parameter(Mandatory = $true)][string[]]$TrustedSigner,
     [string]$Token = '',
     [switch]$SkipCertificateCheck
 )
@@ -56,8 +57,19 @@ try {
     Invoke-Download ([string]$manifest.url) $payloadPath
 
     # The product verifier is the only code that decides whether the payload
-    # may run: pinned signer -> signature -> exact SHA-256, then exit 0.
-    & $OutboundAll v2 release verify --manifest $manifestPath --payload $payloadPath --trusted-signer $TrustedSigner
+    # may run: pinned signer set -> signature -> exact SHA-256, then exit 0.
+    # Multiple signers allow a key-rotation overlap window; each key is passed
+    # as a separate --trusted-signer flag and the manifest must match one.
+    $signers = @()
+    foreach ($raw in $TrustedSigner) {
+        foreach ($key in ($raw -split ',')) {
+            if (-not [string]::IsNullOrWhiteSpace($key)) { $signers += $key.Trim() }
+        }
+    }
+    if ($signers.Count -eq 0) { throw 'at least one trusted signer is required' }
+    $verifyArgs = @('v2', 'release', 'verify', '--manifest', $manifestPath, '--payload', $payloadPath)
+    foreach ($key in $signers) { $verifyArgs += @('--trusted-signer', $key) }
+    & $OutboundAll @verifyArgs
     if ($LASTEXITCODE -ne 0) {
         throw "release verification failed (exit $LASTEXITCODE)"
     }

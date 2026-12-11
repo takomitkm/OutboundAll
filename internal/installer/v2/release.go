@@ -86,6 +86,36 @@ func VerifyReleaseWithTrustedSigner(m ReleaseManifest, payload []byte, trustedSi
 	return VerifyRelease(m, payload, now)
 }
 
+// VerifyReleaseWithTrustedSigners is the rotation-aware form: the manifest
+// signer must be one of the currently pinned release keys. The trust set is
+// supplied out of band; a manifest never chooses its own trust anchor. Any
+// malformed or duplicate key rejects the whole set (fail closed), so an
+// operator typo cannot silently widen trust.
+func VerifyReleaseWithTrustedSigners(m ReleaseManifest, payload []byte, trustedSignerHexes []string, now time.Time) error {
+	if len(trustedSignerHexes) == 0 {
+		return fmt.Errorf("%w: at least one trusted release signer is required", ErrBadRelease)
+	}
+	seen := make(map[string]struct{}, len(trustedSignerHexes))
+	for _, raw := range trustedSignerHexes {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key == "" {
+			return fmt.Errorf("%w: trusted release signer list contains an empty key", ErrBadRelease)
+		}
+		if len(key) != ed25519.PublicKeySize*2 || !isHex(key) {
+			return fmt.Errorf("%w: trusted release signer key is malformed", ErrBadRelease)
+		}
+		if _, duplicate := seen[key]; duplicate {
+			return fmt.Errorf("%w: trusted release signer list contains a duplicate key", ErrBadRelease)
+		}
+		seen[key] = struct{}{}
+	}
+	signer := strings.ToLower(strings.TrimSpace(m.Signer))
+	if _, ok := seen[signer]; !ok {
+		return fmt.Errorf("%w: manifest signer is not in the trusted release signer set", ErrBadRelease)
+	}
+	return VerifyRelease(m, payload, now)
+}
+
 func isHex(s string) bool {
 	for _, r := range s {
 		if r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F' {

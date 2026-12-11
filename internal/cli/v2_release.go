@@ -15,7 +15,7 @@ import (
 // runV2Release routes release-integrity helpers used by the hosted bootstrap.
 func runV2Release(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: v2 release verify --manifest FILE --payload FILE --trusted-signer HEX", errs.ErrUsage)
+		return fmt.Errorf("%w: v2 release verify --manifest FILE --payload FILE --trusted-signer HEX [--trusted-signer HEX2]", errs.ErrUsage)
 	}
 	switch args[0] {
 	case "verify":
@@ -25,21 +25,40 @@ func runV2Release(args []string) error {
 	}
 }
 
+// trustedSignerList is a repeatable/comma-separated --trusted-signer flag.
+// It keeps the trust anchors out of the manifest while allowing an overlap
+// window of old+new keys during rotation.
+type trustedSignerList []string
+
+func (l *trustedSignerList) String() string { return strings.Join(*l, ",") }
+
+func (l *trustedSignerList) Set(value string) error {
+	for _, raw := range strings.Split(value, ",") {
+		key := strings.TrimSpace(raw)
+		if key == "" {
+			return fmt.Errorf("empty trusted signer")
+		}
+		*l = append(*l, key)
+	}
+	return nil
+}
+
 // runV2ReleaseVerify is the CLI surface used by the PowerShell bootstrap to
 // call installer.VerifyRelease before executing a downloaded payload. The
-// trusted signer is pinned out of band; a manifest can never choose its own
-// trust anchor.
+// trusted signers are pinned out of band; a manifest can never choose its own
+// trust anchor. Repeated flags allow a key-rotation overlap window.
 func runV2ReleaseVerify(args []string) error {
 	fs := flag.NewFlagSet("v2 release verify", flag.ContinueOnError)
 	manifestPath := fs.String("manifest", "", "signed release manifest JSON")
 	payloadPath := fs.String("payload", "", "installer payload to verify")
-	trustedSigner := fs.String("trusted-signer", "", "pinned ed25519 release public key (hex)")
+	var trustedSigners trustedSignerList
+	fs.Var(&trustedSigners, "trusted-signer", "pinned ed25519 release public key (hex); repeatable or comma-separated")
 	nowText := fs.String("now", "", "verification time override (RFC3339, tests)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *manifestPath == "" || *payloadPath == "" || *trustedSigner == "" {
-		return fmt.Errorf("%w: --manifest, --payload and --trusted-signer are required", errs.ErrUsage)
+	if *manifestPath == "" || *payloadPath == "" || len(trustedSigners) == 0 {
+		return fmt.Errorf("%w: --manifest, --payload and at least one --trusted-signer are required", errs.ErrUsage)
 	}
 	raw, err := os.ReadFile(*manifestPath)
 	if err != nil {
@@ -61,7 +80,7 @@ func runV2ReleaseVerify(args []string) error {
 		}
 		now = parsed
 	}
-	if err := installer.VerifyReleaseWithTrustedSigner(m, payload, *trustedSigner, now); err != nil {
+	if err := installer.VerifyReleaseWithTrustedSigners(m, payload, trustedSigners, now); err != nil {
 		return fmt.Errorf("%w: release verification failed: %v", errs.ErrGeneric, err)
 	}
 	fmt.Printf("RELEASE VERIFIED signer=%s sha256=%s\n", m.Signer, m.SHA256)

@@ -82,3 +82,40 @@ func TestVerifyReleaseRejectsTamperAndWrongSigner(t *testing.T) {
 		t.Fatal("manifest with wrong digest accepted")
 	}
 }
+
+func TestVerifyReleaseWithTrustedSignersRotation(t *testing.T) {
+	payload := []byte("rotation-payload")
+	oldManifest, _ := signedManifest(t, "https://example.com/install.ps1", payload)
+	newManifest, _ := signedManifest(t, "https://example.com/install.ps1", payload)
+	otherManifest, _ := signedManifest(t, "https://example.com/install.ps1", payload)
+	oldKey := oldManifest.Signer
+	newKey := newManifest.Signer
+	now := time.Now()
+
+	for _, tc := range []struct {
+		name     string
+		manifest ReleaseManifest
+		trusted  []string
+		wantOK   bool
+	}{
+		{"old-only accepts old", oldManifest, []string{oldKey}, true},
+		{"overlap accepts old", oldManifest, []string{oldKey, newKey}, true},
+		{"overlap accepts new", newManifest, []string{oldKey, newKey}, true},
+		{"new-only accepts new", newManifest, []string{newKey}, true},
+		{"new-only rejects retired old", oldManifest, []string{newKey}, false},
+		{"old-only rejects not-yet-trusted new", newManifest, []string{oldKey}, false},
+		{"unknown signer rejected", otherManifest, []string{oldKey, newKey}, false},
+		{"empty trust set rejected", oldManifest, nil, false},
+		{"malformed key rejects whole set", oldManifest, []string{oldKey, "zz"}, false},
+		{"duplicate key rejected", oldManifest, []string{oldKey, oldKey}, false},
+		{"case/space normalized", oldManifest, []string{"  " + strings.ToUpper(oldKey) + "  "}, true},
+	} {
+		err := VerifyReleaseWithTrustedSigners(tc.manifest, payload, tc.trusted, now)
+		if tc.wantOK && err != nil {
+			t.Errorf("%s: rejected: %v", tc.name, err)
+		}
+		if !tc.wantOK && err == nil {
+			t.Errorf("%s: accepted", tc.name)
+		}
+	}
+}
