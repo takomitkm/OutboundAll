@@ -64,5 +64,6 @@ Controller must recover afterwards.
 Outage/recovery E2E: **PASS** for the local harness (fail-closed data plane
 during the outage, process survival, automatic reconnection of Node and
 Controller, new sessions after recovery, existing session resumption).
-Remote (102) outage/real network partition remains UNVERIFIED; the local
-direct-path (non-DERP) outage is PASS in `docs/V2_E2E_DIRECT_OUTAGE.md`.
+The local direct-path (non-DERP) outage is PASS in
+`docs/V2_E2E_DIRECT_OUTAGE.md`; the remote 102 service outage and real
+`tc` network partition are PASS in `docs/V2_E2E_REMOTE_102_OUTAGE.md`.
