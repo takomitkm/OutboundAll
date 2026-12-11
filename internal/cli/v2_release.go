@@ -29,21 +29,44 @@ func runV2Release(args []string) error {
 	}
 }
 
+type signerArgList []string
+
+func (a *signerArgList) String() string { return strings.Join(*a, " ") }
+
+func (a *signerArgList) Set(value string) error {
+	*a = append(*a, value)
+	return nil
+}
+
 // runV2ReleaseSign builds a signed release manifest for a payload. The
-// private key is read from a file (PKCS#8 PEM or hex); it is never printed or
-// put on argv, and the manifest carries only the public signer key.
+// private key is read from a file (PKCS#8 PEM or hex) unless an external
+// signer command is used; it is never printed or put on argv, and the
+// manifest carries only the public signer key.
 func runV2ReleaseSign(args []string) error {
 	fs := flag.NewFlagSet("v2 release sign", flag.ContinueOnError)
 	url := fs.String("url", "", "HTTPS URL of the hosted payload")
 	payloadPath := fs.String("payload", "", "installer payload to sign")
 	keyPath := fs.String("key", "", "ed25519 private key file (PKCS#8 PEM or hex)")
+	signerCommand := fs.String("signer-command", "", "external signer command (HSM client); mutually exclusive with --key")
+	signerPub := fs.String("signer-pub", "", "pinned signer public key (hex) for --signer-command")
+	var signerArgs signerArgList
+	fs.Var(&signerArgs, "signer-arg", "argument for --signer-command (repeatable)")
 	expiresText := fs.String("expires", "", "manifest expiry (RFC3339, must be in the future)")
 	outPath := fs.String("out", "", "output manifest path (default stdout)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *url == "" || *payloadPath == "" || *keyPath == "" || *expiresText == "" {
-		return fmt.Errorf("%w: --url, --payload, --key and --expires are required", errs.ErrUsage)
+	if *url == "" || *payloadPath == "" || *expiresText == "" {
+		return fmt.Errorf("%w: --url, --payload and --expires are required", errs.ErrUsage)
+	}
+	if (*keyPath == "") == (*signerCommand == "") {
+		return fmt.Errorf("%w: exactly one of --key or --signer-command is required", errs.ErrUsage)
+	}
+	if *signerCommand != "" && *signerPub == "" {
+		return fmt.Errorf("%w: --signer-pub is required with --signer-command", errs.ErrUsage)
+	}
+	if *signerCommand == "" && (*signerPub != "" || len(signerArgs) > 0) {
+		return fmt.Errorf("%w: --signer-pub and --signer-arg require --signer-command", errs.ErrUsage)
 	}
 	expires, err := time.Parse(time.RFC3339, *expiresText)
 	if err != nil {
@@ -53,11 +76,17 @@ func runV2ReleaseSign(args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w: read payload: %v", errs.ErrGeneric, err)
 	}
-	key, err := installer.LoadEd25519PrivateKey(*keyPath)
-	if err != nil {
-		return fmt.Errorf("%w: load signing key: %v", errs.ErrGeneric, err)
+	var m installer.ReleaseManifest
+	if *signerCommand != "" {
+		signer := installer.ExecSigner{Path: *signerCommand, Args: signerArgs, PubKeyHex: *signerPub}
+		m, err = installer.SignReleaseWithSigner(*url, payload, signer, expires)
+	} else {
+		key, kerr := installer.LoadEd25519PrivateKey(*keyPath)
+		if kerr != nil {
+			return fmt.Errorf("%w: load signing key: %v", errs.ErrGeneric, kerr)
+		}
+		m, err = installer.SignRelease(*url, payload, key, expires)
 	}
-	m, err := installer.SignRelease(*url, payload, key, expires)
 	if err != nil {
 		return fmt.Errorf("%w: sign release: %v", errs.ErrGeneric, err)
 	}

@@ -83,9 +83,10 @@ run 48640250035 (all jobs green), and the unit suites named below.
 | Local hosted bootstrap chain (HTTPS manifest + real ed25519 release key + PowerShell verifier gate) | PASS (real local E2E) | `docs/V2_HOSTED_BOOTSTRAP_E2E.md`: HTTPS endpoint served a signed manifest; `scripts/install.ps1` called `OutboundAll v2 release verify` (`installer.VerifyReleaseWithTrustedSigner`) before execution; valid payload executed (`RELEASE_PAYLOAD_OK`), wrong signer and tampered payload rejected with no marker; HTTP downgrade rejected |
 | Local public-interface HTTPS release endpoint + real ed25519 signing | PASS (real local E2E) | `v2 release sign` (PKCS#8/hex key, canonical URL+SHA signature), `v2 release verify-manifest` before payload fetch, `scripts/release_static_server.py` TLS static host, `scripts/install.ps1` end-to-end: `MANIFEST VERIFIED` → `RELEASE VERIFIED` → payload; URL swap rejected with no payload request (server log), wrong signer/tampered/expired/HTTP/traversal/POST all fail closed. Red/green: signer signs SHA-only and precheck-shape-only are assertion-red; failure modes `docs/V2_HOSTED_PUBLIC_ENDPOINT_FAILURE_MODES.md` |
 | Release manifest signer distribution/rotation (multi-key trust set) | PASS(unit + CLI + bootstrap argument propagation) | `VerifyReleaseWithTrustedSigners`: empty/malformed/duplicate trust set rejected; old-only, old+new overlap, new-only rotation matrix; signer must be in set; case/space normalized. CLI accumulates repeated/comma `--trusted-signer`; `install.ps1 -TrustedSigner` passes one flag per key. Red: first-only placeholder failed overlap/malformed/duplicate/CLI tests (`docs/V2_RELEASE_SIGNER_ROTATION_FAILURE_MODES.md`, `.tmp/e2e-release-rotation/evidence/`) |
+| External/HSM release signer custody boundary | PASS(unit + CLI) | `ReleaseSigner` + `ExecSigner`: OutboundAll never reads the private key; external command receives only canonical `URL+"\n"+SHA` on stdin; hex signature pinned/verified against `--signer-pub`; nonzero/malformed/wrong-key/timeout/oversize fail closed; `--key` and `--signer-command` mutually exclusive. Fake-command red/green: `docs/V2_RELEASE_KEY_CUSTODY_FAILURE_MODES.md`, `.tmp/e2e-custody/evidence/`. Actual HSM hardware/custody ceremony NOT IMPLEMENTED |
 | 102 Headscale HTTP automation behind `KeyIssuer` | PASS(unit composition) + PASS(live endpoint) | `TestEnrollerControlHeadscaleIssuerIntegration`: real `HTTPEnroller` → real Control `/enroll` handler → real `HeadscaleIssuer` → HTTP(S) Headscale API; verifies path/method, bearer, `user`, `reusable=false`, `ephemeral=false`, short expiry, replay 401, header mismatch 403, malformed-key fail-closed; red by changing the issuer path (assertion 502). Live 102 `control serve` → real Headscale v0.29.8 PreAuthKey is in `docs/V2_CONTROL_DEPLOY_102.md`; failure modes `docs/V2_CONTROL_HTTP_AUTOMATION_FAILURE_MODES.md` |
 | 102 user-level control deployment automation | PASS(unit + local wrapper harness) | `v2 control install-user` + `scripts/install-control-102.sh`: validates loopback/tailnet listen and HTTPS; copies binary 0755 atomically; secrets from protected files only → 0600 env; hardened user unit 0644; daemon-reload/enable/restart; `--no-start` dry. Red: placeholder wrote no files/no systemctl and four tests were assertion-red; green after implementation. Failure modes `docs/V2_CONTROL_DEPLOY_AUTOMATION_FAILURE_MODES.md`. Real 102 execution/uninstall not run yet |
-| Published public-internet HTTPS endpoint (public DNS/CA) + production key custody/HSM + key distribution infrastructure/rotation ceremony + 102 system-level deployment | NOT IMPLEMENTED | local E2E used a local static HTTPS host and local ed25519 key; public hosting, production custody/HSM, distribution infrastructure/rotation ceremony and system-level 102 deployment remain |
+| Published public-internet HTTPS endpoint (public DNS/CA) + actual production HSM hardware/custody ceremony + key distribution infrastructure/rotation ceremony + 102 system-level deployment | NOT IMPLEMENTED | local E2E used a local static HTTPS host and local ed25519 key; the external-signer boundary exists and is tested with a fake command, but production HSM custody/ceremony, public hosting, distribution infrastructure/rotation ceremony and system-level 102 deployment remain |
 | Real autostart install/restart-on-logon | BLOCKED (install + HKCU Run command replay PASS; actual logoff/reboot not run) | `v2 node install` end-to-end now reaches READY after fixes (valid config, host key/authorized_keys, portable PQ sshd, `enroll-v2.json` registry): `.tmp/e2e-autostart/evidence/install6.log`. Exact HKCU Run value includes `--sshd` and `enroll-v2.json`; replay of that value reached Node READY (`accept-replay.log` A1–A5, A9). **BLOCKED A10_REAL_LOGON**: no logoff/reboot in this session, so a real logon restart is not claimed. Failure modes `docs/V2_AUTOSTART_INSTALL_FAILURE_MODES.md` |
 
 ## 6. Transport ladder and PQ
@@ -154,7 +155,14 @@ not reset promptly (robustness gap; no session, fail closed).
    old+new overlap and new-only retirement; malformed/duplicate/empty sets
    and signers outside the set fail closed; the CLI accumulates repeated
    `--trusted-signer` flags and `install.ps1` forwards one flag per key
-   (`docs/V2_RELEASE_SIGNER_ROTATION_FAILURE_MODES.md`). The **local
+   (`docs/V2_RELEASE_SIGNER_ROTATION_FAILURE_MODES.md`). The **external
+   signer / HSM custody boundary is PASS(unit + CLI)**: `SignReleaseWithSigner`
+   delegates signing to a `ReleaseSigner` so the product never reads the
+   private key, `ExecSigner` passes only canonical `URL+"\n"+SHA` bytes on
+   stdin to an external command and verifies the returned hex signature
+   against a pinned public key (nonzero/malformed/wrong-key/timeout/oversize
+   fail closed; `--key` and `--signer-command` are mutually exclusive;
+   `docs/V2_RELEASE_KEY_CUSTODY_FAILURE_MODES.md`). The **local
    public-interface HTTPS endpoint closed loop is PASS (real local E2E)**:
    `v2 release sign` (real PKCS#8 Ed25519), `v2 release verify-manifest`
    before payload fetch, `scripts/release_static_server.py` TLS static host,
@@ -163,8 +171,10 @@ not reset promptly (robustness gap; no session, fail closed).
    request, and wrong signer/tampered/expired/HTTP/traversal/POST fail
    closed (`docs/V2_HOSTED_PUBLIC_ENDPOINT_FAILURE_MODES.md`). Still NOT
    IMPLEMENTED: a deployed public-internet HTTPS endpoint (public DNS/CA),
-   production key custody/HSM, key distribution infrastructure/rotation
-   ceremony, and system-level 102 deployment.
+   actual production HSM hardware/custody ceremony (the `ExecSigner` boundary
+   is code-side only and its tests use a fake external command), key
+   distribution infrastructure/rotation ceremony, and system-level 102
+   deployment.
 2. Durable Control API store and Headscale HTTP automation — the store is
    PASS(unit) (hash-only persistence, state across reload, catalog pins) and
    `HeadscaleIssuer` is PASS(unit)+PASS(live) against real Headscale

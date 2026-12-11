@@ -87,7 +87,7 @@ func v2Usage() error {
        --headscale-url URL --tls-cert FILE --tls-key FILE --api-key-file FILE
   OutboundAll v2 control serve --listen ADDR --store FILE --headscale-url URL
        --api-key-env ENV --tls-cert FILE --tls-key FILE
-  OutboundAll v2 release sign --url URL --payload FILE --key FILE --expires RFC3339
+  OutboundAll v2 release sign --url URL --payload FILE (--key FILE | --signer-command CMD --signer-pub HEX) --expires RFC3339
   OutboundAll v2 release verify-manifest --manifest FILE --trusted-signer HEX
   OutboundAll v2 release verify --manifest FILE --payload FILE --trusted-signer HEX
 

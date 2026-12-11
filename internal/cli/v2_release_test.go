@@ -8,12 +8,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/takomitkm/outboundall/internal/errs"
 	installer "github.com/takomitkm/outboundall/internal/installer/v2"
 )
 
@@ -177,5 +181,81 @@ func TestReleaseVerifyManifestCLIRejectsURLSwap(t *testing.T) {
 		"--now", time.Now().UTC().Format(time.RFC3339),
 	}); err == nil {
 		t.Fatal("URL swap accepted by manifest precheck")
+	}
+}
+
+func TestCLIExecSignerHelper(t *testing.T) {
+	if os.Getenv("GO_WANT_CLI_SIGNER") != "1" {
+		return
+	}
+	seed, err := hex.DecodeString(os.Getenv("CLI_SIGNER_SEED"))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		os.Exit(8)
+	}
+	key := ed25519.NewKeyFromSeed(seed)
+	msg, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		os.Exit(9)
+	}
+	fmt.Print(hex.EncodeToString(ed25519.Sign(key, msg)))
+	os.Exit(0)
+}
+
+func TestReleaseSignCLIRejectsSignerFlagAmbiguity(t *testing.T) {
+	base := []string{
+		"--url", "https://example.com/install.ps1",
+		"--payload", "payload.ps1",
+		"--expires", time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	}
+	cases := [][]string{
+		{"--key", "k.pem", "--signer-command", "sign", "--signer-pub", strings.Repeat("a", 64)},
+		{},
+		{"--signer-command", "sign"},
+		{"--key", "k.pem", "--signer-pub", strings.Repeat("a", 64)},
+		{"--key", "k.pem", "--signer-arg", "-x"},
+	}
+	for i, extra := range cases {
+		args := append(append([]string{}, base...), extra...)
+		if err := runV2ReleaseSign(args); err == nil || !errors.Is(err, errs.ErrUsage) {
+			t.Errorf("case %d: want usage error, got %v", i, err)
+		}
+	}
+}
+
+func TestReleaseSignCLIExternalSigner(t *testing.T) {
+	dir := t.TempDir()
+	payloadPath := filepath.Join(dir, "payload.ps1")
+	payload := []byte("Write-Output EXTERNAL_SIGNER\n")
+	if err := os.WriteFile(payloadPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GO_WANT_CLI_SIGNER", "1")
+	t.Setenv("CLI_SIGNER_SEED", hex.EncodeToString(priv.Seed()))
+	manifestPath := filepath.Join(dir, "manifest.json")
+	if err := runV2ReleaseSign([]string{
+		"--url", "https://example.com/install.ps1",
+		"--payload", payloadPath,
+		"--signer-command", os.Args[0],
+		"--signer-arg", "-test.run=TestCLIExecSignerHelper",
+		"--signer-pub", hex.EncodeToString(pub),
+		"--expires", time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+		"--out", manifestPath,
+	}); err != nil {
+		t.Fatalf("external-signer CLI failed: %v", err)
+	}
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m installer.ReleaseManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if err := installer.VerifyRelease(m, payload, time.Now()); err != nil {
+		t.Fatalf("external-signed manifest does not verify: %v", err)
 	}
 }
