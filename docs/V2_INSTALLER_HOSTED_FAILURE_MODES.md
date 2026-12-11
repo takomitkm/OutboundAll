@@ -183,3 +183,9 @@ Red-first evidence: `TestVerifyReleaseWithTrustedSignerPinsKey` and
 `TestTrustedSignerIsRequired` were assertion-red against a stub that
 trusted the manifest's own signer; `TestReleaseVerifyCLI*` was red against
 the `not implemented` CLI stub. After implementation both pass.
+
+Live local E2E (2026-12-11): a local HTTPS manifest endpoint + real
+OpenSSL ed25519 key + `scripts/install.ps1` executed the verified payload
+(`RELEASE_PAYLOAD_OK`, marker present); wrong pinned signer, tampered
+payload and HTTP downgrade all failed before execution. See
+`docs/V2_HOSTED_BOOTSTRAP_E2E.md`.

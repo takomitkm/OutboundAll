@@ -77,7 +77,8 @@ CI run 48640250035 (all jobs green), and the unit suites named below.
 | Hosted bootstrap gate (validate → fetch HTTPS-only with size cap → verify → apply) | PASS(unit) | `runBootstrapInstall` + `HTTPSFetcher`; tests prove no fetch/apply before validation and no apply on tamper |
 | Automatic Control API enrollment (one-time invite → short-lived PreAuthKey, user-bound, single-use) | PASS(unit) | `control.EnrollNode` + `HTTPEnroller`; wrong user/expiry/replay fail closed |
 | Enrollment key confinement (env-only, never in plan/argv/config/log) | PASS(unit) | `PrepareEnrollment` plan carries only the env NAME; `launchDetachedNode` env seam test; red-green on both |
-| Real hosted endpoint + published signing key + PowerShell bootstrap side + 102 Headscale HTTP | NOT IMPLEMENTED | no hosting/signing infrastructure; Go-side contract is what exists |
+| Local hosted bootstrap chain (HTTPS manifest + real ed25519 release key + PowerShell verifier gate) | PASS (real local E2E) | `docs/V2_HOSTED_BOOTSTRAP_E2E.md`: HTTPS endpoint served a signed manifest; `scripts/install.ps1` called `OutboundAll v2 release verify` (`installer.VerifyReleaseWithTrustedSigner`) before execution; valid payload executed (`RELEASE_PAYLOAD_OK`), wrong signer and tampered payload rejected with no marker; HTTP downgrade rejected |
+| Published public HTTPS endpoint + production release-key distribution/rotation + 102 Headscale HTTP automation | NOT IMPLEMENTED | local E2E used a local test endpoint and local ed25519 key; public hosting, production key custody/rotation and 102-side automation remain |
 | Real autostart install/restart-on-logon | UNVERIFIED | not exercised (installer path not used end-to-end) |
 
 ## 6. Transport ladder and PQ
@@ -123,10 +124,16 @@ not reset promptly (robustness gap; no session, fail closed).
 1. Hosted/signature-verified installer + automatic enrollment — the Go-side
    minimal backend is PASS(unit) (manifest signature/expiry, HTTPS fetch with
    size cap, bootstrap gate ordering, one-time enrollment, env-only key
-   confinement; see `docs/V2_INSTALLER_HOSTED_FAILURE_MODES.md`). Still NOT
-   IMPLEMENTED: a published HTTPS endpoint, a real release signing key, the
-   PowerShell bootstrap that calls this verifier, and 102-side Headscale HTTP
-   automation behind the KeyIssuer interface.
+   confinement; see `docs/V2_INSTALLER_HOSTED_FAILURE_MODES.md`). The
+   **local hosted bootstrap chain is PASS (real local E2E)**: an HTTPS
+   manifest endpoint, a real ed25519 release key, and `scripts/install.ps1`
+   calling `OutboundAll v2 release verify`
+   (`installer.VerifyReleaseWithTrustedSigner`) before executing the
+   payload; valid execution passed, wrong signer/tampered payload/HTTP
+   downgrade were rejected (`docs/V2_HOSTED_BOOTSTRAP_E2E.md`). Still NOT
+   IMPLEMENTED: a published public HTTPS endpoint, production release-key
+   custody/distribution/rotation, and 102-side Headscale HTTP automation
+   behind the KeyIssuer interface.
 2. Durable Control API store and Headscale HTTP automation — the store is
    PASS(unit) (hash-only persistence, state across reload, catalog pins) and
    `HeadscaleIssuer` is PASS(unit)+PASS(live) against real Headscale
