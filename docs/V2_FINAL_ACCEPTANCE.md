@@ -67,7 +67,7 @@ run 48640250035 (all jobs green), and the unit suites named below.
 | Multi-B devices under one user (B1/B2/B3 → Bob control) | PASS (server-side) + PASS (real TUN client teardown) | `docs/V2_E2E_MULTI_B.md`: 3 alice certs + bob via independent SOCKS controllers; `active=4 users=2` → revoke → `closed=3`, `active=1 users=1`, alice streams frozen, bob stream growing, B1/B2/B3 new connections denied, bob new connection OK, audit `closed=3 devices=3`. Client-side prompt exit with userspace-SOCKS controllers is a known gap (no EOF). The production TUN client is now measured in a network namespace: `closed_sessions=1`, `active=0`, SSH exited in 57 ms with `closed by remote host`, new connection denied (`docs/V2_E2E_TUN_TEARDOWN.md`; root-namespace reproduction 8 ms) |
 | Signed policy distribution for automatic multi-B admission | PASS(unit) + PASS (real E2E) | `docs/V2_POLICY_PUSH.md`: registry starts with `devices: {}`; a Control-signed policy holds four device grants; B1/B2/B3 (alice) and BOB (bob) admitted with **no action on the Node**; revoke alice → `closed_sessions=3`, `active=1 users=1`, three new alice connections denied, bob still granted; persisted registry has 3+1 policy-applied devices and exactly two `policy-apply` events (no post-revoke pull). Failure modes/tests: `docs/V2_POLICY_PUSH_FAILURE_MODES.md` |
 | B1 re-login on a new computer | PASS (real E2E) | `docs/V2_E2E_B1_RELOGIN.md`: new independent controller state `b1-new` (Headscale id 2, new NodeKey) + new SSH User CA certificate; Node registry had only old device id 1; Control `/policy` auto-discovered devices 1/2/3; new-computer SSH returned `NEW_COMPUTER_OK` and Node `POLICY-SYNC` was set; old B1 baseline `OLD_OK` |
-| Second Windows user isolation on one machine | UNVERIFIED (two independent Node instances: PASS) | `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`: two Nodes on one host with separate data dirs / ports / pipes / identities / grants, mutual authorization denial, stop isolation and revoke isolation all PASS. The two-distinct-Windows-logon variant was not run: `tkmta` is an admin, never logged on, password unknown; no guessing (lockout threshold 10). |
+| Second Windows user isolation on one machine | BLOCKED (two independent Node instances: PASS) | `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`: two Nodes on one host with separate data dirs / ports / pipes / identities / grants, mutual authorization denial, stop isolation and revoke isolation all PASS. The two-distinct-Windows-logon variant is **BLOCKED**: no active console/RDP session for `tkmta` (`quser` has only `takomi`; `Win32_LogonSession` type 2 only for `takomi`), `tkmta` is a MicrosoftAccount admin with no known password, and the current `takomi` account is not an Administrator; no password guessing. Fail-closed preflight `.tmp/e2e-windows-users/accept-two-logon.ps1` exits **2 (BLOCKED)** — `tkmta-preflight.log`. Failure modes: `docs/V2_WINDOWS_LOGON_ISOLATION_FAILURE_MODES.md` |
 
 ## 5. Installer and autostart
 
@@ -81,7 +81,8 @@ run 48640250035 (all jobs green), and the unit suites named below.
 | Automatic Control API enrollment (one-time invite → short-lived PreAuthKey, user-bound, single-use) | PASS(unit) | `control.EnrollNode` + `HTTPEnroller`; wrong user/expiry/replay fail closed |
 | Enrollment key confinement (env-only, never in plan/argv/config/log) | PASS(unit) | `PrepareEnrollment` plan carries only the env NAME; `launchDetachedNode` env seam test; red-green on both |
 | Local hosted bootstrap chain (HTTPS manifest + real ed25519 release key + PowerShell verifier gate) | PASS (real local E2E) | `docs/V2_HOSTED_BOOTSTRAP_E2E.md`: HTTPS endpoint served a signed manifest; `scripts/install.ps1` called `OutboundAll v2 release verify` (`installer.VerifyReleaseWithTrustedSigner`) before execution; valid payload executed (`RELEASE_PAYLOAD_OK`), wrong signer and tampered payload rejected with no marker; HTTP downgrade rejected |
-| Published public HTTPS endpoint + production release-key distribution/rotation + 102 Headscale HTTP automation | NOT IMPLEMENTED | local E2E used a local test endpoint and local ed25519 key; public hosting, production key custody/rotation and 102-side automation remain |
+| 102 Headscale HTTP automation behind `KeyIssuer` | PASS(unit composition) + PASS(live endpoint) | `TestEnrollerControlHeadscaleIssuerIntegration`: real `HTTPEnroller` → real Control `/enroll` handler → real `HeadscaleIssuer` → HTTP(S) Headscale API; verifies path/method, bearer, `user`, `reusable=false`, `ephemeral=false`, short expiry, replay 401, header mismatch 403, malformed-key fail-closed; red by changing the issuer path (assertion 502). Live 102 `control serve` → real Headscale v0.29.8 PreAuthKey is in `docs/V2_CONTROL_DEPLOY_102.md`; failure modes `docs/V2_CONTROL_HTTP_AUTOMATION_FAILURE_MODES.md` |
+| Published public HTTPS endpoint + production release-key distribution/rotation + 102 system-level deployment | NOT IMPLEMENTED | local E2E used a local test endpoint and local ed25519 key; public hosting, production key custody/rotation and system-level 102 deployment remain |
 | Real autostart install/restart-on-logon | UNVERIFIED | not exercised (installer path not used end-to-end) |
 
 ## 6. Transport ladder and PQ
@@ -136,10 +137,17 @@ not reset promptly (robustness gap; no session, fail closed).
    calling `OutboundAll v2 release verify`
    (`installer.VerifyReleaseWithTrustedSigner`) before executing the
    payload; valid execution passed, wrong signer/tampered payload/HTTP
-   downgrade were rejected (`docs/V2_HOSTED_BOOTSTRAP_E2E.md`). Still NOT
+   downgrade were rejected (`docs/V2_HOSTED_BOOTSTRAP_E2E.md`). The
+   **102-side Headscale HTTP automation behind `KeyIssuer` is now
+   PASS(unit composition) + PASS(live endpoint)**: the new
+   `TestEnrollerControlHeadscaleIssuerIntegration` exercises the real
+   `HTTPEnroller` → real Control `/enroll` handler → real
+   `HeadscaleIssuer` → HTTP(S) Headscale API chain (path/bearer/user/short
+   single-use key, replay, header mismatch, malformed response; red by
+   changing the issuer path), and the live 102 control endpoint minted a
+   real v0.29.8 PreAuthKey (`docs/V2_CONTROL_DEPLOY_102.md`). Still NOT
    IMPLEMENTED: a published public HTTPS endpoint, production release-key
-   custody/distribution/rotation, and 102-side Headscale HTTP automation
-   behind the KeyIssuer interface.
+   custody/distribution/rotation, and system-level 102 deployment.
 2. Durable Control API store and Headscale HTTP automation — the store is
    PASS(unit) (hash-only persistence, state across reload, catalog pins) and
    `HeadscaleIssuer` is PASS(unit)+PASS(live) against real Headscale
@@ -155,9 +163,18 @@ not reset promptly (robustness gap; no session, fail closed).
    artifact, the tailnet-only listen constraint and `systemd-analyze`
    parsing are PASS(unit); manual install steps live in
    `docs/V2_CONTROL_DEPLOY_102.md`.
-3. Two-distinct-Windows-logon isolation E2E — UNVERIFIED (two independent
-   Node instances on one host: PASS in `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`;
-   `tkmta` is an admin with no logon and no available credentials).
+3. Two-distinct-Windows-logon isolation E2E — **BLOCKED** (two independent
+   Node instances on one host: PASS in `docs/V2_E2E_DUAL_NODE_SAME_HOST.md`).
+   Assessment 2026-12-11: `tkmta` is enabled but has **no active
+   console/RDP logon** (`quser` = `takomi` only; interactive
+   `Win32_LogonSession` only for `takomi`), is a MicrosoftAccount with no
+   known password, and is an Administrator; the current `takomi` account is
+   not an Administrator, so a second local account cannot be created
+   either. No password guessing was attempted. Fail-closed preflight
+   `.tmp/e2e-windows-users/accept-two-logon.ps1` exits **2 (BLOCKED)** at
+   WL1; failure modes are in
+   `docs/V2_WINDOWS_LOGON_ISOLATION_FAILURE_MODES.md`. The same-user
+   two-Node run is explicitly not counted as this criterion.
 4. Multi-B device E2E — **CLOSED (PASS)**. The three-device scenario is
    PASS(server-side) (`docs/V2_E2E_MULTI_B.md`), automatic admission of a
    new device of an already-granted user is PASS(unit) + PASS (real E2E)

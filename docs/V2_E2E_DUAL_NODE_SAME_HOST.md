@@ -87,5 +87,8 @@ remain supported by unit tests (`internal/node/v2/ipc`,
 
 Two-Node same-host isolation: **PASS** for independent data dirs, ports,
 pipes, tailnet identities, bidirectional authorization isolation, stop
-isolation, and revoke isolation. The two-distinct-Windows-users variant
-remains **UNVERIFIED** pending a second interactive logon/credentials.
+isolation, and revoke isolation. The two-distinct-Windows-users variant is
+**BLOCKED** (2026-12-11): no active `tkmta` logon, no known password, and
+the current account cannot create a second user. The fail-closed preflight
+`.tmp/e2e-windows-users/accept-two-logon.ps1` exits 2 at WL1; failure
+modes are in `docs/V2_WINDOWS_LOGON_ISOLATION_FAILURE_MODES.md`.
