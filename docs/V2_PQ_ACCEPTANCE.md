@@ -156,7 +156,84 @@ Observed results (all script assertions PASS, `acceptance_exit=0`):
   `v1.106.4-t88274021a-g0d21e28df`.
 
 Verdict: **direct (non-DERP) path PASS on the two-namespace harness**. The
-102 deployment is still not part of this run and remains UNVERIFIED.
+102 deployment is not part of this two-namespace run; it is covered by the
+separate `## 102 control-plane PQ run` section below.
+
+## 102 control-plane PQ run (2026-12-11)
+
+The remaining NO-GO #6 item was "102 in the PQ run". This run uses the
+remote 102 host, not the same-host WSL control plane.
+
+Environment:
+
+- **102** (`debian-h61`, `192.168.1.102`) runs Headscale v0.29.8 as the
+  unprivileged `user` account on `127.0.0.1:18082`; embedded DERP region
+  995 `hs102`; TLS subject `CN=outboundall-102e2e`.
+- WSL exposes 102 through an SSH local-forward at `0.0.0.0:18082`; the
+  Windows Node and WSL controller both use `https://127.0.0.1:18082`.
+- Windows Node `e2e-node-102` is `100.64.0.1`; WSL TUN controller
+  `c102-client` is `100.64.0.2`. The measured path is
+  `pong from e2e-node-102 (100.64.0.1) via DERP(hs102)` with
+  `direct connection not established`.
+
+Capability and versions (controller `tailscale debug netmap`, current run):
+
+```text
+self_cap=152
+self_version=1.106.4-t88274021a-g0d21e28df
+node_cap=152
+node_version=1.106.3-dev20261211-g03f2e30d4-dirty
+derp_region=995
+derp_host=127.0.0.1
+```
+
+The Node peer Cap 152 is the Node's advertised capability; the controller
+self Cap is 152. Both are at or above the registry floor 152.
+
+Hybrid WireGuard, both directions, from the controller's verbose
+`tailscaled.log` (the Node's tsnet log did not emit per-handshake lines in
+this run; the controller's received/sent hybrid lines are the Node-side
+cryptographic proof):
+
+```text
+wg: [s9KgF] - Sending handshake initiation (hybrid)
+wg: [s9KgF] - Received handshake response (hybrid)
+wg: [s9KgF] - Received handshake initiation (hybrid)
+wg: [s9KgF] - Sending handshake response (hybrid)
+```
+
+The first pair is controller→Node (controller initiation, Node response);
+the second pair is Node→controller (Node initiation, controller response).
+A classical responder cannot produce the hybrid response, and a classical
+initiation cannot be accepted by the hybrid initiator.
+
+SSH (through the TUN interface over `DERP(hs102)`):
+
+```text
+debug1: kex: algorithm: mlkem768x25519-sha256
+Authenticated to 100.64.0.1 ([100.64.0.1]:2222) using "publickey".
+PQ102_OK
+```
+
+Node effective config:
+
+```text
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512
+```
+
+Negative KEX test: a classical-only client
+(`KexAlgorithms=curve25519-sha256`) is rejected with
+`kex: algorithm: (no match)` / `Their offer: mlkem768x25519-sha256,...`;
+no marker runs. Red calibration `FORCE_CLASSICAL=1` makes the positive
+SSH use classical KEX and fails the PQ KEX check (`acceptance_exit=1`);
+the normal run passes all P102 checks (`acceptance_exit=0`).
+
+Acceptance script: `.tmp/e2e-102/accept-pq-102.sh`; failure modes:
+`docs/V2_PQ_102_FAILURE_MODES.md`; raw evidence:
+`.tmp/e2e-102/evidence/pq/` (`summary.txt`, `green.log`,
+`red-classical.log`, `netmap.json`, `controller-hybrid.txt`,
+`ssh-pq102.log`, `negative-classical.log`, `sshd-T.log`,
+`102-version.txt`, `tls-subject.txt`).
 
 ## Limits / not claimed
 
@@ -165,8 +242,8 @@ Verdict: **direct (non-DERP) path PASS on the two-namespace harness**. The
   established between the same-host peers.
 - Clients in the original run used `--tun=userspace-networking`; the TUN
   extension above is a separate run with a real `tailscale0`.
-- This is a single-host harness; 102 was not part of this run, and the
-  original Headscale was v0.29.7 (v0.29.8 is verified in the TUN run and for
-  the enrollment API).
+- The original/TUN/direct runs are single-host harnesses; 102 is included
+  in the separate §102 run above. The original Headscale was v0.29.7
+  (v0.29.8 is verified in the TUN and 102 runs and for the enrollment API).
 - Version numbers alone are not presented as proof: the evidence is the
   negotiation logs, effective configs, and the negative test.

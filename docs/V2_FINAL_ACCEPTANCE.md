@@ -95,6 +95,7 @@ run 48640250035 (all jobs green), and the unit suites named below.
 | Hybrid WireGuard handshake evidence (both ends) | PASS (DERP path) | `docs/V2_PQ_ACCEPTANCE.md`: Node log `Received handshake initiation (hybrid)` / `Sending handshake response (hybrid)` and controller log `Sending handshake initiation (hybrid)` / `Received handshake response (hybrid)` at the same timestamp; both peers `Cap 152`; `ssh -vvv` `kex: mlkem768x25519-sha256`; `sshd -T` and `ssh -G` both show the PQ-only pair; below-floor client (1.104.7, cap 148) cannot complete a hybrid handshake (`tx 1248 rx 0`, no session) while the cap-152 client succeeds |
 | TUN-mode client PQ evidence | PASS (real E2E, non-direct path) | `docs/V2_PQ_ACCEPTANCE.md` TUN section: root WSL `tailscaled --tun=tailscale0`, `TUN=true`, `ip route ... dev tailscale0`, hybrid WireGuard initiation/response, `ssh -vvv` PQ KEX and `TUN_PQ_OK`; `accept-tun.sh` 8/9 PASS with only the direct-path check failing |
 | Direct (non-DERP) path PQ | PASS (two-namespace real E2E) | `docs/V2_PQ_ACCEPTANCE.md` direct section: two TUN tailscaled peers on bridge `10.200.0.0/24`; measured `pong ... via 10.200.0.11:45031` (no DERP), `active; hybrid-pq; direct ...`, hybrid handshake both ends, PQ SSH KEX and `DIRECT_PQ_OK`, `NO_CERT_DENIED`; `accept-direct.sh` all checks PASS |
+| 102 control-plane PQ evidence | PASS (real E2E, 102) | `docs/V2_PQ_ACCEPTANCE.md` §102: Headscale v0.29.8 on `debian-h61` (TLS `CN=outboundall-102e2e`, DERP region 995 `hs102`); path `via DERP(hs102)`, no direct; netmap self/Node `Cap 152` (1.106.4 / 1.106.3-dev); controller log has both hybrid directions (`Sending/Received handshake … (hybrid)`); `ssh -vvv` `kex: mlkem768x25519-sha256` + `PQ102_OK`; Node `sshd -T` PQ-only; classical KEX rejected; red `FORCE_CLASSICAL=1` fails the PQ KEX check. Failure modes: `docs/V2_PQ_102_FAILURE_MODES.md` |
 | Below-capability negative test | PASS(unit) | `ErrCapTooOld` paths |
 | Headscale/DERP outage recovery E2E | PASS (local DERP + direct path + remote 102) | `docs/V2_E2E_OUTAGE.md`: Headscale+DERP killed → `/health` 000, session output frozen (11 lines over 10 s), new connection runs no command and creates no session; restart → health 200 in 2 s, new SSH works in 2 s, reconnect logs both ends (`netmap received` / `lite map update` / `new contact via derp`), and the pre-outage session resumes (11 → 38 lines). Direct-path outage: `docs/V2_E2E_DIRECT_OUTAGE.md` — blackhole on `10.200.0.11`, control `/health` 200 throughout, no pong/DERP, frozen `53→53` over 12 s, new SSH rc 124; recovery direct ping, new SSH rc 0, session resumed `53→106` after 21 s. Remote 102: `docs/V2_E2E_REMOTE_102_OUTAGE.md` — service stop (client 000, 102 host alive) freezes `19→19`, new SSH rc 124, restart resumes `19→45`; `tc` egress drop to 192.168.1.102 (client 000, 102 loopback 200 via Windows SSH) freezes `45→45`, new SSH rc 124, filter removal + tunnel restart resumes `45→96`; final both 200 |
 
@@ -182,18 +183,19 @@ not reset promptly (robustness gap; no session, fail closed).
    client health 000 and 102 host alive; `tc` drop to `192.168.1.102`
    freezes `45→45` with 102 loopback 200 via Windows SSH; both recover
    with a new session and pre-outage session resumption).
-6. PQ acceptance evidence is collected (`docs/V2_PQ_ACCEPTANCE.md`) for
-   the DERP path with userspace-networking clients. A **TUN-mode client**
-   was additionally verified on Headscale v0.29.8 with a real `tailscale0`
-   (`ip route ... dev tailscale0`, `TUN=true`, hybrid WireGuard, PQ SSH
-   KEX over the TUN interface, `TUN_PQ_OK`). A separate **two-namespace
-   direct-path run** (bridge `10.200.0.0/24`, no DERP in the measured
-   path) passed all fail-closed checks: peer status
-   `active; hybrid-pq; direct 10.200.0.11:45031`, hybrid handshake on both
-   ends, PQ SSH KEX over the direct path (`DIRECT_PQ_OK`), and CA-negative
-   rejection (`NO_CERT_DENIED`). See `docs/V2_PQ_DIRECT_FAILURE_MODES.md`
-   and `.tmp/e2e-direct/accept-direct.sh`. Still UNVERIFIED: 102 in the PQ
-   run.
+6. PQ acceptance evidence — **CLOSED (PASS)**. `docs/V2_PQ_ACCEPTANCE.md`
+   collects the DERP path with userspace-networking clients, the TUN-mode
+   client (`tailscale0`, `TUN_PQ_OK`), and the two-namespace direct path
+   (`DIRECT_PQ_OK`, `NO_CERT_DENIED`). The **102** control-plane PQ run is
+   now included: Headscale v0.29.8 on `debian-h61` (TLS
+   `CN=outboundall-102e2e`, DERP region 995 `hs102`), Windows Node
+   `e2e-node-102` + WSL TUN controller `c102-client`, path
+   `via DERP(hs102)`, netmap self/Node `Cap 152` (controller 1.106.4,
+   Node 1.106.3-dev), controller log hybrid handshake in both directions
+   (`Sending/Received` and `Received/Sending`), `ssh -vvv`
+   `kex: mlkem768x25519-sha256` + `PQ102_OK`, Node `sshd -T` PQ-only,
+   classical KEX rejected, and red `FORCE_CLASSICAL=1` failing the PQ KEX
+   check. Failure modes: `docs/V2_PQ_102_FAILURE_MODES.md`.
 7. Headscale version floor v0.29.8+ — **CLOSED (PASS)**: the PreAuthKey API
    path is verified against real v0.29.8, and the full single-Node E2E was
    re-run on **Headscale v0.29.8** (commit `5aeae67c551d`) on 2026-12-11:
