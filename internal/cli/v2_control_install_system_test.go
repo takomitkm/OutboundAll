@@ -57,6 +57,9 @@ func TestControlInstallSystemCLIRefusesWithoutRoot(t *testing.T) {
 }
 
 func TestControlInstallSystemCLIRejectsPublicListen(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the platform refusal happens before listen validation off Linux")
+	}
 	dir, binary, cert, key, apiKey := controlSystemInstallFixture(t)
 	err := runV2ControlInstallSystem([]string{
 		"--base-dir", filepath.Join(dir, "etc-outboundall"),
