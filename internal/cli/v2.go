@@ -92,6 +92,7 @@ func v2Usage() error {
   OutboundAll v2 release sign --url URL --payload FILE (--key FILE | --signer-command CMD --signer-pub HEX) --expires RFC3339
   OutboundAll v2 release verify-manifest --manifest FILE --trusted-signer HEX
   OutboundAll v2 release verify --manifest FILE --payload FILE --trusted-signer HEX
+  OutboundAll v2 release preflight-public --url URL [--manifest-url URL --trusted-signer HEX]...
 
 v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).
 Host keys are pinned in <controller data dir>/known_hosts-v2 with a dedicated

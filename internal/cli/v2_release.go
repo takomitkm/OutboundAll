@@ -15,7 +15,7 @@ import (
 // runV2Release routes release-integrity helpers used by the hosted bootstrap.
 func runV2Release(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: v2 release sign --url URL --payload FILE --key FILE --expires RFC3339 [--out FILE]; v2 release verify-manifest --manifest FILE --trusted-signer HEX [--trusted-signer HEX2]; v2 release verify --manifest FILE --payload FILE --trusted-signer HEX [--trusted-signer HEX2]", errs.ErrUsage)
+		return fmt.Errorf("%w: v2 release sign --url URL --payload FILE --key FILE --expires RFC3339 [--out FILE]; v2 release verify-manifest --manifest FILE --trusted-signer HEX [--trusted-signer HEX2]; v2 release verify --manifest FILE --payload FILE --trusted-signer HEX [--trusted-signer HEX2]; v2 release preflight-public --url URL [--manifest-url URL --trusted-signer HEX]", errs.ErrUsage)
 	}
 	switch args[0] {
 	case "sign":
@@ -24,8 +24,10 @@ func runV2Release(args []string) error {
 		return runV2ReleaseVerifyManifest(args[1:])
 	case "verify":
 		return runV2ReleaseVerify(args[1:])
+	case "preflight-public":
+		return runV2ReleasePreflightPublic(args[1:])
 	default:
-		return fmt.Errorf("%w: unknown v2 release subcommand %q (expected sign|verify)", errs.ErrUsage, args[0])
+		return fmt.Errorf("%w: unknown v2 release subcommand %q (expected sign|verify|preflight-public)", errs.ErrUsage, args[0])
 	}
 }
 
