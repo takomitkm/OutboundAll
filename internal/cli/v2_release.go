@@ -15,14 +15,66 @@ import (
 // runV2Release routes release-integrity helpers used by the hosted bootstrap.
 func runV2Release(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: v2 release verify --manifest FILE --payload FILE --trusted-signer HEX [--trusted-signer HEX2]", errs.ErrUsage)
+		return fmt.Errorf("%w: v2 release sign --url URL --payload FILE --key FILE --expires RFC3339 [--out FILE]; v2 release verify-manifest --manifest FILE --trusted-signer HEX [--trusted-signer HEX2]; v2 release verify --manifest FILE --payload FILE --trusted-signer HEX [--trusted-signer HEX2]", errs.ErrUsage)
 	}
 	switch args[0] {
+	case "sign":
+		return runV2ReleaseSign(args[1:])
+	case "verify-manifest":
+		return runV2ReleaseVerifyManifest(args[1:])
 	case "verify":
 		return runV2ReleaseVerify(args[1:])
 	default:
-		return fmt.Errorf("%w: unknown v2 release subcommand %q (expected verify)", errs.ErrUsage, args[0])
+		return fmt.Errorf("%w: unknown v2 release subcommand %q (expected sign|verify)", errs.ErrUsage, args[0])
 	}
+}
+
+// runV2ReleaseSign builds a signed release manifest for a payload. The
+// private key is read from a file (PKCS#8 PEM or hex); it is never printed or
+// put on argv, and the manifest carries only the public signer key.
+func runV2ReleaseSign(args []string) error {
+	fs := flag.NewFlagSet("v2 release sign", flag.ContinueOnError)
+	url := fs.String("url", "", "HTTPS URL of the hosted payload")
+	payloadPath := fs.String("payload", "", "installer payload to sign")
+	keyPath := fs.String("key", "", "ed25519 private key file (PKCS#8 PEM or hex)")
+	expiresText := fs.String("expires", "", "manifest expiry (RFC3339, must be in the future)")
+	outPath := fs.String("out", "", "output manifest path (default stdout)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *url == "" || *payloadPath == "" || *keyPath == "" || *expiresText == "" {
+		return fmt.Errorf("%w: --url, --payload, --key and --expires are required", errs.ErrUsage)
+	}
+	expires, err := time.Parse(time.RFC3339, *expiresText)
+	if err != nil {
+		return fmt.Errorf("%w: --expires must be RFC3339: %v", errs.ErrUsage, err)
+	}
+	payload, err := os.ReadFile(*payloadPath)
+	if err != nil {
+		return fmt.Errorf("%w: read payload: %v", errs.ErrGeneric, err)
+	}
+	key, err := installer.LoadEd25519PrivateKey(*keyPath)
+	if err != nil {
+		return fmt.Errorf("%w: load signing key: %v", errs.ErrGeneric, err)
+	}
+	m, err := installer.SignRelease(*url, payload, key, expires)
+	if err != nil {
+		return fmt.Errorf("%w: sign release: %v", errs.ErrGeneric, err)
+	}
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fmt.Errorf("%w: encode manifest: %v", errs.ErrGeneric, err)
+	}
+	raw = append(raw, '\n')
+	if *outPath == "" {
+		fmt.Print(string(raw))
+		return nil
+	}
+	if err := os.WriteFile(*outPath, raw, 0o600); err != nil {
+		return fmt.Errorf("%w: write manifest: %v", errs.ErrGeneric, err)
+	}
+	fmt.Printf("MANIFEST SIGNED signer=%s sha256=%s out=%s\n", m.Signer, m.SHA256, *outPath)
+	return nil
 }
 
 // trustedSignerList is a repeatable/comma-separated --trusted-signer flag.
@@ -40,6 +92,44 @@ func (l *trustedSignerList) Set(value string) error {
 		}
 		*l = append(*l, key)
 	}
+	return nil
+}
+
+// runV2ReleaseVerifyManifest verifies the manifest shape, trust set and
+// signature without reading a payload. The bootstrap calls it before fetching
+// manifest.url, so a tampered URL cannot cause an attacker-chosen fetch.
+func runV2ReleaseVerifyManifest(args []string) error {
+	fs := flag.NewFlagSet("v2 release verify-manifest", flag.ContinueOnError)
+	manifestPath := fs.String("manifest", "", "signed release manifest JSON")
+	var trustedSigners trustedSignerList
+	fs.Var(&trustedSigners, "trusted-signer", "pinned ed25519 release public key (hex); repeatable or comma-separated")
+	nowText := fs.String("now", "", "verification time override (RFC3339, tests)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *manifestPath == "" || len(trustedSigners) == 0 {
+		return fmt.Errorf("%w: --manifest and at least one --trusted-signer are required", errs.ErrUsage)
+	}
+	raw, err := os.ReadFile(*manifestPath)
+	if err != nil {
+		return fmt.Errorf("%w: read manifest: %v", errs.ErrGeneric, err)
+	}
+	var m installer.ReleaseManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fmt.Errorf("%w: parse manifest: %v", errs.ErrGeneric, err)
+	}
+	now := time.Now()
+	if strings.TrimSpace(*nowText) != "" {
+		parsed, perr := time.Parse(time.RFC3339, *nowText)
+		if perr != nil {
+			return fmt.Errorf("%w: --now must be RFC3339: %v", errs.ErrUsage, perr)
+		}
+		now = parsed
+	}
+	if err := installer.VerifyReleaseManifest(m, trustedSigners, now); err != nil {
+		return fmt.Errorf("%w: manifest verification failed: %v", errs.ErrGeneric, err)
+	}
+	fmt.Printf("MANIFEST VERIFIED signer=%s sha256=%s\n", m.Signer, m.SHA256)
 	return nil
 }
 

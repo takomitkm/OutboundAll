@@ -44,12 +44,39 @@ payload execution only after verification.
 Raw evidence: `.tmp/release-e2e/evidence/success.log`,
 `wrong-signer.log`, `tampered.log`, `http-downgrade.log`.
 
+## Reproducible local closed loop (2026-12-11)
+
+A second run makes the endpoint reproducible and adds a pre-fetch manifest
+gate:
+
+- `v2 release sign` creates the manifest from a real OpenSSL Ed25519 PKCS#8
+  key, signing `URL + "\n" + lower(SHA-256)`.
+- `scripts/release_static_server.py` serves the manifest/payload over TLS
+  from a static root; private key and TLS key are outside the served root.
+- `install.ps1` now runs `v2 release verify-manifest` **before** fetching
+  `manifest.url`, then fetches the payload and runs the full
+  `v2 release verify`. A URL-swapped manifest is rejected without any
+  payload request (server access log shows only `GET /manifest.json`).
+- Success: `MANIFEST VERIFIED` → `RELEASE VERIFIED` → `BOOTSTRAP VERIFIED`
+  → `PUBLIC_HTTPS_PAYLOAD_OK`, marker present.
+- Negative: wrong signer, tampered payload, URL swap, expired manifest,
+  HTTP downgrade, traversal/listing, and POST all fail closed; markers
+  absent, traversal 404, POST 405.
+
+Evidence: `.tmp/e2e-hosted-public/evidence/` (`success.log`, `red.log`,
+`green.log`, `wrong-signer.log`, `tampered.log`, `url-swap-precheck.log`,
+`expired.log`, `http-downgrade.log`, `server-negative.log`,
+`server-access.log`). Failure modes:
+`docs/V2_HOSTED_PUBLIC_ENDPOINT_FAILURE_MODES.md`.
+
 ## Verdict
 
 **PASS (real local E2E)** for the hosted bootstrap chain. The PowerShell
-bootstrap calls the existing `installer.VerifyReleaseWithTrustedSigner`
-(which wraps `installer.VerifyRelease`) through `OutboundAll v2 release
-verify`; no payload executes before a positive verification.
+bootstrap calls `OutboundAll v2 release verify-manifest` (shape + pinned
+signer + signature, before the payload URL is fetched) and then
+`OutboundAll v2 release verify` (`installer.VerifyReleaseWithTrustedSigners`
+→ `installer.VerifyRelease`, including the exact payload SHA-256); no payload
+executes before both positive verifications.
 
 ## Limits
 

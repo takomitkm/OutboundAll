@@ -4,12 +4,15 @@
 #   & ([scriptblock]::Create((irm https://HOST/install.ps1))) -Token ONE_TIME_TOKEN
 #
 # This bootstrap never executes the hosted payload before the release manifest
-# has been validated by the product's Go verifier (installer.VerifyRelease):
+# has been validated by the product's Go verifier:
 #   1. HTTPS fetch of manifest.json
-#   2. HTTPS fetch of the manifest's payload URL
-#   3. `OutboundAll v2 release verify --manifest ... --payload ... --trusted-signer ...`
-#      (one or more pinned signers; old+new during rotation overlap)
-#   4. only if exit code 0, execute the verified PowerShell payload.
+#   2. `OutboundAll v2 release verify-manifest ...` (shape + pinned signer +
+#      signature, BEFORE fetching the manifest's payload URL)
+#   3. HTTPS fetch of the now-trusted manifest payload URL
+#   4. `OutboundAll v2 release verify --manifest ... --payload ...`
+#      (re-checks signature and exact SHA-256)
+#   5. only if both exit codes are 0, execute the verified PowerShell payload.
+#      `--trusted-signer` is repeatable; old+new keys overlap during rotation.
 #
 # The trusted signers are pins supplied by the operator; a manifest cannot
 # choose its own trust anchor. The one-time enrollment token is passed to the
@@ -54,12 +57,11 @@ try {
         [string]::IsNullOrWhiteSpace([string]$manifest.expires_at)) {
         throw 'manifest is missing required release fields'
     }
-    Invoke-Download ([string]$manifest.url) $payloadPath
-
     # The product verifier is the only code that decides whether the payload
-    # may run: pinned signer set -> signature -> exact SHA-256, then exit 0.
-    # Multiple signers allow a key-rotation overlap window; each key is passed
-    # as a separate --trusted-signer flag and the manifest must match one.
+    # may run. Multiple signers allow a key-rotation overlap window; each key
+    # is passed as a separate --trusted-signer flag and the manifest must
+    # match one. Verify the manifest signature BEFORE fetching manifest.url so
+    # a tampered URL cannot cause an attacker-chosen HTTPS request.
     $signers = @()
     foreach ($raw in $TrustedSigner) {
         foreach ($key in ($raw -split ',')) {
@@ -67,6 +69,14 @@ try {
         }
     }
     if ($signers.Count -eq 0) { throw 'at least one trusted signer is required' }
+    $precheckArgs = @('v2', 'release', 'verify-manifest', '--manifest', $manifestPath)
+    foreach ($key in $signers) { $precheckArgs += @('--trusted-signer', $key) }
+    & $OutboundAll @precheckArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "manifest verification failed (exit $LASTEXITCODE)"
+    }
+
+    Invoke-Download ([string]$manifest.url) $payloadPath
     $verifyArgs = @('v2', 'release', 'verify', '--manifest', $manifestPath, '--payload', $payloadPath)
     foreach ($key in $signers) { $verifyArgs += @('--trusted-signer', $key) }
     & $OutboundAll @verifyArgs

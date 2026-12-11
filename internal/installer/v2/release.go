@@ -55,6 +55,55 @@ func ValidateRelease(m ReleaseManifest, now time.Time) error {
 	return nil
 }
 
+// trustedSignerSet normalizes and validates an out-of-band release trust set.
+// Empty, malformed or duplicate entries reject the whole set (fail closed).
+func trustedSignerSet(trustedSignerHexes []string) (map[string]struct{}, error) {
+	if len(trustedSignerHexes) == 0 {
+		return nil, fmt.Errorf("%w: at least one trusted release signer is required", ErrBadRelease)
+	}
+	seen := make(map[string]struct{}, len(trustedSignerHexes))
+	for _, raw := range trustedSignerHexes {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key == "" {
+			return nil, fmt.Errorf("%w: trusted release signer list contains an empty key", ErrBadRelease)
+		}
+		if len(key) != ed25519.PublicKeySize*2 || !isHex(key) {
+			return nil, fmt.Errorf("%w: trusted release signer key is malformed", ErrBadRelease)
+		}
+		if _, duplicate := seen[key]; duplicate {
+			return nil, fmt.Errorf("%w: trusted release signer list contains a duplicate key", ErrBadRelease)
+		}
+		seen[key] = struct{}{}
+	}
+	return seen, nil
+}
+
+func requireTrustedSigner(m ReleaseManifest, trusted map[string]struct{}) error {
+	signer := strings.ToLower(strings.TrimSpace(m.Signer))
+	if _, ok := trusted[signer]; !ok {
+		return fmt.Errorf("%w: manifest signer is not in the trusted release signer set", ErrBadRelease)
+	}
+	return nil
+}
+
+// VerifyReleaseManifest checks the manifest shape, the active trust set and
+// the ed25519 signature **before** any payload is fetched. The caller can
+// therefore reject a tampered manifest URL without making an attacker-chosen
+// HTTP request; the full VerifyRelease still checks the payload digest.
+func VerifyReleaseManifest(m ReleaseManifest, trustedSignerHexes []string, now time.Time) error {
+	if err := ValidateRelease(m, now); err != nil {
+		return err
+	}
+	trusted, err := trustedSignerSet(trustedSignerHexes)
+	if err != nil {
+		return err
+	}
+	if err := requireTrustedSigner(m, trusted); err != nil {
+		return err
+	}
+	return verifyEd25519(m.Signer, m.Signature, m.canonical())
+}
+
 // VerifyRelease validates signature and payload digest before execution.
 // It first validates the manifest shape (including expiry), then checks the
 // ed25519 signature over the canonical URL+digest, then the payload digest.
@@ -92,26 +141,12 @@ func VerifyReleaseWithTrustedSigner(m ReleaseManifest, payload []byte, trustedSi
 // malformed or duplicate key rejects the whole set (fail closed), so an
 // operator typo cannot silently widen trust.
 func VerifyReleaseWithTrustedSigners(m ReleaseManifest, payload []byte, trustedSignerHexes []string, now time.Time) error {
-	if len(trustedSignerHexes) == 0 {
-		return fmt.Errorf("%w: at least one trusted release signer is required", ErrBadRelease)
+	trusted, err := trustedSignerSet(trustedSignerHexes)
+	if err != nil {
+		return err
 	}
-	seen := make(map[string]struct{}, len(trustedSignerHexes))
-	for _, raw := range trustedSignerHexes {
-		key := strings.ToLower(strings.TrimSpace(raw))
-		if key == "" {
-			return fmt.Errorf("%w: trusted release signer list contains an empty key", ErrBadRelease)
-		}
-		if len(key) != ed25519.PublicKeySize*2 || !isHex(key) {
-			return fmt.Errorf("%w: trusted release signer key is malformed", ErrBadRelease)
-		}
-		if _, duplicate := seen[key]; duplicate {
-			return fmt.Errorf("%w: trusted release signer list contains a duplicate key", ErrBadRelease)
-		}
-		seen[key] = struct{}{}
-	}
-	signer := strings.ToLower(strings.TrimSpace(m.Signer))
-	if _, ok := seen[signer]; !ok {
-		return fmt.Errorf("%w: manifest signer is not in the trusted release signer set", ErrBadRelease)
+	if err := requireTrustedSigner(m, trusted); err != nil {
+		return err
 	}
 	return VerifyRelease(m, payload, now)
 }

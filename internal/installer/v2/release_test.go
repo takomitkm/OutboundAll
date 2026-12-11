@@ -119,3 +119,23 @@ func TestVerifyReleaseWithTrustedSignersRotation(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyReleaseManifestChecksSignatureWithoutPayload(t *testing.T) {
+	payload := []byte("manifest-only")
+	good, _ := signedManifest(t, "https://example.com/install.ps1", payload)
+	now := time.Now()
+	if err := VerifyReleaseManifest(good, []string{good.Signer}, now); err != nil {
+		t.Fatalf("valid manifest rejected: %v", err)
+	}
+	swapped := good
+	swapped.URL = "https://attacker.example.com/install.ps1"
+	if err := VerifyReleaseManifest(swapped, []string{good.Signer}, now); err == nil {
+		t.Fatal("URL swap accepted before payload fetch")
+	}
+	if err := VerifyReleaseManifest(good, []string{strings.Repeat("0", 64)}, now); err == nil {
+		t.Fatal("wrong trusted signer accepted")
+	}
+	if err := VerifyReleaseManifest(good, nil, now); err == nil {
+		t.Fatal("empty trust set accepted")
+	}
+}
