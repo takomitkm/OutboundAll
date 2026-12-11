@@ -1,14 +1,21 @@
 package installer
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"golang.org/x/crypto/ssh"
+
+	configv2 "github.com/takomitkm/outboundall/internal/configv2"
 )
 
 const (
@@ -125,12 +132,13 @@ func buildPlan(dataDir, token string, reuse, reserve bool) (Plan, error) {
 		return Plan{}, errors.New("installer: no free SSHD port in range")
 	}
 	exe, _ := os.Executable()
+	configPath := filepath.Join(dataDir, "config-v2.json")
+	registryPath := filepath.Join(dataDir, "enroll-v2.json")
 	p := Plan{
 		DataDir: dataDir, Port: port,
 		NodeName:  fmt.Sprintf("A-%s", filepath.Base(dataDir)),
 		TokenHash: tokenHash(token),
-		Command: fmt.Sprintf(`OutboundAll.exe v2 node run --config "%s" --registry "%s"`,
-			filepath.Join(dataDir, "config-v2.json"), filepath.Join(dataDir, "authorize-v3.json")),
+		Command:   BuildAutostartCommandWithSSHD(exe, configPath, registryPath, "").Command,
 		Autostart: true, ReuseState: reuseState, Exe: exe,
 	}
 	return p, nil
@@ -160,8 +168,23 @@ func ApplyWithOptions(p Plan, opts ApplyOptions) (Result, error) {
 			return Result{}, err
 		}
 	}
-	cfg := fmt.Sprintf(`{"config_version":2,"data_dir":%q,"node":{"transport":{"node_identity":%q}}}`, p.DataDir, p.NodeName)
-	if err := os.WriteFile(filepath.Join(p.DataDir, "config-v2.json"), []byte(cfg), 0o600); err != nil {
+	cfg := configv2.Defaults(p.DataDir)
+	cfg.Node.Name = p.NodeName
+	cfg.Node.Mode = "temporary"
+	cfg.Node.Tailnet.ControlURL = p.TailnetControlURL
+	cfg.Node.Tailnet.Hostname = p.NodeName
+	cfg.Node.SSHD.Listen = fmt.Sprintf("127.0.0.1:%d", p.Port)
+	cfg.Node.Transport.NodeIdentity = p.NodeName
+	cfg.Node.Transport.RequirePathDecision = false
+	if err := configv2.Save(filepath.Join(p.DataDir, "config-v2.json"), cfg); err != nil {
+		return Result{}, fmt.Errorf("installer: write config: %w", err)
+	}
+	enrollPath := filepath.Join(p.DataDir, "enroll-v2.json")
+	enrollBody := []byte(`{"config_version":2,"min_peer_capability_version":152,"nodes":{},"peers":{}}`)
+	if err := writeInstallerFile(enrollPath, enrollBody); err != nil {
+		return Result{}, err
+	}
+	if err := ensureSSHArtifacts(p.DataDir); err != nil {
 		return Result{}, err
 	}
 	if err := os.WriteFile(filepath.Join(p.DataDir, "enroll.token.sha256"), []byte(p.TokenHash+"\n"), 0o600); err != nil {
@@ -182,12 +205,70 @@ func ApplyWithOptions(p Plan, opts ApplyOptions) (Result, error) {
 				return Result{Ready: false}, err
 			}
 		}
-		spec := BuildAutostartCommand(p.Exe, filepath.Join(p.DataDir, "config-v2.json"), filepath.Join(p.DataDir, "authorize-v3.json"))
+		spec := BuildAutostartCommandWithSSHD(p.Exe, filepath.Join(p.DataDir, "config-v2.json"), filepath.Join(p.DataDir, "enroll-v2.json"), p.SSHDExe)
 		if err := InstallAutostart(spec, setter); err != nil {
 			return Result{Ready: false}, err
 		}
 	}
 	return Result{Ready: true}, nil
+}
+
+// ensureSSHArtifacts creates the Node host key and an empty authorized_keys
+// file when absent. Reinstall preserves existing identity and user keys.
+func ensureSSHArtifacts(dataDir string) error {
+	keysDir := filepath.Join(dataDir, "keys")
+	if err := os.MkdirAll(keysDir, 0o700); err != nil {
+		return fmt.Errorf("installer: keys dir: %w", err)
+	}
+	hostKey := filepath.Join(keysDir, "host_ed25519")
+	if _, err := os.Stat(hostKey); errors.Is(err, os.ErrNotExist) {
+		_, priv, gerr := ed25519.GenerateKey(rand.Reader)
+		if gerr != nil {
+			return fmt.Errorf("installer: generate host key: %w", gerr)
+		}
+		block, merr := ssh.MarshalPrivateKey(priv, "")
+		if merr != nil {
+			return fmt.Errorf("installer: marshal host key: %w", merr)
+		}
+		if err := writeInstallerFile(hostKey, pem.EncodeToMemory(block)); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return fmt.Errorf("installer: stat host key: %w", err)
+	}
+	authKeys := filepath.Join(keysDir, "authorized_keys")
+	if _, err := os.Stat(authKeys); errors.Is(err, os.ErrNotExist) {
+		if err := writeInstallerFile(authKeys, []byte{}); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return fmt.Errorf("installer: stat authorized_keys: %w", err)
+	}
+	return nil
+}
+
+func writeInstallerFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".installer-*")
+	if err != nil {
+		return fmt.Errorf("installer: temp %s: %w", path, err)
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("installer: write %s: %w", path, err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return fmt.Errorf("installer: chmod %s: %w", path, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("installer: close %s: %w", path, err)
+	}
+	if err := os.Rename(name, path); err != nil {
+		return fmt.Errorf("installer: install %s: %w", path, err)
+	}
+	return nil
 }
 
 // Rollback removes only the artifacts created by this plan. It never deletes

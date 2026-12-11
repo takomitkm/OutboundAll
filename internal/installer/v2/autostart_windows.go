@@ -5,6 +5,7 @@ package installer
 import (
 	"fmt"
 	"os/exec"
+	"strings"
 )
 
 func platformAutostartSetter() (AutostartSetter, error) {
@@ -13,9 +14,13 @@ func platformAutostartSetter() (AutostartSetter, error) {
 
 func runRegAdd(name, command string) error {
 	// Must be exactly one idempotent value; reg add /f replaces existing.
-	return exec.Command("reg", "add",
+	out, err := exec.Command("reg", "add",
 		`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
-		"/v", name, "/t", "REG_SZ", "/d", command, "/f").Run()
+		"/v", name, "/t", "REG_SZ", "/d", command, "/f").CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("reg add: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func readRegValue(name string) (string, bool, error) {

@@ -17,7 +17,17 @@ type AutostartSpec struct {
 // BuildAutostartCommand renders the v2-only command. It must never contain
 // the legacy v1 reverse tunnel flags or require admin rights.
 func BuildAutostartCommand(exe, configPath, registryPath string) AutostartSpec {
+	return BuildAutostartCommandWithSSHD(exe, configPath, registryPath, "")
+}
+
+// BuildAutostartCommandWithSSHD adds an explicit portable sshd path. System
+// OpenSSH may not provide the PQ-only KEX list; the node must use the same
+// sshd binary after logon that the install verification used.
+func BuildAutostartCommandWithSSHD(exe, configPath, registryPath, sshdPath string) AutostartSpec {
 	cmd := fmt.Sprintf(`"%s" v2 node run --config "%s" --registry "%s"`, exe, configPath, registryPath)
+	if strings.TrimSpace(sshdPath) != "" {
+		cmd += fmt.Sprintf(` --sshd "%s"`, sshdPath)
+	}
 	return AutostartSpec{Name: V2AutostartName, Command: cmd}
 }
 

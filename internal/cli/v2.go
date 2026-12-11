@@ -63,6 +63,8 @@ func v2Usage() error {
 	fmt.Print(`OutboundAll v2 (tailnet/bridge) -- additive namespace; v1 commands unchanged
 
   OutboundAll v2 node run [--config FILE] [--registry FILE] [--sshd PATH] [--allow-users USER]
+  OutboundAll v2 node install --token TOKEN --data-dir DIR --tailnet-control-url URL
+       [--enroll --control-url CONTROL_API_URL] [--no-autostart?]
   OutboundAll v2 controller list   [--registry FILE]
   OutboundAll v2 controller pin    [--pubkey-file FILE] [--pubkey LINE] [--known-hosts FILE] <machine>
   OutboundAll v2 controller status [--probe] [--ssh PATH] [machine...]
@@ -85,6 +87,8 @@ func v2Usage() error {
        --headscale-url URL --tls-cert FILE --tls-key FILE --api-key-file FILE
   OutboundAll v2 control serve --listen ADDR --store FILE --headscale-url URL
        --api-key-env ENV --tls-cert FILE --tls-key FILE
+  OutboundAll v2 release sign --url URL --payload FILE --key FILE --expires RFC3339
+  OutboundAll v2 release verify-manifest --manifest FILE --trusted-signer HEX
   OutboundAll v2 release verify --manifest FILE --payload FILE --trusted-signer HEX
 
 v2 anchors live in machines-v2.json (default: <controller data dir>/machines-v2.json).

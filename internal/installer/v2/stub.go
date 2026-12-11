@@ -13,15 +13,17 @@ type Bootstrap struct {
 }
 
 type Plan struct {
-	DataDir    string
-	Port       int
-	NodeName   string
-	TokenHash  string
-	Command    string
-	Autostart  bool
-	ReuseState bool
-	Exe        string
-	AuthKeyEnv string // name of the env var carrying the key, never the key itself
+	DataDir           string
+	Port              int
+	NodeName          string
+	TokenHash         string
+	Command           string
+	Autostart         bool
+	ReuseState        bool
+	Exe               string
+	AuthKeyEnv        string // name of the env var carrying the key, never the key itself
+	TailnetControlURL string // tsnet control URL written into config-v2.json
+	SSHDExe           string // optional portable OpenSSH sshd (system sshd may lack PQ KEX)
 }
 
 type Result struct {

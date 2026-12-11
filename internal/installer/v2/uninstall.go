@@ -16,7 +16,7 @@ func RemoveNodeFiles(dataDir string, reset bool) error {
 		return os.RemoveAll(dataDir)
 	}
 	entries := []string{
-		"config-v2.json", "authorize-v3.json", "enroll.token.sha256",
+		"config-v2.json", "authorize-v3.json", "enroll-v2.json", "enroll.token.sha256",
 		"logs", "state",
 	}
 	for _, name := range entries {

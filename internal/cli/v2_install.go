@@ -21,6 +21,8 @@ func runV2NodeInstall(args []string) error {
 	dryRun := fs.Bool("dry-run", false, "print plan only; do not write files")
 	reuse := fs.Bool("reuse", true, "reuse existing tsnet state and host key")
 	controlURL := fs.String("control-url", "", "HTTPS Control API base URL for automatic enrollment")
+	tailnetControlURL := fs.String("tailnet-control-url", "", "tsnet/Headscale HTTPS control URL written into the Node config")
+	sshdPath := fs.String("sshd", "", "portable OpenSSH sshd path (system sshd may lack PQ KEX)")
 	enroll := fs.Bool("enroll", false, "exchange the one-time token for a short-lived PreAuthKey before installing")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -31,6 +33,9 @@ func runV2NodeInstall(args []string) error {
 	if *dataDir == "" {
 		*dataDir = platform.DataDir("node")
 	}
+	if *tailnetControlURL == "" {
+		return fmt.Errorf("%w: --tailnet-control-url is required", errs.ErrUsage)
+	}
 	build := installer.BuildPlan
 	if *dryRun {
 		// A dry-run is a preview: it must not reserve the port or create dirs.
@@ -40,6 +45,8 @@ func runV2NodeInstall(args []string) error {
 	if err != nil {
 		return err
 	}
+	plan.TailnetControlURL = *tailnetControlURL
+	plan.SSHDExe = *sshdPath
 	if *enroll || *controlURL != "" {
 		if *controlURL == "" {
 			return fmt.Errorf("%w: --control-url is required with --enroll", errs.ErrUsage)
@@ -65,7 +72,10 @@ func runV2NodeInstall(args []string) error {
 	}
 	res, err := installer.ApplyWithOptions(plan, installer.ApplyOptions{
 		Verify: func() error {
-			if err := launchDetachedNode(startV2NodeDetached, filepath.Join(plan.DataDir, "config-v2.json"), filepath.Join(plan.DataDir, "authorize-v3.json"), plan.AuthKeyEnv, preAuthKey(plan)); err != nil {
+			start := func(cfgPath, registryPath, authKeyEnv, preAuthKey string) error {
+				return startV2NodeDetachedWithSSHD(cfgPath, registryPath, authKeyEnv, preAuthKey, plan.SSHDExe)
+			}
+			if err := launchDetachedNode(start, filepath.Join(plan.DataDir, "config-v2.json"), filepath.Join(plan.DataDir, "enroll-v2.json"), plan.AuthKeyEnv, preAuthKey(plan)); err != nil {
 				return err
 			}
 			return waitIPCReady(plan.DataDir, 15*time.Second)
@@ -86,11 +96,19 @@ func runV2NodeInstall(args []string) error {
 // startV2NodeDetached starts the Node in the background with no console
 // window. It uses the current user's data dir and does not require admin.
 func startV2NodeDetached(cfgPath, registryPath string, authKeyEnv, preAuthKey string) error {
+	return startV2NodeDetachedWithSSHD(cfgPath, registryPath, authKeyEnv, preAuthKey, "")
+}
+
+func startV2NodeDetachedWithSSHD(cfgPath, registryPath, authKeyEnv, preAuthKey, sshdPath string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, "v2", "node", "run", "--config", cfgPath, "--registry", registryPath)
+	args := []string{"v2", "node", "run", "--config", cfgPath, "--registry", registryPath}
+	if sshdPath != "" {
+		args = append(args, "--sshd", sshdPath)
+	}
+	cmd := exec.Command(exe, args...)
 	// The one-time enrollment key reaches tsnet only through the child's
 	// environment. It is never placed in argv, config, logs, or the plan.
 	if authKeyEnv != "" && preAuthKey != "" {

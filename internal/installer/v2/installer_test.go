@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	configv2 "github.com/takomitkm/outboundall/internal/configv2"
 )
 
 func TestVerifyBootstrapRejectsWrongHash(t *testing.T) {
@@ -79,6 +81,7 @@ func TestApplyRollsBackOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.TailnetControlURL = "https://headscale.example.com"
 	p.Autostart = true
 	res, err := Apply(p)
 	if err == nil {
@@ -144,6 +147,7 @@ func TestApplyWithVerifierAndAutostartSucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.TailnetControlURL = "https://headscale.example.com"
 	called := 0
 	res, err := ApplyWithOptions(p, ApplyOptions{
 		Verify: func() error { return nil },
@@ -169,6 +173,7 @@ func TestApplyWithVerifierFailureNeverReportsReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.TailnetControlURL = "https://headscale.example.com"
 	res, err := ApplyWithOptions(p, ApplyOptions{Verify: func() error { return errors.New("ipc not ready") }})
 	if err == nil || res.Ready {
 		t.Fatalf("verifier failure not reported: res=%+v err=%v", res, err)
@@ -258,5 +263,120 @@ func TestAllocatePortSurfacesMkdirFailure(t *testing.T) {
 	}
 	if _, err := AllocatePort(dir, nil); err == nil {
 		t.Fatal("AllocatePort ignored MkdirAll failure")
+	}
+}
+
+func TestApplyWritesValidConfigForInstall(t *testing.T) {
+	dir := t.TempDir()
+	p, err := BuildPlan(dir, "token", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.TailnetControlURL = "https://headscale.example.com"
+	res, err := ApplyWithOptions(p, ApplyOptions{
+		Verify: func() error { return nil },
+		Autostart: func(name, command string) error {
+			if name != V2AutostartName || !strings.Contains(command, "v2 node run") {
+				t.Fatalf("bad autostart: %s %s", name, command)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !res.Ready {
+		t.Fatal("apply not ready")
+	}
+	cfg, err := configv2.Load(filepath.Join(p.DataDir, "config-v2.json"))
+	if err != nil {
+		t.Fatalf("installed config is invalid: %v", err)
+	}
+	if cfg.Node.Mode != "temporary" || cfg.Node.Tailnet.ControlURL != p.TailnetControlURL {
+		t.Fatalf("installed config: %+v", cfg.Node)
+	}
+	if cfg.Node.SSHD.Listen != fmt.Sprintf("127.0.0.1:%d", p.Port) {
+		t.Fatalf("sshd listen=%q want port %d", cfg.Node.SSHD.Listen, p.Port)
+	}
+	if cfg.Node.Name != p.NodeName || cfg.Node.Transport.NodeIdentity != p.NodeName {
+		t.Fatalf("node identity mismatch: %+v", cfg.Node)
+	}
+}
+
+func TestApplyCreatesSSHArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	p, err := BuildPlan(dir, "token", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.TailnetControlURL = "https://headscale.example.com"
+	if _, err := ApplyWithOptions(p, ApplyOptions{
+		Verify:    func() error { return nil },
+		Autostart: func(string, string) error { return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hostKey := filepath.Join(p.DataDir, "keys", "host_ed25519")
+	key1, err := os.ReadFile(hostKey)
+	if err != nil {
+		t.Fatalf("host key missing: %v", err)
+	}
+	if !strings.Contains(string(key1), "OPENSSH PRIVATE KEY") {
+		t.Fatal("host key is not OpenSSH format")
+	}
+	auth, err := os.ReadFile(filepath.Join(p.DataDir, "keys", "authorized_keys"))
+	if err != nil {
+		t.Fatalf("authorized_keys missing: %v", err)
+	}
+	if len(auth) != 0 {
+		t.Fatalf("authorized_keys should start empty: %q", auth)
+	}
+	// Reinstall must preserve the host key.
+	if _, err := ApplyWithOptions(p, ApplyOptions{
+		Verify:    func() error { return nil },
+		Autostart: func(string, string) error { return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key2, err := os.ReadFile(hostKey)
+	if err != nil || string(key1) != string(key2) {
+		t.Fatal("host key was regenerated on reinstall")
+	}
+}
+
+func TestBuildAutostartCommandCarriesPortableSSHD(t *testing.T) {
+	spec := BuildAutostartCommandWithSSHD(`C:\app\OutboundAll.exe`, `C:\data\config.json`, `C:\data\registry.json`, `C:\OpenSSH\sshd.exe`)
+	if err := ValidateAutostartSpec(spec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(spec.Command, `--sshd "C:\OpenSSH\sshd.exe"`) {
+		t.Fatalf("autostart missing portable sshd: %s", spec.Command)
+	}
+}
+
+func TestApplyWritesEnrollRegistryAndAutostartUsesIt(t *testing.T) {
+	dir := t.TempDir()
+	p, err := BuildPlan(dir, "token", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.TailnetControlURL = "https://headscale.example.com"
+	var command string
+	if _, err := ApplyWithOptions(p, ApplyOptions{
+		Verify:    func() error { return nil },
+		Autostart: func(_, c string) error { command = c; return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	enrollPath := filepath.Join(p.DataDir, "enroll-v2.json")
+	raw, err := os.ReadFile(enrollPath)
+	if err != nil {
+		t.Fatalf("enroll-v2.json missing: %v", err)
+	}
+	if !strings.Contains(string(raw), `"config_version":2`) {
+		t.Fatalf("enroll registry invalid: %s", raw)
+	}
+	if !strings.Contains(command, "enroll-v2.json") || strings.Contains(command, "authorize-v3.json") {
+		t.Fatalf("autostart uses the wrong registry: %s", command)
 	}
 }

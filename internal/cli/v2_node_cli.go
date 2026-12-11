@@ -134,7 +134,7 @@ func runV2NodeStart(args []string) error {
 	if _, err := os.Stat(cfgPath); err != nil {
 		return fmt.Errorf("%w: v2 node start requires a config at %s; run `v2 node install` first", errs.ErrGeneric, cfgPath)
 	}
-	registryPath := filepath.Join(dir, "authorize-v3.json")
+	registryPath := filepath.Join(dir, "enroll-v2.json")
 	if err := startV2NodeDetached(cfgPath, registryPath, "", ""); err != nil {
 		return err
 	}
