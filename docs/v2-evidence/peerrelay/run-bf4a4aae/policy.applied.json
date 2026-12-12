@@ -1,0 +1,11 @@
+{
+  "tagOwners": {
+    "tag:peer-relay":        ["pr@"],
+    "tag:peer-relay-client": ["pr@"]
+  },
+  "grants": [
+    { "src": ["tag:peer-relay-client"], "dst": ["tag:peer-relay"], "ip": ["*"], "app": { "tailscale.com/cap/relay": [] } },
+    { "src": ["tag:peer-relay"],        "dst": ["tag:peer-relay"], "ip": ["*"], "app": { "tailscale.com/cap/relay": [] } }
+  ]
+}
+
