@@ -303,14 +303,16 @@ jobs:
           llvm-objcopy --version | head -1
           llvm-dwarfdump --version | head -1
           python --version
-      - name: GDB explicitly loads detached PE DWARF
+      - name: GDB explicitly loads detached PE DWARF (native amd64)
         shell: bash
         run: |
           set -euo pipefail
+          # MinGW GDB on x86_64 Windows reads pe-x86-64 only; pe-aarch64
+          # decoding is covered by the gdb-multiarch cross-check job.
           python scripts/validate-symbols.py dist \
             --gdb gdb \
-            --target windows/amd64 --target windows/arm64
-          echo "DEBUGGER VERIFICATION: windows/amd64 + windows/arm64 GDB explicit-load PASS"
+            --target windows/amd64
+          echo "NATIVE DEBUGGER VERIFICATION: windows/amd64 GDB explicit-load PASS (arm64: see debugger-windows-cross)"
       - name: native Windows executable smoke tests
         shell: pwsh
         run: |

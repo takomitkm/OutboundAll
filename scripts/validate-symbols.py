@@ -117,7 +117,7 @@ class CmdResult:
     def output(self) -> str:
         return self.stdout + self.stderr
 
-    def summary(self, limit: int = 400) -> str:
+    def summary(self, limit: int = 1600) -> str:
         bits = [f"argv={self.args!r}", f"rc={self.returncode}"]
         if self.timed_out:
             bits.append("timeout=180s")
@@ -663,8 +663,7 @@ def main(dist: Path, tools: Tools, *, debugger: bool = True,
         for line in FAIL:
             print("  FAIL:", line)
         print(f"\nSYMBOL VALIDATION FAILED ({len(FAIL)} failure(s))")
-        return 1
-    print("ALL MANDATORY SYMBOL CHECKS PASSED")
+        return 1    print("ALL MANDATORY SYMBOL CHECKS PASSED")
     if not debugger:
         print("NOTE: --static-only was used; debugger loading was NOT verified.")
     return 0
