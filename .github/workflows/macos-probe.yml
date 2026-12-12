@@ -1,5 +1,5 @@
-name: macos-llvm-probe14
-# TEMPORARY diagnostic: source file/line resolution with new dSYM.
+name: macos-llvm-probe15
+# TEMPORARY diagnostic: C dSYM vs Go dSYM line-table behavior.
 on:
   workflow_dispatch:
   push:
@@ -21,26 +21,29 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: source line
+      - name: compare
         run: |
           set -x
           cd "$GITHUB_WORKSPACE"
-          mkdir -p /tmp/p14
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p14/Unbound ./cmd/OutboundAll
-          python3 scripts/macho_debugcopy.py /tmp/p14/Unbound /tmp/p14/Unbound.debug
-          echo "=== dwarf line info ==="
-          llvm-dwarfdump --debug-line /tmp/p14/Unbound.debug 2>&1 | grep -m 5 "main.go"
-          echo "=== lldb source list ==="
+          mkdir -p /tmp/p15
+          echo 'int main(void){return 0;}' > /tmp/p15/t.c
+          clang -g -o /tmp/p15/t /tmp/p15/t.c
+          dsymutil /tmp/p15/t -o /tmp/p15/t.dSYM
+          echo "=== C real dSYM ==="
           lldb --batch --no-lldbinit \
-            -o "target create /tmp/p14/Unbound" \
-            -o "target symbols add /tmp/p14/Unbound.debug" \
-            -o "source list -n main.main" \
-            -o "image lookup -n main.main" \
-            -o "breakpoint set --name main.main" 2>&1 || echo "SRC_RC=$?"
-          echo "=== lldb address lookup ==="
-          ADDR=$(lldb --batch --no-lldbinit -o "target create /tmp/p14/Unbound" -o "target symbols add /tmp/p14/Unbound.debug" -o "image lookup -n main.main" 2>/dev/null | sed -n 's/.*\[0x\([0-9a-f]*\)\].*/\1/p' | head -1)
-          echo "ADDR=0x$ADDR"
+            -o "target create /tmp/p15/t" \
+            -o "target symbols add /tmp/p15/t.dSYM" \
+            -o "image lookup -n main -v" \
+            -o "source list -n main" 2>&1 | head -30
+          echo "=== Go custom dSYM ==="
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p15/u ./cmd/OutboundAll
+          python3 scripts/macho_debugcopy.py /tmp/p15/u /tmp/p15/u.debug
           lldb --batch --no-lldbinit \
-            -o "target create /tmp/p14/Unbound" \
-            -o "target symbols add /tmp/p14/Unbound.debug" \
-            -o "image lookup -a 0x$ADDR -v" 2>&1 || echo "ADDR_RC=$?"
+            -o "target create /tmp/p15/u" \
+            -o "target symbols add /tmp/p15/u.debug" \
+            -o "image lookup -n main.main -v" \
+            -o "source list -n main.main" 2>&1 | head -30
+          echo "=== section flags ==="
+          llvm-readobj --sections /tmp/p15/u.debug | grep -A 10 "Name: __debug_line" | head -20
+          echo "=== real C dSYM section flags ==="
+          llvm-readobj --sections /tmp/p15/t.dSYM/Contents/Resources/DWARF/t | grep -A 10 "Name: __debug_line" | head -20
