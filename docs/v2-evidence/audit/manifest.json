@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "label": "audit-at-25d4634",
+  "generated_at": "2026-12-12T03:16:54.886618+00:00",
+  "repository": {
+    "local_path": "S:\\apps\\llm\\agentwork\\dialhome",
+    "github": "https://github.com/takomitkm/OutboundAll",
+    "branch": "v2",
+    "head_sha": "25d4634dccb539742ed4e121b019c7f710c20993",
+    "tracked_working_tree_clean": true,
+    "tracked_changes": [],
+    "untracked_entry_count": 19
+  },
+  "environment": {
+    "os": "Windows",
+    "os_version": "10.0.26300",
+    "os_release": "11",
+    "architecture": "AMD64",
+    "python": "3.13.17",
+    "go": null,
+    "java": "java version \"1.8.0_513\""
+  },
+  "environment_classification": {
+    "unit": "host Python / Go toolchain; no external services",
+    "integration": "local in-process fakes; not a real target environment",
+    "vm_or_container": "not_run_by_this_script",
+    "production": "not_run_by_this_script"
+  },
+  "suites": [
+    {
+      "name": "go-test-all",
+      "kind": "unit",
+      "environment_class": "local-go-toolchain",
+      "test_command": "go test ./... -count=1",
+      "invoked_as": "wsl -d Ubuntu -e go test ./... -count=1",
+      "exit_status": 0,
+      "duration_ms": 9208,
+      "started_at": "2026-12-12T03:16:38.389388+00:00",
+      "artifact": "docs/v2-evidence/audit/logs/go-test-all.log",
+      "artifact_sha256": "87715be4ce5b40519df4b34d3f308f36496ce428d6c0e01291dba84e38fb77b7",
+      "status": "passed",
+      "failure_kind": null
+    },
+    {
+      "name": "go-vet-all",
+      "kind": "static-analysis",
+      "environment_class": "local-go-toolchain",
+      "test_command": "go vet ./...",
+      "invoked_as": "wsl -d Ubuntu -e go vet ./...",
+      "exit_status": 0,
+      "duration_ms": 7111,
+      "started_at": "2026-12-12T03:16:47.599887+00:00",
+      "artifact": "docs/v2-evidence/audit/logs/go-vet-all.log",
+      "artifact_sha256": "5a625d1f4ddbef89d63a8daf4124af3d43ba2e0428489f6ad62ec516deab5711",
+      "status": "passed",
+      "failure_kind": null
+    },
+    {
+      "name": "phase11-docs-gate",
+      "kind": "static-analysis",
+      "environment_class": "python3",
+      "test_command": "'C:\\Users\\takomi\\AppData\\Local\\Programs\\Python\\Python313\\python.exe' scripts/check_phase11_docs.py",
+      "invoked_as": "'C:\\Users\\takomi\\AppData\\Local\\Programs\\Python\\Python313\\python.exe' scripts/check_phase11_docs.py",
+      "exit_status": 0,
+      "duration_ms": 66,
+      "started_at": "2026-12-12T03:16:54.748161+00:00",
+      "artifact": "docs/v2-evidence/audit/logs/phase11-docs-gate.log",
+      "artifact_sha256": "903d483eaac4c64dcc9d2c86db028e1d2a6260b3c78b550938df0d9b3d0aca18",
+      "status": "passed",
+      "failure_kind": null
+    }
+  ],
+  "evidence_policy": {
+    "ci_green_is_not_sufficient": true,
+    "simulated_or_vm_never_counts_as_production": true,
+    "blocked_items": "see docs/V2_ACCEPTANCE_EXCEPTIONS.md"
+  }
+}

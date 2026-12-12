@@ -1,0 +1,38 @@
+$ wsl -d Ubuntu -e go test ./... -count=1
+exit=0
+--- stdout ---
+?   	github.com/takomitkm/outboundall/cmd/OutboundAll	[no test files]
+ok  	github.com/takomitkm/outboundall/cmd/v2node	0.259s
+ok  	github.com/takomitkm/outboundall/internal/authorize/v3	0.009s
+ok  	github.com/takomitkm/outboundall/internal/bridge/v2	3.083s
+ok  	github.com/takomitkm/outboundall/internal/cli	0.889s
+ok  	github.com/takomitkm/outboundall/internal/config	0.007s
+ok  	github.com/takomitkm/outboundall/internal/config/v2	0.015s
+ok  	github.com/takomitkm/outboundall/internal/configv2	0.013s
+ok  	github.com/takomitkm/outboundall/internal/control/v2	1.029s
+ok  	github.com/takomitkm/outboundall/internal/controller	0.056s
+ok  	github.com/takomitkm/outboundall/internal/controller/v2	0.726s
+ok  	github.com/takomitkm/outboundall/internal/crypto	0.012s
+ok  	github.com/takomitkm/outboundall/internal/delay	0.288s
+ok  	github.com/takomitkm/outboundall/internal/enroll/v2	0.022s
+?   	github.com/takomitkm/outboundall/internal/errs	[no test files]
+?   	github.com/takomitkm/outboundall/internal/identity	[no test files]
+ok  	github.com/takomitkm/outboundall/internal/identity/v2	0.016s
+ok  	github.com/takomitkm/outboundall/internal/installer/v2	0.785s
+ok  	github.com/takomitkm/outboundall/internal/lockfile	0.013s
+ok  	github.com/takomitkm/outboundall/internal/logging	0.016s
+ok  	github.com/takomitkm/outboundall/internal/node/v2	0.819s
+ok  	github.com/takomitkm/outboundall/internal/node/v2/ipc	0.009s
+ok  	github.com/takomitkm/outboundall/internal/nodebuild	0.010s
+ok  	github.com/takomitkm/outboundall/internal/openssh	0.023s
+?   	github.com/takomitkm/outboundall/internal/platform	[no test files]
+ok  	github.com/takomitkm/outboundall/internal/relay	0.017s
+ok  	github.com/takomitkm/outboundall/internal/revoke	0.012s
+ok  	github.com/takomitkm/outboundall/internal/sshca	0.009s
+ok  	github.com/takomitkm/outboundall/internal/sshpolicy/v2	0.009s
+ok  	github.com/takomitkm/outboundall/internal/supervisor	0.011s
+ok  	github.com/takomitkm/outboundall/internal/tailnet/v2	0.842s
+ok  	github.com/takomitkm/outboundall/internal/transport/v2	0.014s
+ok  	github.com/takomitkm/outboundall/internal/transport/v2/control	0.027s
+ok  	github.com/takomitkm/outboundall/internal/transport/v2/probes	0.286s
+--- stderr ---

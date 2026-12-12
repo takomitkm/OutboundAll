@@ -1,0 +1,4 @@
+$ wsl -d Ubuntu -e go vet ./...
+exit=0
+--- stdout ---
+--- stderr ---

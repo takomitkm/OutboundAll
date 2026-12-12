@@ -1,0 +1,5 @@
+    zz_audit_idle_probe_test.go:53: AUDIT_IDLE idleMs=0 observed=2.999679461s err=read tcp 127.0.0.1:44971->127.0.0.1:45100: i/o timeout
+    zz_audit_idle_probe_test.go:53: AUDIT_IDLE idleMs=400 observed=100.668705ms err=EOF
+    zz_audit_idle_probe_test.go:53: AUDIT_IDLE idleMs=2000 observed=501.151857ms err=EOF
+--- PASS: TestAuditIdleProbe (3.70s)
+PASS

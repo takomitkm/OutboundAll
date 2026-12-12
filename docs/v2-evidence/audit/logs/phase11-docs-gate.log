@@ -1,0 +1,5 @@
+$ 'C:\Users\takomi\AppData\Local\Programs\Python\Python313\python.exe' scripts/check_phase11_docs.py
+exit=0
+--- stdout ---
+DOCS CHECK: PASS (10 existing + 3 new documents)
+--- stderr ---
