@@ -1,5 +1,5 @@
-name: macos-llvm-probe7
-# TEMPORARY diagnostic: test new dSYM builder on an unstripped Go Mach-O.
+name: macos-llvm-probe8
+# TEMPORARY diagnostic: module specs + --uuid lookup with new builder.
 on:
   workflow_dispatch:
   push:
@@ -21,22 +21,22 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: build unstripped Go exe + dSYM builder + LLDB
+      - name: probe
         run: |
           set -x
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-X main.version=probe -X main.commit=probe" -o /tmp/Unbound-darwin-arm64 ./cmd/OutboundAll
-          echo "BUILD_RC=$?"
-          python3 "$GITHUB_WORKSPACE/scripts/macho_debugcopy.py" /tmp/Unbound-darwin-arm64 /tmp/new.debug; echo "BUILDER_RC=$?"
-          llvm-readobj --file-headers /tmp/new.debug | head -22
-          llvm-dwarfdump --uuid /tmp/Unbound-darwin-arm64
-          llvm-dwarfdump --uuid /tmp/new.debug
-          echo "=== LLDB direct add ==="
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/Unbound ./cmd/OutboundAll
+          python3 "$GITHUB_WORKSPACE/scripts/macho_debugcopy.py" /tmp/Unbound /tmp/new.debug
+          U=$(llvm-dwarfdump --uuid /tmp/Unbound | sed -n 's/^UUID: \([0-9A-F-]*\).*/\1/p')
+          echo "U=[$U]"
           lldb --batch --no-lldbinit \
-            -o "target create /tmp/Unbound-darwin-arm64" \
-            -o "target symbols add /tmp/new.debug" \
+            -o "target create /tmp/Unbound" \
+            -o "script print('MOD', lldb.debugger.GetSelectedTarget().GetModuleAtIndex(0).GetUUIDString())" \
+            -o "script print('EXE', lldb.SBModuleSpecList.GetModuleSpecifications('/tmp/Unbound'))" \
+            -o "script print('DBG', lldb.SBModuleSpecList.GetModuleSpecifications('/tmp/new.debug'))" \
+            -o "target symbols add --uuid $U" \
             -o "image lookup -n main.main" \
-            -o "breakpoint set --name main.main" 2>&1 || echo "NEW_LLDB_RC=$?"
-          echo "=== automatic dSYM discovery ==="
-          mkdir -p /tmp/Unbound-darwin-arm64.dSYM/Contents/Resources/DWARF
-          cp /tmp/new.debug /tmp/Unbound-darwin-arm64.dSYM/Contents/Resources/DWARF/Unbound-darwin-arm64
-          lldb --batch --no-lldbinit -o "target create /tmp/Unbound-darwin-arm64" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "NEW_AUTO_RC=$?"
+            -o "breakpoint set --name main.main" 2>&1 || echo "UUID_LOOKUP_RC=$?"
+          echo "=== add via target symbols add -s ==="
+          mkdir -p /tmp/Unbound.dSYM/Contents/Resources/DWARF
+          cp /tmp/new.debug /tmp/Unbound.dSYM/Contents/Resources/DWARF/Unbound
+          lldb --batch --no-lldbinit -o "target create /tmp/Unbound" -o "target symbols add -s /tmp/Unbound" -o "image lookup -n main.main" 2>&1 || echo "SHLIB_RC=$?"
