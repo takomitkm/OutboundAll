@@ -208,6 +208,9 @@ jobs:
       - name: normalize git line endings
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
       - uses: actions/download-artifact@v4
         with:
           name: OutboundAll-dist
@@ -239,6 +242,9 @@ jobs:
       - name: normalize git line endings
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
       - uses: actions/download-artifact@v4
         with:
           name: OutboundAll-dist
@@ -272,6 +278,9 @@ jobs:
       - name: normalize git line endings
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
       - uses: actions/download-artifact@v4
         with:
           name: OutboundAll-dist
@@ -282,6 +291,9 @@ jobs:
           set -euo pipefail
           # windows-latest ships MSYS2; install MinGW GDB and LLVM for PE DWARF.
           C:/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-x86_64-gdb mingw-w64-x86_64-llvm
+          # GITHUB_PATH only affects LATER steps; also extend PATH now so the
+          # version checks in this step see the just-installed MSYS2 tools.
+          export PATH="/c/msys64/mingw64/bin:$PATH"
           echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
           for tool in gdb llvm-objcopy llvm-objdump llvm-readobj llvm-nm llvm-dwarfdump python; do
             command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing $tool"; exit 1; }
@@ -354,6 +366,9 @@ jobs:
     needs: build-matrix
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
       - uses: actions/download-artifact@v4
         with:
           name: OutboundAll-dist

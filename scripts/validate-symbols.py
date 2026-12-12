@@ -457,10 +457,12 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
     if lldb is None:
         return
     # Batch mode with one -o per command; no stdin, no interactive state.
+    # Use absolute paths: the extracted debug file lives in a temp dir and
+    # `dist/` is relative to the runner workspace, not to LLDB's cwd.
     r = tools.runner((
         lldb, "--batch", "--no-lldbinit",
-        "-o", f"target create {exe}",
-        "-o", f"target symbols add {dbg}",
+        "-o", f"target create {exe.absolute()}",
+        "-o", f"target symbols add {dbg.absolute()}",
         "-o", "image lookup -n main.main",
         "-o", "breakpoint set --name main.main",
     ), cwd=str(exe.parent))
