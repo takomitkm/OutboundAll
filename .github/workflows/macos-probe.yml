@@ -8,64 +8,46 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   probe:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: download dist artifact from authoritative run
+      - name: download dist artifact
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh api repos/${{ github.repository }}/actions/runs/49033110912/artifacts \
-            --jq '.artifacts[] | select(.name=="OutboundAll-dist") | .id' > /tmp/aid
-          gh api "repos/${{ github.repository }}/actions/artifacts/$(cat /tmp/aid)/zip" > /tmp/dist.zip
+          aid=$(gh api repos/${{ github.repository }}/actions/runs/49033110912/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-dist") | .id')
+          gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" > /tmp/dist.zip
           mkdir -p dist && cd dist && unzip -q /tmp/dist.zip
-          ls -l OutboundAll-darwin-*
-      - name: install llvm
-        run: |
-          brew install llvm
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: probe LLDB and Mach-O format
+      - name: probe LLDB variants
         run: |
           set -x
           cd dist
-          unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe-arm64
-          unzip -o symbols/OutboundAll-debug-symbols-darwin-amd64.zip -d probe-amd64
-          D=probe-arm64/OutboundAll-darwin-arm64.debug
-          E=OutboundAll-darwin-arm64
-          echo "=== file ==="; file "$E" "$D"
-          echo "=== uuid ==="; llvm-dwarfdump --uuid "$E"; llvm-dwarfdump --uuid "$D"
-          echo "=== readobj exe ==="; llvm-readobj --file-headers "$E" | head -30
-          echo "=== readobj dbg ==="; llvm-readobj --file-headers "$D" | head -30
-          echo "=== lldb direct add ==="
+          unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe-arm64 >/dev/null
+          E="$PWD/OutboundAll-darwin-arm64"
+          D="$PWD/probe-arm64/OutboundAll-darwin-arm64.debug"
+          U=$(llvm-dwarfdump --uuid "$E" | awk '{print $2}')
+          echo "UUID=$U"
+          echo "=== forced uuid ==="
           lldb --batch --no-lldbinit \
-            -o "target create $PWD/$E" \
-            -o "image list" \
-            -o "target symbols add $PWD/$D" \
+            -o "target create $E" \
+            -o "target symbols add --uuid $U $D" \
             -o "image lookup -n main.main" \
-            -o "breakpoint set --name main.main" 2>&1 || echo "LLDB_DIRECT_RC=$?"
-          echo "=== lldb bundle add ==="
-          mkdir -p "$E.dSYM/Contents/Resources/DWARF"
-          cp "$D" "$E.dSYM/Contents/Resources/DWARF/$E"
-          cat > "$E.dSYM/Contents/Info.plist" <<'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>CFBundleIdentifier</key><string>com.apple.xcode.dsym.OutboundAll</string>
-            <key>CFBundleName</key><string>OutboundAll</string>
-            <key>CFBundlePackageType</key><string>dSYM</string>
-          </dict></plist>
-          PLIST
+            -o "breakpoint set --name main.main" 2>&1 || echo "FORCED_UUID_RC=$?"
+          echo "=== log objfile ==="
           lldb --batch --no-lldbinit \
-            -o "target create $PWD/$E" \
-            -o "target symbols add $PWD/$E.dSYM" \
+            -o "log enable lldb objfile -f /tmp/obj.log" \
+            -o "log enable lldb modules -f /tmp/mod.log" \
+            -o "target create $E" \
+            -o "target symbols add $D" 2>&1 || echo "LOG_RC=$?"
+          echo "--- obj.log ---"; cat /tmp/obj.log 2>/dev/null | head -60
+          echo "--- mod.log ---"; cat /tmp/mod.log 2>/dev/null | head -60
+          echo "=== add-symbol-file variant ==="
+          lldb --batch --no-lldbinit \
+            -o "target create $E" \
+            -o "add-dsym $D" \
             -o "image lookup -n main.main" \
-            -o "breakpoint set --name main.main" 2>&1 || echo "LLDB_BUNDLE_RC=$?"
-          echo "=== lldb automatic dsym discovery ==="
-          lldb --batch --no-lldbinit \
-            -o "target create $PWD/$E" \
-            -o "image lookup -n main.main" 2>&1 || echo "LLDB_AUTO_RC=$?"
+            -o "breakpoint set --name main.main" 2>&1 || echo "ADD_DSYM_RC=$?"
