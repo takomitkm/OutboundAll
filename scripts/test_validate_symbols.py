@@ -249,6 +249,23 @@ class ValidatorTests(unittest.TestCase):
             a = tuple(argv)
             path = str(a[-1]) if a else ""
             lower = path.lower()
+            if "--file-headers" in a:
+                is_dbg = "debug" in lower
+                cpu = "arm64" if "arm64" in lower else "x86_64"
+                return make_cmd(a, stdout=(
+                    "Arch: " + cpu + "\nFileType: "
+                    + ("DWARFSymbol" if is_dbg else "Executable") + "\n"
+                ))
+            if "--sections" in a:
+                if "linux" in lower:
+                    if "debug" in lower:
+                        return make_cmd(a, stdout="Section: .debug_info\nSection: .debug_line\n")
+                    return make_cmd(a, stdout="Section: .gnu_debuglink\nSection: .gopclntab\n")
+                if "darwin" in lower:
+                    if "debug" in lower:
+                        return make_cmd(a, stdout="Section: __debug_info\n")
+                    return make_cmd(a, stdout="Section: __gopclntab\n")
+                return make_cmd(a, stdout="Section: .debug_info\n")
             if a and "gdb" in a[0]:
                 # Windows validator runs a positive then a negative GDB call.
                 # The negative call has no `symbol-file` argument.

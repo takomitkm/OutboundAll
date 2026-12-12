@@ -378,32 +378,60 @@ def check_elf(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, debugger: 
     info(f"{tag}: GDB verified detached DWARF, main.main -> {EXPECTED_SOURCE}")
 
 
-def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -> None:
-    """Mach-O static checks plus optional native LLDB validation."""
+def macho_sections(tools: Tools, path: Path, tag: str, what: str) -> str:
+    """Section listing for Mach-O that works on Linux and macOS.
+
+    Prefer llvm-readobj (format library, no disassembler needed); fall back to
+    llvm-objdump -h. A failed mandatory command is a hard FAIL.
+    """
+    readobj = tools.resolve("llvm-readobj")
+    if readobj:
+        r = tools.runner((readobj, "--sections", str(path)))
+        if require_zero(tag, f"{what} section listing", r):
+            return r.stdout
+        return ""
     od = require_tool(tools, "objdump", "llvm-objdump", tag)
     if od is None:
-        return
-    for label, path in (("shipping Mach-O", exe), ("detached Mach-O", dbg)):
-        r = tools.runner((od, "-f", str(path)))
-        if not require_zero(tag, f"{label} file-header probe", r):
-            continue
-        hdr = r.stdout
-        # llvm-objdump -f prints `EXECUTE` / `DSYM` (not MH_EXECUTE/MH_DSYM);
-        # accept either spelling for version tolerance.
-        if not any(x in hdr for x in ("MH_EXECUTE", "EXECUTE")) and label == "shipping Mach-O":
-            fail(f"{tag}: shipping file is not Mach-O MH_EXECUTE: {hdr[:200]!r}")
-        if not any(x in hdr for x in ("MH_DSYM", "DSYM")) and label == "detached Mach-O":
-            fail(f"{tag}: detached file is not Mach-O MH_DSYM: {hdr[:200]!r}")
-        want_cpu = "x86_64" if tag.endswith("amd64") else "arm64"
-        if want_cpu not in hdr:
-            fail(f"{tag}: {label} architecture mismatch (expected {want_cpu}): {hdr[:200]!r}")
+        return ""
+    r = tools.runner((od, "-h", str(path)))
+    if not require_zero(tag, f"{what} section listing", r):
+        return ""
+    return r.stdout
 
-    s = sections_of(tools, exe, tag, "shipping Mach-O")
+
+def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -> None:
+    """Mach-O static checks plus optional native LLDB validation."""
+    # `llvm-objdump -f` is unreliable for Mach-O on Linux (Ubuntu's build
+    # lacks the Mach-O disassembler and exits 1 even though it prints the
+    # format line). `llvm-readobj --file-headers` works everywhere.
+    readobj = tools.resolve("llvm-readobj")
+    if readobj is None:
+        warn(f"{tag}: llvm-readobj unavailable; falling back to llvm-objdump header probe")
+    for label, path in (("shipping Mach-O", exe), ("detached Mach-O", dbg)):
+        hdr = ""
+        if readobj:
+            r = tools.runner((readobj, "--file-headers", str(path)))
+            if require_zero(tag, f"{label} file-header probe", r):
+                hdr = r.stdout
+                if label == "shipping Mach-O" and "FileType: Executable" not in hdr:
+                    fail(f"{tag}: shipping file is not Mach-O MH_EXECUTE: {hdr[:300]!r}")
+                if label == "detached Mach-O" and "FileType: DWARFSymbol" not in hdr:
+                    fail(f"{tag}: detached file is not Mach-O MH_DSYM: {hdr[:300]!r}")
+        else:
+            r = tools.runner((tools.objdump, "-f", str(path)))
+            hdr = r.stdout
+            if "mach-o" not in hdr:
+                fail(f"{tag}: {label} is not Mach-O: {r.output[:200]!r}")
+        want_cpu = "x86_64" if tag.endswith("amd64") else "arm64"
+        if hdr and want_cpu not in hdr:
+            fail(f"{tag}: {label} architecture mismatch (expected {want_cpu}): {hdr[:300]!r}")
+
+    s = macho_sections(tools, exe, tag, "shipping Mach-O")
     if "__debug_info" in s or "__zdebug_info" in s:
         fail(f"{tag}: shipping Mach-O still contains detached DWARF sections")
     if "__gopclntab" not in s:
         fail(f"{tag}: Go runtime __gopclntab missing from stripped Mach-O")
-    d = sections_of(tools, dbg, tag, "detached Mach-O")
+    d = macho_sections(tools, dbg, tag, "detached Mach-O")
     if "__debug_info" not in d and "__zdebug_info" not in d:
         fail(f"{tag}: detached Mach-O file has no DWARF sections")
     if "__text" in d:

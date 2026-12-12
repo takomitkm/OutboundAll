@@ -89,7 +89,7 @@ jobs:
           go version
           python3 --version
           # Missing tooling is a hard failure; never silently skip validation.
-          for tool in objcopy llvm-objcopy llvm-objdump llvm-nm llvm-dwarfdump gdb-multiarch go python3; do
+          for tool in objcopy llvm-objcopy llvm-objdump llvm-readobj llvm-nm llvm-dwarfdump gdb-multiarch go python3; do
             command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing required tool: $tool"; exit 1; }
           done
 

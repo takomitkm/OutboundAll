@@ -134,7 +134,7 @@ jobs:
             done
           fi
           # Missing validation tooling is a hard failure, not a silent skip.
-          for tool in objcopy llvm-objcopy llvm-objdump llvm-nm llvm-dwarfdump gdb-multiarch go python3; do
+          for tool in objcopy llvm-objcopy llvm-objdump llvm-readobj llvm-nm llvm-dwarfdump gdb-multiarch go python3; do
             command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing required tool: $tool"; exit 1; }
           done
           echo "--- validation tool versions ---"
@@ -217,7 +217,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq binutils llvm gdb-multiarch
-          for tool in llvm-objdump llvm-dwarfdump gdb-multiarch python3; do
+          for tool in llvm-objdump llvm-readobj llvm-dwarfdump gdb-multiarch python3; do
             command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing $tool"; exit 1; }
           done
           gdb-multiarch --version | head -1
@@ -248,7 +248,7 @@ jobs:
           set -euo pipefail
           brew install llvm
           LLVM_BIN="$(brew --prefix llvm)/bin"
-          for tool in llvm-objdump llvm-dwarfdump lldb; do
+          for tool in llvm-objdump llvm-readobj llvm-dwarfdump lldb; do
             { command -v "$tool" || [ -x "$LLVM_BIN/$tool" ]; } \
               || { echo "::error::missing $tool"; exit 1; }
           done
@@ -283,7 +283,7 @@ jobs:
           # windows-latest ships MSYS2; install MinGW GDB and LLVM for PE DWARF.
           C:/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-x86_64-gdb mingw-w64-x86_64-llvm
           echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
-          for tool in gdb llvm-objcopy llvm-objdump llvm-nm llvm-dwarfdump python; do
+          for tool in gdb llvm-objcopy llvm-objdump llvm-readobj llvm-nm llvm-dwarfdump python; do
             command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing $tool"; exit 1; }
           done
           echo "--- Windows validation tool versions ---"
@@ -322,6 +322,34 @@ jobs:
             Write-Host "startup exit: $LASTEXITCODE"
             if ($LASTEXITCODE -eq 0) { throw "expected nonzero usage exit for bare startup" }
           }
+
+  debugger-windows-cross:
+    name: debugger GDB cross-check (windows amd64 + arm64 PE, gdb-multiarch)
+    runs-on: ubuntu-latest
+    needs: build-matrix
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OutboundAll-dist
+          path: dist
+      - name: install gdb-multiarch + LLVM
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq llvm gdb-multiarch
+          for tool in llvm-objcopy llvm-objdump llvm-readobj llvm-nm llvm-dwarfdump gdb-multiarch python3; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing $tool"; exit 1; }
+          done
+          gdb-multiarch --version | head -1
+          llvm-objdump --version | head -1
+      - name: GDB explicit-load proof for both PE targets (cross)
+        run: |
+          set -euo pipefail
+          python3 scripts/validate-symbols.py dist \
+            --gdb gdb-multiarch \
+            --target windows/amd64 --target windows/arm64
+          echo "CROSS DEBUGGER VERIFICATION: windows/amd64 + windows/arm64 PE GDB explicit-load PASS"
 
   release-staging-test:
     name: non-publishing release asset staging verification
