@@ -172,3 +172,20 @@ Moving native Windows stripping to the build toolchain (a Go linker feature
 that emits PE debug data separately without a post-link rewrite) would be
 required to remove the Windows limitation. As of the pinned Go 1.27.4
 toolchain, no such supported mode is used by this repository.
+
+## Before/after evidence (measured from a real matrix build)
+
+Sizes are from a CI matrix build of commit `85dfcc2f`, published as the
+`OutboundAll-symbol-evidence` artifact. "Detached debug size" is the uncompressed
+size of the `.debug` file inside the symbol ZIP.
+
+| Target | Executable size | Detached debug size | EXE retains debug info | Debugger verification | Runtime verification |
+|---|---:|---:|---|---|---|
+| windows/amd64 | 35,121,152 B | 13,105,254 B | yes (not stripped) | GDB explicit `symbol-file` load | yes (native CI smoke) |
+| windows/arm64 | 45,128,192 B | 24,952,320 B | yes (not stripped) | GDB explicit `symbol-file` load | no (amd64 runner) |
+| linux/amd64 | 24,033,048 B | 10,902,824 B | no (stripped) | GDB loads detached DWARF | yes (CI smoke) |
+| linux/arm64 | 22,205,784 B | 10,368,104 B | no (stripped) | GDB loads detached DWARF | no (cross build) |
+| darwin/amd64 | 23,876,356 B | 28,120,648 B | no (stripped) | LLDB loads detached Mach-O | no (build only) |
+| darwin/arm64 | 22,226,048 B | 28,260,072 B | no (stripped) | LLDB loads detached Mach-O | no (build only) |
+
+Regenerate this table with `python3 scripts/emit-symbol-evidence.py dist`.
