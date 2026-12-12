@@ -1,5 +1,5 @@
-name: macos-llvm-probe
-# TEMPORARY diagnostic workflow for detached Mach-O LLDB loading.
+name: macos-llvm-probe2
+# TEMPORARY diagnostic workflow: compare custom MH_DSYM with real dsymutil output.
 on:
   workflow_dispatch:
   push:
@@ -22,32 +22,33 @@ jobs:
           aid=$(gh api repos/${{ github.repository }}/actions/runs/49033110912/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-dist") | .id')
           gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" > /tmp/dist.zip
           mkdir -p dist && cd dist && unzip -q /tmp/dist.zip
-      - name: probe LLDB variants
+      - name: install llvm
+        run: |
+          brew install llvm
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+      - name: compare real dSYM and custom file
         run: |
           set -x
           cd dist
           unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe-arm64 >/dev/null
           E="$PWD/OutboundAll-darwin-arm64"
           D="$PWD/probe-arm64/OutboundAll-darwin-arm64.debug"
-          U=$(llvm-dwarfdump --uuid "$E" | awk '{print $2}')
-          echo "UUID=$U"
-          echo "=== forced uuid ==="
-          lldb --batch --no-lldbinit \
-            -o "target create $E" \
-            -o "target symbols add --uuid $U $D" \
-            -o "image lookup -n main.main" \
-            -o "breakpoint set --name main.main" 2>&1 || echo "FORCED_UUID_RC=$?"
-          echo "=== log objfile ==="
-          lldb --batch --no-lldbinit \
-            -o "log enable lldb objfile -f /tmp/obj.log" \
-            -o "log enable lldb modules -f /tmp/mod.log" \
-            -o "target create $E" \
-            -o "target symbols add $D" 2>&1 || echo "LOG_RC=$?"
-          echo "--- obj.log ---"; cat /tmp/obj.log 2>/dev/null | head -60
-          echo "--- mod.log ---"; cat /tmp/mod.log 2>/dev/null | head -60
-          echo "=== add-symbol-file variant ==="
-          lldb --batch --no-lldbinit \
-            -o "target create $E" \
-            -o "add-dsym $D" \
-            -o "image lookup -n main.main" \
-            -o "breakpoint set --name main.main" 2>&1 || echo "ADD_DSYM_RC=$?"
+          echo "=== lldb can open custom file as target? ==="
+          lldb --batch --no-lldbinit -o "target create $D" -o "image list" 2>&1 || echo "CREATE_CUSTOM_RC=$?"
+          echo "=== dsymutil on Go binary ==="
+          dsymutil "$E" -o /tmp/go.dSYM 2>&1; echo "DSYMUTIL_RC=$?"
+          ls -lR /tmp/go.dSYM 2>/dev/null | head -20
+          echo "=== real C dSYM structure ==="
+          printf 'int main(void){return 0;}\n' > /tmp/t.c
+          clang -g /tmp/t.c -o /tmp/t
+          dsymutil /tmp/t -o /tmp/t.dSYM 2>&1; echo "C_DSYMUTIL_RC=$?"
+          find /tmp/t.dSYM -type f | head
+          REAL=$(find /tmp/t.dSYM -path '*Resources/DWARF/*' -type f | head -1)
+          echo "REAL=$REAL"
+          llvm-readobj --file-headers "$REAL" | head -40
+          echo "=== real dSYM segment/sections ==="
+          llvm-readobj --sections "$REAL" | grep -E "Name:|Segment:|Offset:|Size:" | head -40
+          echo "=== custom segment/sections ==="
+          llvm-readobj --sections "$D" | grep -E "Name:|Segment:|Offset:|Size:" | head -40
+          echo "=== custom load commands raw ==="
+          llvm-objdump --macho --private-headers "$D" 2>/dev/null | head -60 || llvm-readobj --macho-segment "$D" 2>&1 | head -60
