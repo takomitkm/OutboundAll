@@ -1,5 +1,5 @@
-name: macos-llvm-probe10
-# TEMPORARY diagnostic: basename matching variants for LLDB symbol attach.
+name: macos-llvm-probe11
+# TEMPORARY diagnostic: DWARF payload and address mapping.
 on:
   workflow_dispatch:
   push:
@@ -21,18 +21,22 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: basename variants
+      - name: dwarf payload
         run: |
           set -x
           cd "$GITHUB_WORKSPACE"
-          mkdir -p /tmp/aa /tmp/bb /tmp/cc
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/aa/Unbound ./cmd/OutboundAll
-          python3 scripts/macho_debugcopy.py /tmp/aa/Unbound /tmp/aa/Unbound.dbg
-          cp /tmp/aa/Unbound.dbg /tmp/bb/Unbound
-          cp /tmp/aa/Unbound.dbg /tmp/cc/Unbound.debug
-          echo "=== A: debug basename == exe basename (different dir) ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/aa/Unbound" -o "target symbols add /tmp/bb/Unbound" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "A_RC=$?"
-          echo "=== B: dot-debug same dir ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/aa/Unbound" -o "target symbols add /tmp/cc/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "B_RC=$?"
-          echo "=== C: target create on debug file, lookup ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/aa/Unbound.dbg" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "C_RC=$?"
+          mkdir -p /tmp/p11
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -compressdwarf=false -o /tmp/p11/Unbound ./cmd/OutboundAll
+          python3 scripts/macho_debugcopy.py /tmp/p11/Unbound /tmp/p11/Unbound.debug
+          echo "=== original exe dwarf lookup ==="
+          llvm-dwarfdump --lookup main.main /tmp/p11/Unbound 2>&1 | head -20
+          echo "=== debug file dwarf lookup ==="
+          llvm-dwarfdump --lookup main.main /tmp/p11/Unbound.debug 2>&1 | head -20
+          echo "=== debug file debug_info name matches ==="
+          llvm-dwarfdump --debug-info /tmp/p11/Unbound.debug 2>&1 | grep -c "main.main" || true
+          echo "=== lldb target create debug + lookup ==="
+          lldb --batch --no-lldbinit -o "target create /tmp/p11/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "C_RC=$?"
+          echo "=== lldb target create exe + lookup (no symbols expected) ==="
+          lldb --batch --no-lldbinit -o "target create /tmp/p11/Unbound" -o "image lookup -n main.main" 2>&1 || echo "E_RC=$?"
+          echo "=== sections in debug file ==="
+          llvm-readobj --sections /tmp/p11/Unbound.debug | grep -E "Name: __debug|Name: __text|Segment:|Offset:|Size:" | head -50
