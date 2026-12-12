@@ -63,7 +63,34 @@ func runV2NodeStatus(args []string) error {
 	fmt.Printf("SSH-KEX          = %s\n", st.PQSSHKEX)
 	fmt.Printf("POLICY-SYNC      = %s\n", valueOr(st.LastPolicySync, "never"))
 	fmt.Printf("LAST-ERROR       = %s\n", valueOr(st.LastError, "none"))
+	printPeerRelay(st)
 	return nil
+}
+
+// printPeerRelay renders the relay-server state and per-peer paths. The path
+// values come from Tailscale runtime diagnostics, not from ping success.
+func printPeerRelay(st ipc.NodeStatus) {
+	state := "disabled"
+	if st.PeerRelayConfigured != 0 {
+		if st.PeerRelayRunning {
+			state = "running"
+		} else {
+			state = "configured (server not bound)"
+		}
+	}
+	fmt.Printf("PEER-RELAY       = %s port=%d sessions=%d\n", state, st.PeerRelayConfigured, st.PeerRelaySessions)
+	if len(st.PeerPaths) == 0 {
+		fmt.Println("PEER-PATHS       = (none observed)")
+		return
+	}
+	fmt.Println("PEER-PATHS:")
+	for _, p := range st.PeerPaths {
+		via := p.Via
+		if p.Path == "peer-relay" {
+			via = p.Relay
+		}
+		fmt.Printf("  %-32s path=%-10s via=%s\n", p.Peer, p.Path, valueOr(via, "-"))
+	}
 }
 
 func runV2NodeLogs(args []string) error {
@@ -188,6 +215,25 @@ func formatNodeStatus(st ipc.NodeStatus) string {
 	}
 	for _, f := range fields {
 		fmt.Fprintf(&b, "%-16s = %s\n", f.label, f.value)
+	}
+	relayState := "disabled"
+	if st.PeerRelayConfigured != 0 {
+		if st.PeerRelayRunning {
+			relayState = "running"
+		} else {
+			relayState = "configured (server not bound)"
+		}
+	}
+	fmt.Fprintf(&b, "%-16s = %s port=%d sessions=%d\n", "PEER-RELAY", relayState, st.PeerRelayConfigured, st.PeerRelaySessions)
+	if len(st.PeerPaths) > 0 {
+		b.WriteString("PEER-PATHS:\n")
+		for _, p := range st.PeerPaths {
+			via := p.Via
+			if p.Path == "peer-relay" {
+				via = p.Relay
+			}
+			fmt.Fprintf(&b, "  %-32s path=%-10s via=%s\n", p.Peer, p.Path, valueOr(via, "-"))
+		}
 	}
 	return b.String()
 }

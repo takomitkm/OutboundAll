@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os/user"
+	"sort"
 	"time"
 
 	authv3 "github.com/takomitkm/outboundall/internal/authorize/v3"
 	"github.com/takomitkm/outboundall/internal/node/v2/ipc"
 	"github.com/takomitkm/outboundall/internal/revoke"
+	v2tailnet "github.com/takomitkm/outboundall/internal/tailnet/v2"
 )
 
 // IPCBackend adapts the live Node Runtime to the protected control IPC.
@@ -75,6 +77,8 @@ func (b *IPCBackend) Status() ipc.NodeStatus {
 			st.TailnetReady = ps.BackendState != ""
 			st.TailnetIPs = append([]string(nil), ps.IPs...)
 		}
+		st.PeerRelayConfigured = r.cfg.Config.Node.Tailnet.PeerRelayPort
+		populatePeerRelayDiagnostics(prov, &st)
 	}
 	if r.cfg.HybridSink != nil {
 		both, evidence, _ := r.cfg.HybridSink.Snapshot()
@@ -196,3 +200,30 @@ func countUniqueUsers(peerIDs []string, reg *authv3.Registry) int {
 }
 
 func contextBackground() context.Context { return context.Background() }
+
+// populatePeerRelayDiagnostics fills the relay-server and peer-path fields from
+// Tailscale runtime diagnostics. It never fails the status call: a temporarily
+// unavailable diagnostic leaves the fields at their zero values.
+func populatePeerRelayDiagnostics(prov *v2tailnet.Provider, st *ipc.NodeStatus) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	if relay, err := prov.RelayServerSessions(ctx); err == nil && relay != nil {
+		st.PeerRelayRunning = relay.UDPPort != nil
+		if relay.UDPPort != nil {
+			st.PeerRelayUDPPort = *relay.UDPPort
+		}
+		st.PeerRelaySessions = len(relay.Sessions)
+	}
+
+	if paths, err := prov.PeerPaths(ctx); err == nil {
+		for nodeKey, ps := range paths {
+			pp := ipc.PeerPath{Peer: nodeKey, Path: string(ps.Type), Via: ps.Endpoint}
+			if ps.Type == v2tailnet.PathPeerRelay {
+				pp.Relay = ps.PeerRelay
+			}
+			st.PeerPaths = append(st.PeerPaths, pp)
+		}
+		sort.Slice(st.PeerPaths, func(i, j int) bool { return st.PeerPaths[i].Peer < st.PeerPaths[j].Peer })
+	}
+}

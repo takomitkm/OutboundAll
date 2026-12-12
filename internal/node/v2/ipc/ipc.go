@@ -65,6 +65,24 @@ type NodeStatus struct {
 	PQSSHKEX            string   `json:"pq_ssh_kex,omitempty"`
 	LastPolicySync      string   `json:"last_policy_sync,omitempty"`
 	LastError           string   `json:"last_error,omitempty"`
+
+	// Peer relay server state, read from Tailscale runtime diagnostics.
+	// PeerRelayConfigured is the configured UDP port (0 = disabled).
+	PeerRelayConfigured uint16 `json:"peer_relay_configured"`
+	PeerRelayRunning    bool   `json:"peer_relay_running"`
+	PeerRelayUDPPort    uint16 `json:"peer_relay_udp_port,omitempty"`
+	PeerRelaySessions   int    `json:"peer_relay_sessions"`
+	// PeerPaths reports the observed path to each peer: direct, peer-relay,
+	// derp, or none. Never inferred from ping success.
+	PeerPaths []PeerPath `json:"peer_paths,omitempty"`
+}
+
+// PeerPath is one peer's observed transport path, as reported by Tailscale.
+type PeerPath struct {
+	Peer  string `json:"peer"`
+	Path  string `json:"path"`            // direct | peer-relay | derp | none
+	Via   string `json:"via,omitempty"`   // direct endpoint, relay ip:port:vni, or DERP region
+	Relay string `json:"relay,omitempty"` // relay endpoint when Path is peer-relay
 }
 
 // Backend is what the IPC calls into. A real Node implements it; tests use a

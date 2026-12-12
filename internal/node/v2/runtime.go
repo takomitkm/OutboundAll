@@ -1,6 +1,8 @@
 // Package runtime implements the v2 Node lifecycle: config -> state dir ->
 // sshd (loopback-only, PQ KEX) -> health check -> tsnet -> bridge -> shutdown
-// with rollback on any failure. It never touches system network or services.
+// with rollback on any failure. It never touches system network config or
+// services. The only host socket it may open is the opt-in native Tailscale
+// Peer Relay server (peer_relay_port); the SSH listener stays loopback-only.
 package runtime
 
 import (

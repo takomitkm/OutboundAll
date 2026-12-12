@@ -2,8 +2,13 @@
 //
 // One Node process owns one tsnet.Server. The provider keeps Tailscale
 // identity material in an isolated, protected state directory and exposes
-// only the minimum status needed by the bridge. It never configures system
-// networking (no TUN/routes/DNS/service/host listeners).
+// only the minimum status needed by the bridge. It does not configure system
+// networking (no TUN, routes, DNS, or system services). By default it opens no
+// host listeners either; the sole exception is the opt-in native Peer Relay
+// server (peer_relay_port), which binds a host UDP socket so peers can reach
+// it. The SSH service is never exposed by that socket: the relay forwards
+// end-to-end-encrypted WireGuard packets, and the bridge still authorizes
+// every tailnet connection before dialing the loopback sshd.
 package v2
 
 import (
@@ -119,21 +124,24 @@ func (p *Provider) Start(ctx context.Context, authKey string) error {
 	return nil
 }
 
-// configurePeerRelay opts this node into Tailscale's native Peer Relay server.
-// It only sets ipn.Prefs; Tailscale handles endpoint advertisement, discovery,
-// capability checks, relaying, and path selection. Direct UDP and DERP stay
-// enabled and keep their native priority.
+// configurePeerRelay makes the node's Peer Relay server state match the
+// config. It only sets ipn.Prefs; Tailscale handles endpoint advertisement,
+// discovery, capability checks, relaying, and path selection. Direct UDP and
+// DERP stay enabled and keep their native priority.
+//
+// Config is authoritative: a zero port always clears a previously persisted
+// relay preference (tsnet state survives restarts), so disabling the relay in
+// config actually disables it rather than leaving a stale pref enabled.
 func configurePeerRelay(ctx context.Context, s *tsnet.Server, tn *cfgv2.Tailnet) error {
-	port := tn.PeerRelayPort
-	if port == 0 {
-		return nil
-	}
 	lc, err := s.LocalClient()
 	if err != nil {
 		return fmt.Errorf("tailnet: peer relay local client: %w", err)
 	}
 	mp := &ipn.MaskedPrefs{RelayServerPortSet: true}
-	mp.Prefs.RelayServerPort = &port
+	if tn.PeerRelayPort != 0 {
+		port := tn.PeerRelayPort
+		mp.Prefs.RelayServerPort = &port
+	} // else RelayServerPort stays nil: RelayServerPortSet clears any stored pref.
 	if len(tn.PeerRelayStaticEndpoints) > 0 {
 		eps := make([]netip.AddrPort, 0, len(tn.PeerRelayStaticEndpoints))
 		for _, raw := range tn.PeerRelayStaticEndpoints {
@@ -145,9 +153,13 @@ func configurePeerRelay(ctx context.Context, s *tsnet.Server, tn *cfgv2.Tailnet)
 		}
 		mp.RelayServerStaticEndpointsSet = true
 		mp.Prefs.RelayServerStaticEndpoints = eps
+	} else if tn.PeerRelayPort == 0 {
+		// Disabling also clears any stale advertised endpoints.
+		mp.RelayServerStaticEndpointsSet = true
+		mp.Prefs.RelayServerStaticEndpoints = nil
 	}
 	if _, err := lc.EditPrefs(ctx, mp); err != nil {
-		return fmt.Errorf("tailnet: enable peer relay: %w", err)
+		return fmt.Errorf("tailnet: configure peer relay: %w", err)
 	}
 	return nil
 }
