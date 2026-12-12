@@ -1,0 +1,6 @@
+Server port: 40000
+Sessions count: 1
+
+VNI: 1
+  10.210.1.10:41641(d:356e81f7ca9cba40) --> 10.210.1.11:41642(d:ae26b61573d56eda), Packets: 7 Bytes: 868
+  10.210.1.11:41642(d:ae26b61573d56eda) --> 10.210.1.10:41641(d:356e81f7ca9cba40), Packets: 7 Bytes: 882

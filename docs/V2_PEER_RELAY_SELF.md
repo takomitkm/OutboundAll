@@ -26,17 +26,20 @@ v2 node install --token ... --tailnet-control-url ... --peer-relay-port 40000 \
 
 # Existing installation: update without re-enrollment or identity loss
 v2 node configure --peer-relay-port 40000 \
-  --peer-relay-static-endpoint 203.0.113.5:40000
-v2 node configure --restart                 # apply to a running Node now
-v2 node configure --peer-relay-port 0       # disable
-v2 node configure --clear-peer-relay-static-endpoints
+  --peer-relay-static-endpoint 203.0.113.5:40000 --restart
+v2 node configure --peer-relay-port 0 --restart    # disable
+v2 node configure --clear-peer-relay-static-endpoints --restart
+v2 node configure --restart-only              # restart without changing config
 ```
 
 - `configure` changes **only** the named fields; tsnet state, SSH host key,
   enrollment state, allowlist, PQ policy, and autostart are preserved.
-- Config is validated before the atomic write. With `--restart`, a failed
-  restart restores the previous config and reports the failure. Without it, a
-  running Node is explicitly told a restart is required (no implicit restart).
+- Config is validated before the atomic write. With `--restart`, stop must be
+  acknowledged and the old Node must actually exit before a new one starts;
+  on any start/readiness failure the previous config is restored atomically
+  with permissions/ACLs reapplied, the old Node is restarted and verified, and
+  both primary and rollback errors are reported. Without `--restart`, a running
+  Node is explicitly told a restart is required (no implicit restart).
 - Fresh installs default to `peer_relay_port = 0` (disabled).
 
 Canonical config fields (owned by `internal/configv2`, forwarded by
@@ -58,7 +61,7 @@ User-visible diagnostics (`v2 node status`, also in IPC `NodeStatus`):
 ```text
 PEER-RELAY       = running port=40000 sessions=1
 PEER-PATHS:
-  nodekey:...          path=peer-relay via=10.200.0.10:40000:vni:1
+  nodekey:...          path=peer-relay via=10.210.N.10:40000:vni:1
 ```
 
 Path values come from `ipnstate.PeerStatus` (`direct`, `peer-relay`, `derp`,
@@ -146,11 +149,18 @@ pinning, PQ-only KEX, and revocation are unchanged.
 ## Reproduce (tracked harness)
 
 ```bash
-scripts/e2e/peerrelay/fetch-deps.sh     # pins Tailscale 1.106.4, Headscale 0.29.8
-sudo scripts/e2e/peerrelay/setup.sh     # prereq checks; dedicated namespaces
-sudo scripts/e2e/peerrelay/accept.sh    # nonzero exit on any failed assertion
-sudo scripts/e2e/peerrelay/cleanup.sh
+scripts/e2e/peerrelay/fetch-deps.sh     # pins versions + SHA-256 verification
+sudo scripts/e2e/peerrelay/setup.sh     # unique RUN_ID, manifest, conflict checks
+sudo scripts/e2e/peerrelay/accept.sh    # nonzero exit on any failed assertion; self-cleans
+# Manual cleanup of a specific run (accept already cleans its own run):
+sudo PEERRELAY_RUN_ID=<run-id> scripts/e2e/peerrelay/cleanup.sh
 ```
+
+Every `setup.sh` gets a unique run ID; all namespaces, bridge, veths, state
+directories and PIDs are derived from it and recorded in a private ownership
+manifest. Cleanup removes only manifest-listed resources inside that run's
+directory; conflicting pre-existing resources or subnet routes fail setup before
+any host change. `accept.sh` archives evidence before cleaning its own run.
 
 The harness uses three netns (A/B/C) with the embedded DERP, enables A's native
 relay on UDP/40000, drops only the A↔B direct UDP tuple with `tc flower`, and
@@ -161,16 +171,27 @@ firewall rules, and has EXIT/INT/TERM cleanup traps.
 
 ## Evidence boundary
 
-- Namespace + `tc` simulation is **automated network-environment verification**,
-  not a real two-router Easy NAT + Hard NAT Internet test.
-- Unit tests are not E2E. Binding the UDP port alone is not proof of
-  relay-to-self; the harness requires both a runtime `PeerRelay` path and an
-  active native relay-server session.
-- The live tsnet provider test (`TestProviderPeerRelayLive`) is skipped unless
-  `OUTBOUNDALL_LIVE_HEADSCALE` / `OUTBOUNDALL_LIVE_AUTHKEY` are supplied; a skip
-  is not a passing live integration result.
-- SSH CA / host-key pinning / PQ KEX / revocation remain covered by the Go
-  integration tests; they are independent of the relay data path.
+Four distinct verification classes must not be conflated:
+
+1. **Native Tailscale CLI namespace E2E** (`scripts/e2e/peerrelay/`): standalone
+   `tailscaled` 1.106.4 in unique, owned netns. Proves Tailscale's native
+   relay-to-self path selection and Headscale grant behavior. It does **not**
+   prove the OutboundAll application path.
+2. **OutboundAll embedded tsnet Provider live test**
+   (`TestProviderPeerRelayLive`): real Headscale, real UDP socket verification,
+   and same-state-dir restart recovery of the configured relay. Skipped unless
+   `OUTBOUNDALL_LIVE_HEADSCALE` / `OUTBOUNDALL_LIVE_AUTHKEY` are supplied; a skip
+   is not a passing live result.
+3. **Full OutboundAll SSH application integration** (SSH User CA, host-key
+   pinning, PQ-only KEX, revocation): covered by Go integration tests and
+   unchanged by relay; not exercised by the namespace harness.
+4. **Real two-router Internet NAT test**: not run (no second public NAT host).
+
+Unit tests are not E2E. Binding the UDP port alone is not proof of
+relay-to-self; the harness requires both a runtime `PeerRelay` path and an
+active native relay-server session. Each harness run archives non-secret
+evidence (HEAD, versions, transitions, positive/negative relay sessions,
+cleanup result, exit status) under `docs/v2-evidence/peerrelay/<run-id>/`.
 
 ## Remaining outstanding
 

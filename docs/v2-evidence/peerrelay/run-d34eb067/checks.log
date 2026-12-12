@@ -1,0 +1,12 @@
+PASS: A direct P2P preferred (got direct)
+PASS: B peer-relay selected to A (got peer-relay)
+PASS: B A's relay server has an active session
+PASS: B session is with B (no third relay)
+PASS: C DERP final fallback (got derp)
+PASS: D relay restores from DERP (got peer-relay)
+PASS: D direct upgrades from relay (got direct)
+PASS: D relay returns after direct loss (got peer-relay)
+PASS: E unauthorized C has no relay path (got none)
+PASS: E authorized B session still present in A's relay
+PASS: E unauthorized C has no relay session on A
+PASS: E no broad autogroup:member grant
