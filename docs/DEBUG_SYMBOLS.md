@@ -107,10 +107,12 @@ lldb --batch --no-lldbinit \
 CI (`debugger-macos` job, `macos-latest`) runs the validator in debugger mode
 for **both** `darwin/amd64` and `darwin/arm64`: it checks file type
 (`MH_DSYM` / `DWARFSymbol`), CPU architecture, matching `LC_UUID`, real
-`__DWARF` sections with no `__text` data, LLDB's `symbol file … has been added
-to …` confirmation, `main.main` resolving to `cmd/OutboundAll/main.go`, and a
-usable breakpoint location. Runtime execution of macOS binaries is still
-**not** claimed.
+`__DWARF` sections with no text bytes, LLDB's `symbol file … has been added
+to …` confirmation, `main.main` resolution, and a usable breakpoint location.
+Go's `-trimpath` stores `DW_AT_comp_dir="."`, so `source list` cannot display
+`cmd/OutboundAll/main.go` unless `target.source-map` is configured; the
+DWARF line table itself is separately asserted via `llvm-dwarfdump`. Runtime
+execution of macOS binaries is **not** claimed.
 
 ### Windows PE — GDB, Go DWARF (NOT PDB), EXE is not stripped
 

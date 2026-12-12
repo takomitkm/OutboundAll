@@ -208,9 +208,11 @@ macOS Mach-O (LLDB):
         -o "breakpoint set --name main.main"
 
   CI asserts LLDB prints `symbol file ... has been added to ...`, resolves
-  `main.main` to cmd/OutboundAll/main.go, and creates a usable breakpoint
-  location. The shipped executable has its DWARF sections stripped; Go runtime
-  metadata (__gopclntab) is preserved.
+  `main.main`, and creates a usable breakpoint location. Because Go builds use
+  `-trimpath` (`DW_AT_comp_dir="."`), interactive `source list` needs
+  `settings set target.source-map <build-dir> <checkout-dir>`; the DWARF line
+  table still contains cmd/OutboundAll/main.go. The shipped executable has its
+  DWARF sections stripped; Go runtime metadata (__gopclntab) is preserved.
 TXT
 ;;
   esac
