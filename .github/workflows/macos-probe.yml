@@ -1,5 +1,5 @@
-name: macos-llvm-probe3
-# TEMPORARY diagnostic: forced-UUID symbol add and module spec internals.
+name: macos-llvm-probe4
+# TEMPORARY diagnostic: module specs via correct LLDB Python API.
 on:
   workflow_dispatch:
   push:
@@ -19,37 +19,40 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          aid=$(gh api repos/${{ github.repository }}/actions/runs/49033110912/artifacts --jq '.artifacts[].id' | head -0; gh api repos/${{ github.repository }}/actions/runs/49033110912/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-dist") | .id')
+          aid=$(gh api repos/${{ github.repository }}/actions/runs/49033110912/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-dist") | .id')
           gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" > /tmp/dist.zip
           mkdir -p dist && cd dist && unzip -q /tmp/dist.zip
       - name: install llvm
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: forced uuid + internals
+      - name: inspect specs
         run: |
           set -x
           cd dist
           unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe-arm64 >/dev/null
           E="$PWD/OutboundAll-darwin-arm64"
           D="$PWD/probe-arm64/OutboundAll-darwin-arm64.debug"
-          U=$(llvm-dwarfdump --uuid "$E" | sed -n 's/^UUID: \([0-9A-F-]*\).*/\1/p')
-          echo "COMPUTED_UUID=[$U]"
-          echo "=== forced uuid ==="
-          lldb --batch --no-lldbinit \
-            -o "target create $E" \
-            -o "target symbols add --uuid $U $D" \
-            -o "image lookup -n main.main" \
-            -o "breakpoint set --name main.main" 2>&1 || echo "FORCED_UUID_RC=$?"
-          echo "=== module uuid introspection ==="
-          lldb --batch --no-lldbinit \
-            -o "target create $E" \
-            -o "script t=lldb.debugger.GetSelectedTarget(); m=t.GetModuleAtIndex(0); print('MODUUID', m.GetUUID()); print('MODARCH', m.GetArchitecture())" \
-            -o "script import lldb; f=lldb.SBFileSpec('$D'); print('SPECS', lldb.SBModuleSpecList.GetModuleSpecifications(f))" 2>&1 || echo "INTROSPECT_RC=$?"
-          echo "=== target modules add ==="
-          lldb --batch --no-lldbinit \
-            -o "target create $E" \
-            -o "target modules add $D" \
-            -o "image lookup -n main.main" 2>&1 || echo "MODULES_ADD_RC=$?"
-          echo "=== real dSYM load commands (C) ==="
-          llvm-objdump --macho --private-headers /tmp/t.dSYM/Contents/Resources/DWARF/t 2>/dev/null | grep -E "cmd |cmdsize|segname|sectname" | head -40 || true
+          cat > /tmp/specs.py <<'PY'
+          import lldb, sys
+          e, d = sys.argv[1], sys.argv[2]
+          dbg = lldb.SBDebugger.Create()
+          t = dbg.CreateTarget(e)
+          m = t.GetModuleAtIndex(0)
+          print("MODUUID", m.GetUUIDString())
+          print("MODARCH", str(m.GetArchitecture()))
+          for label, p in (("EXE", e), ("DBG", d)):
+              specs = lldb.SBModuleSpecList.GetModuleSpecifications(p)
+              print(label, "COUNT", specs.GetSize())
+              for i in range(specs.GetSize()):
+                  s = specs.GetSpecAtIndex(i)
+                  print(label, i, "FILE", s.GetFileSpec().fullpath,
+                        "UUID", s.GetUUIDString(), "ARCH", str(s.GetArchitecture()))
+          PY
+          python3 /tmp/specs.py "$E" "$D" 2>&1 || echo "SPECS_PY_RC=$?"
+          echo "=== auto uuid lookup with bundle ==="
+          mkdir -p "$E.dSYM/Contents/Resources/DWARF"
+          cp "$D" "$E.dSYM/Contents/Resources/DWARF/$E"
+          lldb --batch --no-lldbinit -o "target create $E" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "AUTO_RC=$?"
+          echo "=== target symbols add --uuid (no path) ==="
+          lldb --batch --no-lldbinit -o "target create $E" -o "target symbols add --uuid" -o "image lookup -n main.main" 2>&1 || echo "UUID_ONLY_RC=$?"
