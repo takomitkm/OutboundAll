@@ -24,14 +24,15 @@ jobs:
       - name: basename variants
         run: |
           set -x
-          mkdir -p /tmp/aa && cd /tmp/aa
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/aa/Unbound /Users/runner/work/OutboundAll/OutboundAll/cmd/OutboundAll
-          python3 /Users/runner/work/OutboundAll/OutboundAll/scripts/macho_debugcopy.py /tmp/aa/Unbound /tmp/aa/Unbound.dbg
-          cp /tmp/aa/Unbound.dbg /tmp/aa/Unbound
-          cp /tmp/aa/Unbound.dbg /tmp/aa/Unbound.debug
-          echo "=== A: basename without extension ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/aa/Unbound" -o "target symbols add /tmp/aa/Unbound" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "A_RC=$?"
-          echo "=== B: dot-debug in same dir ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/aa/Unbound" -o "target symbols add /tmp/aa/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "B_RC=$?"
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p /tmp/aa /tmp/bb /tmp/cc
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/aa/Unbound ./cmd/OutboundAll
+          python3 scripts/macho_debugcopy.py /tmp/aa/Unbound /tmp/aa/Unbound.dbg
+          cp /tmp/aa/Unbound.dbg /tmp/bb/Unbound
+          cp /tmp/aa/Unbound.dbg /tmp/cc/Unbound.debug
+          echo "=== A: debug basename == exe basename (different dir) ==="
+          lldb --batch --no-lldbinit -o "target create /tmp/aa/Unbound" -o "target symbols add /tmp/bb/Unbound" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "A_RC=$?"
+          echo "=== B: dot-debug same dir ==="
+          lldb --batch --no-lldbinit -o "target create /tmp/aa/Unbound" -o "target symbols add /tmp/cc/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "B_RC=$?"
           echo "=== C: target create on debug file, lookup ==="
           lldb --batch --no-lldbinit -o "target create /tmp/aa/Unbound.dbg" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "C_RC=$?"
