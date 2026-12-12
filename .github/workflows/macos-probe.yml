@@ -1,5 +1,5 @@
-name: macos-llvm-probe11
-# TEMPORARY diagnostic: DWARF payload and address mapping.
+name: macos-llvm-probe12
+# TEMPORARY diagnostic: DWARF content + LLDB, uncompressed DWARF.
 on:
   workflow_dispatch:
   push:
@@ -21,22 +21,20 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: dwarf payload
+      - name: dwarf content
         run: |
           set -x
           cd "$GITHUB_WORKSPACE"
-          mkdir -p /tmp/p11
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -compressdwarf=false -o /tmp/p11/Unbound ./cmd/OutboundAll
-          python3 scripts/macho_debugcopy.py /tmp/p11/Unbound /tmp/p11/Unbound.debug
-          echo "=== original exe dwarf lookup ==="
-          llvm-dwarfdump --lookup main.main /tmp/p11/Unbound 2>&1 | head -20
-          echo "=== debug file dwarf lookup ==="
-          llvm-dwarfdump --lookup main.main /tmp/p11/Unbound.debug 2>&1 | head -20
-          echo "=== debug file debug_info name matches ==="
-          llvm-dwarfdump --debug-info /tmp/p11/Unbound.debug 2>&1 | grep -c "main.main" || true
+          mkdir -p /tmp/p12
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p12/Unbound ./cmd/OutboundAll
+          python3 scripts/macho_debugcopy.py /tmp/p12/Unbound /tmp/p12/Unbound.debug
+          echo "=== lookup in original exe ==="
+          llvm-dwarfdump --lookup main.main /tmp/p12/Unbound 2>&1 | head -12
+          echo "=== lookup in debug file ==="
+          llvm-dwarfdump --lookup main.main /tmp/p12/Unbound.debug 2>&1 | head -12
+          echo "=== count main.main in debug info ==="
+          llvm-dwarfdump --debug-info /tmp/p12/Unbound.debug 2>&1 | grep -c "main.main" || true
           echo "=== lldb target create debug + lookup ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/p11/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "C_RC=$?"
-          echo "=== lldb target create exe + lookup (no symbols expected) ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/p11/Unbound" -o "image lookup -n main.main" 2>&1 || echo "E_RC=$?"
-          echo "=== sections in debug file ==="
-          llvm-readobj --sections /tmp/p11/Unbound.debug | grep -E "Name: __debug|Name: __text|Segment:|Offset:|Size:" | head -50
+          lldb --batch --no-lldbinit -o "target create /tmp/p12/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "C_RC=$?"
+          echo "=== lldb target create exe + symbols add ==="
+          lldb --batch --no-lldbinit -o "target create /tmp/p12/Unbound" -o "target symbols add /tmp/p12/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "D_RC=$?"
