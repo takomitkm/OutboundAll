@@ -3,6 +3,20 @@
 Status: **Production NO-GO** (see the NO-GO list at the end). No security
 acceptance criterion was lowered to reach a GO.
 
+> **Independent evidence audit (2026-12-12, HEAD `25d4634`):** the audited
+> baseline and all evidence conclusions are recorded in
+> `docs/V2_EVIDENCE_AUDIT.md`; unclosable production items are itemized in
+> `docs/V2_ACCEPTANCE_EXCEPTIONS.md`. The audit found a **REGRESSION** in the
+> bridge idle-timeout path (`internal/bridge/v2/bridge.go:335-386`, reproduced
+> by `scripts/audit_idle_timeout_probe.sh`): with a nonzero idle timeout a
+> quiet session closes at `idle/4`, not at the configured timeout, and no
+> tracked test covers that path. This report retains the historical statuses
+> below but they must be read with that finding and the audit's evidence-tier
+> limits. Verification tiers: **Code Verified** (unit/integration/static),
+> **Environment Verified** (real OS/network/deployment; local VM/namespace
+> runs are a subclass), **Production Verified** (real credentials, HSM, public
+> DNS/CA, target hosts). A PASS in one tier is not a PASS in a higher tier.
+
 Status classes (task book §10.4):
 
 - **PASS** — real end-to-end evidence (host/process-level, not only unit).
@@ -17,7 +31,11 @@ Evidence references: `docs/V2_E2E_PHASE10_WINDOWS.md` (real single-Node run,
 teardown, 2026-12-11), `docs/V2_E2E_REMOTE_102_OUTAGE.md` (remote 102
 service outage + network partition, 2026-12-11),
 `formal/TLC-OutboundAllV2.log`, `docs/V2_TRANSPORT_LADDER_STATUS.md`, CI
-run 48640250035 (all jobs green), and the unit suites named below.
+run 48640250035 (all jobs green; historical), and the unit suites named below.
+At the audited HEAD `25d4634` the current CI run is
+[`48785040992`](https://github.com/takomitkm/OutboundAll/actions/runs/48785040992)
+(5/5 green); see `docs/V2_EVIDENCE_AUDIT.md` for evidence-tier boundaries and
+raw-log gaps.
 
 ## 1. Identity and authorization
 

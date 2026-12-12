@@ -1,4 +1,4 @@
-# V2 production handoff — remaining work (2026-12-11)
+# V2 production handoff — remaining work (2026-12-12 audit refresh)
 
 This is the **single entry point for resuming** the OutboundAll v2
 productionization line on branch `v2`. The active goal was paused by the user;
@@ -6,7 +6,16 @@ this file records exactly what is done, what is deliberately deferred, and what
 the next agent must do. It is based on `docs/V2_FINAL_ACCEPTANCE.md`, which
 remains **Production NO-GO**. No acceptance criterion was lowered.
 
-## Current baseline
+## Independent audit baseline (2026-12-12)
+
+- Audited HEAD: `25d4634dccb539742ed4e121b019c7f710c20993` (local `v2` = `origin/v2`, tracked tree clean). The older baseline below (`79677b8`, CI `48777899088`) is historical.
+- Audit results: `docs/V2_EVIDENCE_AUDIT.md`. Exceptions: `docs/V2_ACCEPTANCE_EXCEPTIONS.md`.
+- CI at audited HEAD: run `48785040992`, 5/5 jobs success.
+- Reproducible local evidence at HEAD: `scripts/collect_v2_evidence.py` → `docs/v2-evidence/audit/manifest.json` (`go test ./...`, `go vet ./...`, docs gate all PASS via WSL Go 1.27.4).
+- **New regression to fix before any future GO claim:** bridge idle timeout closes quiet sessions at `idle/4`, not the configured time (`internal/bridge/v2/bridge.go:335-386`; probe `scripts/audit_idle_timeout_probe.sh`, log `docs/v2-evidence/audit/logs/idle-timeout-probe.log`). All bridge tests set `IdleTimeoutMs=0` (`internal/bridge/v2/hardening_test.go:50`), so CI missed it. Fix requires a red/green test with nonzero idle and a fresh CI run; the evidence audit did not alter production code.
+- Evidence-quality task: many 2026-12-10/11 E2E raw logs are in gitignored `.tmp/` and are not reproducible from a clean clone. Archive selected raw logs into tracked `docs/v2-evidence/` with SHA-256 and HEAD metadata when available; never fabricate historical logs.
+
+## Historical baseline (2026-12-11, superseded above)
 
 - Branch: `v2`
 - HEAD at handoff: `79677b8`
