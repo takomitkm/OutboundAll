@@ -1,5 +1,5 @@
-name: macos-llvm-probe12
-# TEMPORARY diagnostic: DWARF content + LLDB, uncompressed DWARF.
+name: macos-llvm-probe13
+# TEMPORARY diagnostic: verbose lookup + amd64 verification with new builder.
 on:
   workflow_dispatch:
   push:
@@ -21,20 +21,19 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: dwarf content
+      - name: verbose + amd64
         run: |
           set -x
           cd "$GITHUB_WORKSPACE"
-          mkdir -p /tmp/p12
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p12/Unbound ./cmd/OutboundAll
-          python3 scripts/macho_debugcopy.py /tmp/p12/Unbound /tmp/p12/Unbound.debug
-          echo "=== lookup in original exe ==="
-          llvm-dwarfdump --lookup main.main /tmp/p12/Unbound 2>&1 | head -12
-          echo "=== lookup in debug file ==="
-          llvm-dwarfdump --lookup main.main /tmp/p12/Unbound.debug 2>&1 | head -12
-          echo "=== count main.main in debug info ==="
-          llvm-dwarfdump --debug-info /tmp/p12/Unbound.debug 2>&1 | grep -c "main.main" || true
-          echo "=== lldb target create debug + lookup ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/p12/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "C_RC=$?"
-          echo "=== lldb target create exe + symbols add ==="
-          lldb --batch --no-lldbinit -o "target create /tmp/p12/Unbound" -o "target symbols add /tmp/p12/Unbound.debug" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "D_RC=$?"
+          mkdir -p /tmp/p13
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p13/Unbound-$arch ./cmd/OutboundAll
+            python3 scripts/macho_debugcopy.py /tmp/p13/Unbound-$arch /tmp/p13/Unbound-$arch.debug
+            echo "=== $arch direct add + verbose lookup ==="
+            lldb --batch --no-lldbinit \
+              -o "target create /tmp/p13/Unbound-$arch" \
+              -o "target symbols add /tmp/p13/Unbound-$arch.debug" \
+              -o "image lookup -n main.main" \
+              -o "image lookup -n main.main -v" \
+              -o "breakpoint set --name main.main" 2>&1 || echo "${arch}_RC=$?"
+          done
