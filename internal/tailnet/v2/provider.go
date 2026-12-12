@@ -142,6 +142,9 @@ func configurePeerRelay(ctx context.Context, s *tsnet.Server, tn *cfgv2.Tailnet)
 		port := tn.PeerRelayPort
 		mp.Prefs.RelayServerPort = &port
 	} // else RelayServerPort stays nil: RelayServerPortSet clears any stored pref.
+	// Static endpoints are always set from config: an empty list clears any
+	// persisted endpoints, whether the relay is enabled or disabled.
+	mp.RelayServerStaticEndpointsSet = true
 	if len(tn.PeerRelayStaticEndpoints) > 0 {
 		eps := make([]netip.AddrPort, 0, len(tn.PeerRelayStaticEndpoints))
 		for _, raw := range tn.PeerRelayStaticEndpoints {
@@ -151,12 +154,7 @@ func configurePeerRelay(ctx context.Context, s *tsnet.Server, tn *cfgv2.Tailnet)
 			}
 			eps = append(eps, ap)
 		}
-		mp.RelayServerStaticEndpointsSet = true
 		mp.Prefs.RelayServerStaticEndpoints = eps
-	} else if tn.PeerRelayPort == 0 {
-		// Disabling also clears any stale advertised endpoints.
-		mp.RelayServerStaticEndpointsSet = true
-		mp.Prefs.RelayServerStaticEndpoints = nil
 	}
 	if _, err := lc.EditPrefs(ctx, mp); err != nil {
 		return fmt.Errorf("tailnet: configure peer relay: %w", err)
@@ -283,6 +281,30 @@ func classifyPeerPath(ps *ipnstate.PeerStatus) PathState {
 		state.Type, state.Endpoint = PathDERP, ps.Relay
 	}
 	return state
+}
+
+// RelayPrefsState is the effective Peer Relay preference state as reported by
+// Tailscale's LocalAPI. Used for config-authoritative transition tests.
+type RelayPrefsState struct {
+	Port      uint16
+	Endpoints []netip.AddrPort
+}
+
+// RelayPrefs reads the effective Peer Relay preferences from LocalAPI.
+func (p *Provider) RelayPrefs(ctx context.Context) (RelayPrefsState, error) {
+	lc, err := p.LocalClient()
+	if err != nil {
+		return RelayPrefsState{}, err
+	}
+	prefs, err := lc.GetPrefs(ctx)
+	if err != nil {
+		return RelayPrefsState{}, fmt.Errorf("tailnet: get prefs: %w", err)
+	}
+	out := RelayPrefsState{Endpoints: append([]netip.AddrPort(nil), prefs.RelayServerStaticEndpoints...)}
+	if prefs.RelayServerPort != nil {
+		out.Port = *prefs.RelayServerPort
+	}
+	return out, nil
 }
 
 // RelayServerSessions reports the native Tailscale peer relay server status.
