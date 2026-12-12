@@ -1,5 +1,5 @@
-name: macos-llvm-probe15
-# TEMPORARY diagnostic: C dSYM vs Go dSYM line-table behavior.
+name: macos-llvm-probe16
+# TEMPORARY diagnostic: source-map + source list with trimpath DWARF.
 on:
   workflow_dispatch:
   push:
@@ -21,29 +21,28 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: compare
+      - name: source map
         run: |
           set -x
           cd "$GITHUB_WORKSPACE"
-          mkdir -p /tmp/p15
-          echo 'int main(void){return 0;}' > /tmp/p15/t.c
-          clang -g -o /tmp/p15/t /tmp/p15/t.c
-          dsymutil /tmp/p15/t -o /tmp/p15/t.dSYM
-          echo "=== C real dSYM ==="
+          mkdir -p /tmp/p16
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p16/u ./cmd/OutboundAll
+          python3 scripts/macho_debugcopy.py /tmp/p16/u /tmp/p16/u.debug
+          echo "=== comp dir / name ==="
+          llvm-dwarfdump --debug-info /tmp/p16/u.debug 2>&1 | grep -E "DW_AT_comp_dir|DW_AT_name.*main\.go|DW_AT_decl_file|DW_AT_decl_line" | head -10
+          echo "=== source list plain ==="
           lldb --batch --no-lldbinit \
-            -o "target create /tmp/p15/t" \
-            -o "target symbols add /tmp/p15/t.dSYM" \
-            -o "image lookup -n main -v" \
-            -o "source list -n main" 2>&1 | head -30
-          echo "=== Go custom dSYM ==="
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p15/u ./cmd/OutboundAll
-          python3 scripts/macho_debugcopy.py /tmp/p15/u /tmp/p15/u.debug
+            -o "target create /tmp/p16/u" \
+            -o "target symbols add /tmp/p16/u.debug" \
+            -o "source list -n main.main" 2>&1 | head -25 || echo "PLAIN_RC=$?"
+          echo "=== source map variants ==="
           lldb --batch --no-lldbinit \
-            -o "target create /tmp/p15/u" \
-            -o "target symbols add /tmp/p15/u.debug" \
-            -o "image lookup -n main.main -v" \
-            -o "source list -n main.main" 2>&1 | head -30
-          echo "=== section flags ==="
-          llvm-readobj --sections /tmp/p15/u.debug | grep -A 10 "Name: __debug_line" | head -20
-          echo "=== real C dSYM section flags ==="
-          llvm-readobj --sections /tmp/p15/t.dSYM/Contents/Resources/DWARF/t | grep -A 10 "Name: __debug_line" | head -20
+            -o "target create /tmp/p16/u" \
+            -o "target symbols add /tmp/p16/u.debug" \
+            -o "settings set target.source-map / /Users/runner/work/OutboundAll/OutboundAll" \
+            -o "source list -n main.main" 2>&1 | head -25 || echo "MAP_ROOT_RC=$?"
+          lldb --batch --no-lldbinit \
+            -o "target create /tmp/p16/u" \
+            -o "target symbols add /tmp/p16/u.debug" \
+            -o "settings set target.source-map github.com/takomitkm/outboundall /Users/runner/work/OutboundAll/OutboundAll" \
+            -o "source list -n main.main" 2>&1 | head -25 || echo "MAP_MOD_RC=$?"
