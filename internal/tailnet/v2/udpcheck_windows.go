@@ -39,9 +39,3 @@ func itoa(n int) string {
 	}
 	return string(b[i:])
 }
-
-func socketVerificationUnsupported(port int) bool {
-	// Unsupported platform: the socket assertion is skipped by the caller
-	// via socketCheckDescription(); returning false is not a binding claim.
-	return false
-}
