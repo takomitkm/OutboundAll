@@ -1,5 +1,5 @@
-name: macos-llvm-probe4
-# TEMPORARY diagnostic: module specs via correct LLDB Python API.
+name: macos-llvm-probe5
+# TEMPORARY diagnostic: objcopy only-keep-debug + LLDB module specs (fixed API).
 on:
   workflow_dispatch:
   push:
@@ -26,33 +26,32 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: inspect specs
+      - name: probes
         run: |
           set -x
           cd dist
-          unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe-arm64 >/dev/null
           E="$PWD/OutboundAll-darwin-arm64"
+          unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe-arm64 >/dev/null
           D="$PWD/probe-arm64/OutboundAll-darwin-arm64.debug"
-          cat > /tmp/specs.py <<'PY'
-          import lldb, sys
-          e, d = sys.argv[1], sys.argv[2]
-          dbg = lldb.SBDebugger.Create()
-          t = dbg.CreateTarget(e)
-          m = t.GetModuleAtIndex(0)
-          print("MODUUID", m.GetUUIDString())
-          print("MODARCH", str(m.GetArchitecture()))
-          for label, p in (("EXE", e), ("DBG", d)):
-              specs = lldb.SBModuleSpecList.GetModuleSpecifications(p)
-              print(label, "COUNT", specs.GetSize())
-              for i in range(specs.GetSize()):
-                  s = specs.GetSpecAtIndex(i)
-                  print(label, i, "FILE", s.GetFileSpec().fullpath,
-                        "UUID", s.GetUUIDString(), "ARCH", str(s.GetArchitecture()))
-          PY
-          python3 /tmp/specs.py "$E" "$D" 2>&1 || echo "SPECS_PY_RC=$?"
-          echo "=== auto uuid lookup with bundle ==="
+          echo "=== lldb module specs via script ==="
+          lldb --batch --no-lldbinit \
+            -o "target create $E" \
+            -o "script m=lldb.debugger.GetSelectedTarget().GetModuleAtIndex(0); print('MODUUID', m.GetUUIDString()); print('MODARCH', str(m.GetArchitecture()))" \
+            -o "script print('EXESPECS', lldb.SBModuleSpecList.GetModuleSpecifications('$E'))" \
+            -o "script print('DBGSPECS', lldb.SBModuleSpecList.GetModuleSpecifications('$D'))" 2>&1 || echo "SPECS_RC=$?"
+          echo "=== objcopy --only-keep-debug ==="
+          llvm-objcopy --only-keep-debug "$E" /tmp/okd.debug; echo "OKD_RC=$?"
+          ls -l /tmp/okd.debug 2>/dev/null
+          if [ -s /tmp/okd.debug ]; then
+            llvm-readobj --file-headers /tmp/okd.debug | head -22
+            llvm-readobj --sections /tmp/okd.debug | grep -E "Name: __debug|Segment: __DWARF|Name: __text" | head -10
+            lldb --batch --no-lldbinit \
+              -o "target create $E" \
+              -o "target symbols add /tmp/okd.debug" \
+              -o "image lookup -n main.main" \
+              -o "breakpoint set --name main.main" 2>&1 || echo "OKD_LLDB_RC=$?"
+          fi
+          echo "=== bundle with correct path ==="
           mkdir -p "$E.dSYM/Contents/Resources/DWARF"
-          cp "$D" "$E.dSYM/Contents/Resources/DWARF/$E"
+          cp "$D" "$E.dSYM/Contents/Resources/DWARF/OutboundAll-darwin-arm64"
           lldb --batch --no-lldbinit -o "target create $E" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "AUTO_RC=$?"
-          echo "=== target symbols add --uuid (no path) ==="
-          lldb --batch --no-lldbinit -o "target create $E" -o "target symbols add --uuid" -o "image lookup -n main.main" 2>&1 || echo "UUID_ONLY_RC=$?"
