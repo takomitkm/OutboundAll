@@ -1,5 +1,5 @@
-name: macos-llvm-probe5
-# TEMPORARY diagnostic: objcopy only-keep-debug + LLDB module specs (fixed API).
+name: macos-llvm-probe6
+# TEMPORARY diagnostic: test the rewritten dSYM builder with real LLDB.
 on:
   workflow_dispatch:
   push:
@@ -26,32 +26,21 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: probes
+      - name: new builder + LLDB
         run: |
           set -x
           cd dist
           E="$PWD/OutboundAll-darwin-arm64"
-          unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe-arm64 >/dev/null
-          D="$PWD/probe-arm64/OutboundAll-darwin-arm64.debug"
-          echo "=== lldb module specs via script ==="
+          python3 "$GITHUB_WORKSPACE/scripts/macho_debugcopy.py" "$E" /tmp/new.debug; echo "BUILDER_RC=$?"
+          llvm-readobj --file-headers /tmp/new.debug | head -22
+          llvm-dwarfdump --uuid /tmp/new.debug
+          echo "=== lldb direct add (new builder) ==="
           lldb --batch --no-lldbinit \
             -o "target create $E" \
-            -o "script m=lldb.debugger.GetSelectedTarget().GetModuleAtIndex(0); print('MODUUID', m.GetUUIDString()); print('MODARCH', str(m.GetArchitecture()))" \
-            -o "script print('EXESPECS', lldb.SBModuleSpecList.GetModuleSpecifications('$E'))" \
-            -o "script print('DBGSPECS', lldb.SBModuleSpecList.GetModuleSpecifications('$D'))" 2>&1 || echo "SPECS_RC=$?"
-          echo "=== objcopy --only-keep-debug ==="
-          llvm-objcopy --only-keep-debug "$E" /tmp/okd.debug; echo "OKD_RC=$?"
-          ls -l /tmp/okd.debug 2>/dev/null
-          if [ -s /tmp/okd.debug ]; then
-            llvm-readobj --file-headers /tmp/okd.debug | head -22
-            llvm-readobj --sections /tmp/okd.debug | grep -E "Name: __debug|Segment: __DWARF|Name: __text" | head -10
-            lldb --batch --no-lldbinit \
-              -o "target create $E" \
-              -o "target symbols add /tmp/okd.debug" \
-              -o "image lookup -n main.main" \
-              -o "breakpoint set --name main.main" 2>&1 || echo "OKD_LLDB_RC=$?"
-          fi
-          echo "=== bundle with correct path ==="
+            -o "target symbols add /tmp/new.debug" \
+            -o "image lookup -n main.main" \
+            -o "breakpoint set --name main.main" 2>&1 || echo "NEW_LLDB_RC=$?"
+          echo "=== bundle automatic discovery (new builder) ==="
           mkdir -p "$E.dSYM/Contents/Resources/DWARF"
-          cp "$D" "$E.dSYM/Contents/Resources/DWARF/OutboundAll-darwin-arm64"
-          lldb --batch --no-lldbinit -o "target create $E" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "AUTO_RC=$?"
+          cp /tmp/new.debug "$E.dSYM/Contents/Resources/DWARF/OutboundAll-darwin-arm64"
+          lldb --batch --no-lldbinit -o "target create $E" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "NEW_AUTO_RC=$?"
