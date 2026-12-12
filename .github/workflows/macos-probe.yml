@@ -1,5 +1,5 @@
-name: macos-llvm-probe13
-# TEMPORARY diagnostic: verbose lookup + amd64 verification with new builder.
+name: macos-llvm-probe14
+# TEMPORARY diagnostic: source file/line resolution with new dSYM.
 on:
   workflow_dispatch:
   push:
@@ -21,19 +21,26 @@ jobs:
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: verbose + amd64
+      - name: source line
         run: |
           set -x
           cd "$GITHUB_WORKSPACE"
-          mkdir -p /tmp/p13
-          for arch in arm64 amd64; do
-            CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p13/Unbound-$arch ./cmd/OutboundAll
-            python3 scripts/macho_debugcopy.py /tmp/p13/Unbound-$arch /tmp/p13/Unbound-$arch.debug
-            echo "=== $arch direct add + verbose lookup ==="
-            lldb --batch --no-lldbinit \
-              -o "target create /tmp/p13/Unbound-$arch" \
-              -o "target symbols add /tmp/p13/Unbound-$arch.debug" \
-              -o "image lookup -n main.main" \
-              -o "image lookup -n main.main -v" \
-              -o "breakpoint set --name main.main" 2>&1 || echo "${arch}_RC=$?"
-          done
+          mkdir -p /tmp/p14
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p14/Unbound ./cmd/OutboundAll
+          python3 scripts/macho_debugcopy.py /tmp/p14/Unbound /tmp/p14/Unbound.debug
+          echo "=== dwarf line info ==="
+          llvm-dwarfdump --debug-line /tmp/p14/Unbound.debug 2>&1 | grep -m 5 "main.go"
+          echo "=== lldb source list ==="
+          lldb --batch --no-lldbinit \
+            -o "target create /tmp/p14/Unbound" \
+            -o "target symbols add /tmp/p14/Unbound.debug" \
+            -o "source list -n main.main" \
+            -o "image lookup -n main.main" \
+            -o "breakpoint set --name main.main" 2>&1 || echo "SRC_RC=$?"
+          echo "=== lldb address lookup ==="
+          ADDR=$(lldb --batch --no-lldbinit -o "target create /tmp/p14/Unbound" -o "target symbols add /tmp/p14/Unbound.debug" -o "image lookup -n main.main" 2>/dev/null | sed -n 's/.*\[0x\([0-9a-f]*\)\].*/\1/p' | head -1)
+          echo "ADDR=0x$ADDR"
+          lldb --batch --no-lldbinit \
+            -o "target create /tmp/p14/Unbound" \
+            -o "target symbols add /tmp/p14/Unbound.debug" \
+            -o "image lookup -a 0x$ADDR -v" 2>&1 || echo "ADDR_RC=$?"

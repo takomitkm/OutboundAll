@@ -470,6 +470,7 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
         "-o", f"target create {exe.absolute()}",
         "-o", f"target symbols add {dbg.absolute()}",
         "-o", "image lookup -n main.main",
+        "-o", "image lookup -n main.main -v",
         "-o", "breakpoint set --name main.main",
     ), cwd=str(exe.parent))
     if not require_zero(tag, "LLDB detached-symbol load", r):

@@ -13,12 +13,14 @@
 # Platform reality (verified with Go 1.27.4 / binutils 2.44+ / LLVM 19):
 #   linux/*    : real detached DWARF via GNU objcopy --only-keep-debug,
 #                --strip-debug, --add-gnu-debuglink; fully GDB-loadable.
-#   darwin/*   : real detached Mach-O DWARF via llvm-objcopy
-#                --only-keep-debug; llvm-objcopy --strip-debug removes the
-#                __zdebug_* sections; llvm-dwarfdump --uuid matches exe/debug.
-#                UUID match. Go's internal linker has no debug map, so
-#                Apple dsymutil is NOT usable for these binaries; the custom
-#                detached Mach-O is loaded with LLDB `target symbols add`.
+#   darwin/*   : real detached Mach-O DWARF built by macho_debugcopy.py as a
+#                complete dSYM-style MH_DSYM (LC_UUID + LC_BUILD_VERSION +
+#                __TEXT section headers + __DWARF data + empty symtab), then
+#                LLDB `target symbols add` attaches it (verified on macOS).
+#                Go's internal linker has no debug map, so Apple dsymutil
+#                exits 0 but reports "no debug symbols" and writes an empty
+#                dSYM; it is not usable for these binaries. Darwin builds use
+#                -compressdwarf=false so sections are plain __debug_*.
 #   windows/*  : Go DWARF is present (as .zdebug_* PE sections) and can be
 #                extracted into an independent debug file with binutils objcopy
 #                (or llvm --only-section for arm64). GDB (native MinGW GDB on
@@ -189,13 +191,15 @@ TXT
     darwin) cat >> "$work/README.txt" <<'TXT'
 macOS Mach-O (LLDB):
   This is a detached Mach-O DWARF file (MH_DSYM with an __DWARF segment) built
-  by scripts/macho_debugcopy.py. It is NOT an Apple-generated .dSYM bundle.
+  by scripts/macho_debugcopy.py. It mirrors a dSYM's structure (LC_UUID and
+  LC_BUILD_VERSION copied from the executable, __TEXT section addresses,
+  empty LC_SYMTAB/LC_DYSYMTAB), but it is NOT an Apple .dSYM bundle directory.
   Go's internal linker emits DWARF directly with no debug map, so `dsymutil`
-  cannot regenerate symbols from this executable ("no debug symbols"); do not
-  run dsymutil on these binaries.
+  exits 0 but reports "no debug symbols" and writes an empty dSYM; do not run
+  dsymutil on these binaries.
 
-  The file preserves the executable's LC_UUID (recorded above). Load it in a
-  fresh LLDB session against the exact matching executable:
+  The file preserves the executable's LC_UUID and build version (recorded
+  above). Load it in a fresh LLDB session against the exact executable:
 
       lldb --batch --no-lldbinit \
         -o "target create OutboundAll-darwin-<arch>" \
@@ -203,9 +207,10 @@ macOS Mach-O (LLDB):
         -o "image lookup -n main.main" \
         -o "breakpoint set --name main.main"
 
-  CI asserts LLDB resolves `main.main` to cmd/OutboundAll/main.go and creates
-  a usable breakpoint location. The shipped executable has its DWARF sections
-  stripped; Go runtime metadata (__gopclntab) is preserved.
+  CI asserts LLDB prints `symbol file ... has been added to ...`, resolves
+  `main.main` to cmd/OutboundAll/main.go, and creates a usable breakpoint
+  location. The shipped executable has its DWARF sections stripped; Go runtime
+  metadata (__gopclntab) is preserved.
 TXT
 ;;
   esac

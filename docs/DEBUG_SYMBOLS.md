@@ -89,7 +89,9 @@ bundle directory; it is a single debug-only Mach-O file.
 The copied `LC_BUILD_VERSION` matters: without it LLDB derives the debug file's
 architecture as `arm64-apple-*` (unknown OS) while the executable is
 `arm64-apple-macosx…`, and `target symbols add` rejects the file with
-"does not match any existing module".
+"does not match any existing module". Darwin targets are also built with
+`-ldflags=-compressdwarf=false` so the debug sections are plain `__debug_*`
+(not compressed `__zdebug_*`); LLDB attaches the uncompressed form reliably.
 
 Load it in a fresh LLDB session against the exact matching executable:
 
