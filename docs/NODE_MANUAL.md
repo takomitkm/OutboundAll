@@ -328,6 +328,17 @@ sudo OutboundAll service uninstall --scope system
    bridge 对每个连接做 WhoIs → 应用 allowlist → 才 dial 本地 sshd。
 5. 状态诊断：`node status` 展示 tailnet 身份、SSH host-key fingerprint、
    Tailscale/OpenSSH 版本、PQ 要求；**不得**打印 PreAuthKey/私钥。
+   自 2026-12-12 起还会显示 `PEER-RELAY`（配置端口/实际 UDP 端口/会话数）
+   与每个 peer 的 `PEER-PATHS`（`direct` / `peer-relay` / `derp` / `none`，
+   来自 Tailscale 运行时状态，非 ping 推断）。
+5a. 原生 Peer Relay（可选，默认关闭）：安装时
+   `v2 node install --peer-relay-port 40000 [--peer-relay-static-endpoint ip:port]`；
+   已装节点用 `v2 node configure --peer-relay-port 40000 [--restart]` 更新，
+   `--peer-relay-port 0` 关闭。只有目标节点需要开启，它可为自己自身的流量做
+   relay（无需第三台 relay 机）。Tailscale 仍优先 direct，其次 peer-relay，
+   最后 DERP。Headscale 最小授权策略与复现步骤见
+   `docs/V2_PEER_RELAY_SELF.md`；该 UDP 端口是 Node 唯一宿主监听，SSH 仍仅
+   127.0.0.1。
 6. 撤销：`node revoke <peer-stable-id>` 先标记应用注册表 revoked，再关闭
    该 peer 的所有活跃 bridge session；控制面设备过期是独立操作。
 7. 故障：若 Controller 缺少 PQ KEX（`ssh -Q kex` 无 mlkem/sntrup）或

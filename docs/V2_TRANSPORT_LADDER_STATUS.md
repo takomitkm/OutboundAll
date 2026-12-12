@@ -2,7 +2,7 @@
 
 Status of the v2 transport path-selection framework on branch `v2`.
 
-## Current design (2026-12-10)
+## Current design (2026-12-12)
 
 The v1-style SSH reverse loop (`ssh -N -R` publishing the Node's loopback
 sshd onto a relay) is **retired** and is not implemented in v2. Tier 2 is a
@@ -11,14 +11,27 @@ permanent numeric gap; `ParseTier("ssh-reverse")` rejects it, and no
 
 Two selectable paths remain, both driven by the same framework:
 
-- **Tier 1 (default):** Tailscale/tsnet direct WireGuard or DERP to the Node,
-  bridged by WhoIs-gated L4 copy into the Node's loopback sshd.
+- **Tier 1 (default):** Tailscale/tsnet native transport to the Node, bridged by
+  WhoIs-gated L4 copy into the Node's loopback sshd. Tailscale itself owns path
+  selection **inside Tier 1**:
+  1. direct UDP P2P (STUN/disco hole punching, endpoint roaming);
+  2. native Tailscale Peer Relay — when enabled with `tailnet.peer_relay_port`
+     on the destination Node and authorized by the Headscale grant, the
+     destination Node may relay traffic bound to itself; no third relay node;
+  3. ordinary DERP as the final native fallback.
+
+  OutboundAll does not run a parallel Direct/Relay/DERP state machine; it reads
+  Tailscale's own `PeerStatus` for diagnostics only.
 - **Tier 3 (fallback):** the delay machine terminates the Controller SSH leg
-  and relays to the Node **over the tailnet** (direct/DERP), never by a
-  reverse SSH loop. The delay machine is a real application middlebox and is
+  and relays to the Node **over the tailnet** (Tailscale Tier 1 paths), never by
+  a reverse SSH loop. The delay machine is a real application middlebox and is
   labelled as such in status/audit. Its PQ property comes from the hybrid
   WireGuard handshake on the tailnet legs and the PQ KEX on each terminated
   SSH leg; there is no end-to-end SSH through the delay machine.
+
+Peer Relay is **not** a new OutboundAll tier. It is a native Tailscale Tier 1
+path. The ladder is unchanged: Tier 1 (Tailscale native) → Tier 3 (application
+relay only when Tailscale connectivity is unavailable).
 
 The framework (unchanged and retained):
 
@@ -43,7 +56,9 @@ Code layout:
 - `internal/transport/v2/control` — PQ-only SSH control channel and delay-side
   handler.
 - `internal/transport/v2/probes` — Tier 1 hybrid WireGuard evidence and
-  Tier 3 relay health/PQ probing.
+  Tier 3 relay health/PQ probing; Tier 1 path classes (`direct`, `peer-relay`,
+  `derp`, `none`) are reported by `internal/tailnet/v2.Provider.PeerPaths`, not
+  by a custom selector.
 - `internal/delay` — delay role store, CLI CLI, and application relay.
 - `internal/nodebuild` — builds the Node control loop from config + protected
   environment inputs; rejects a `ssh.exe` without PQ KEX.

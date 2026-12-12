@@ -4,127 +4,176 @@
 
 Verified on the exact pinned versions:
 
-- `tailscale.com v1.106.3` (embedded via `tsnet`) — client capability version 152.
+- `tailscale.com v1.106.3` (embedded via `tsnet`), client capability version 152.
 - `tailscaled`/`tailscale` **1.106.4** (E2E harness).
 - **Headscale v0.29.8** with grants/app-capability support.
 
-The destination node **can be its own Tailscale Peer Relay**. The exact
-Easy-NAT + Hard-NAT-style topology was reproduced (one UDP-reachable endpoint
-acting as target + relay, one endpoint whose direct path is blackholed), and
-the connection was verified as `peer-relay` from Tailscale's own runtime state.
-No third relay machine, SSH reverse tunnel, custom TCP proxy, or custom packet
+The destination node **can be its own Tailscale Peer Relay**. The Easy-NAT /
+Hard-NAT-style topology was reproduced (one UDP-reachable endpoint acting as
+target + relay, one endpoint whose direct path is blocked) and verified as
+`peer-relay` from Tailscale's own runtime state. No third relay machine, SSH
+reverse tunnel, custom TCP proxy, WireGuard reimplementation, or custom packet
 forwarding was used.
 
-## What changed in this repository
+## Product integration (installation, configuration, diagnostics)
 
-1. `internal/tailnet/v2/provider.go`
-   - Blank-imports `tailscale.com/feature/relayserver`. `tsnet` deliberately
-     does not import this feature, so without the import, setting the relay
-     prefs would advertise willingness to relay but never bind a UDP server.
-   - `configurePeerRelay` sets only `ipn.Prefs.RelayServerPort` and,
-     optionally, `RelayServerStaticEndpoints` via `local.Client.EditPrefs`.
-     This is Tailscale's native configuration API; no custom forwarding.
-   - `PeerPaths(ctx)` reports the actual path from `ipnstate.PeerStatus`:
-     `direct` (`CurAddr`) > `peer-relay` (`PeerRelay`) > `derp` (`Relay`).
-   - `RelayServerSessions(ctx)` exposes `debug peer-relay-sessions` status.
-2. `internal/configv2/config.go` + `internal/config/v2/config.go`
-   - New opt-in fields `tailnet.peer_relay_port` (default `0` = disabled) and
-     `tailnet.peer_relay_static_endpoints`. Static endpoints are validated as
-     `netip.AddrPort`.
-3. Tests
-   - `internal/config/v2/peerrelay_test.go` — defaults, config round-trip,
-     endpoint validation.
-   - `internal/tailnet/v2/peerrelay_test.go` — path classification and the
-     relay-server feature-registration invariant.
-   - `internal/tailnet/v2/provider_live_test.go` — gated live test that proves
-     the product's tsnet provider binds the configured relay UDP port.
-   - `.tmp/e2e-peerrelay/{setup.sh,accept.sh}` — fail-closed 13-check E2E.
+Peer Relay is opt-in and configured through the real Node workflow:
 
-## Why direct P2P stays first
+```bash
+# Fresh install, relay enabled on A
+v2 node install --token ... --tailnet-control-url ... --peer-relay-port 40000 \
+  --peer-relay-static-endpoint 203.0.113.5:40000   # repeatable, optional
 
-Nothing in the change disables or wraps Tailscale's own path selection:
+# Existing installation: update without re-enrollment or identity loss
+v2 node configure --peer-relay-port 40000 \
+  --peer-relay-static-endpoint 203.0.113.5:40000
+v2 node configure --restart                 # apply to a running Node now
+v2 node configure --peer-relay-port 0       # disable
+v2 node configure --clear-peer-relay-static-endpoints
+```
 
-- STUN/disco, UDP hole punching, endpoint roaming, and direct-path upgrades are
-  all still handled by magicsock.
-- `betterAddr` in `wgengine/magicsock/endpoint.go` ranks non-Geneve direct
-  endpoints above Geneve-encapsulated relay endpoints; DERP is a separate
-  lower-priority fallback (`bestAddr` is the best non-DERP path).
-- DERP remains enabled; the relay is not made the default transport.
+- `configure` changes **only** the named fields; tsnet state, SSH host key,
+  enrollment state, allowlist, PQ policy, and autostart are preserved.
+- Config is validated before the atomic write. With `--restart`, a failed
+  restart restores the previous config and reports the failure. Without it, a
+  running Node is explicitly told a restart is required (no implicit restart).
+- Fresh installs default to `peer_relay_port = 0` (disabled).
 
-Observed recovery order in the E2E: `direct` -> `peer-relay` -> `DERP` ->
-`peer-relay` -> `direct` -> `peer-relay` -> `DERP`.
+Canonical config fields (owned by `internal/configv2`, forwarded by
+`internal/config/v2`):
 
-## Relay-to-self: exact supported mechanism (v1.106.3 source)
+```json
+{
+  "node": {
+    "tailnet": {
+      "peer_relay_port": 40000,
+      "peer_relay_static_endpoints": []
+    }
+  }
+}
+```
+
+User-visible diagnostics (`v2 node status`, also in IPC `NodeStatus`):
+
+```text
+PEER-RELAY       = running port=40000 sessions=1
+PEER-PATHS:
+  nodekey:...          path=peer-relay via=10.200.0.10:40000:vni:1
+```
+
+Path values come from `ipnstate.PeerStatus` (`direct`, `peer-relay`, `derp`,
+`none`) — never from ping success, and never merely from the relay server being
+enabled. Relay-server session count is kept distinct from the Node's own
+outgoing relay client paths.
+
+## Implementation invariants (verified against pinned Tailscale v1.106.3)
 
 | Concern | Mechanism |
 |---|---|
-| Enable target node as relay server | Set `ipn.Prefs.RelayServerPort` (CLI equivalent: `tailscale set --relay-server-port=N`). `ipnlocal` sets `Hostinfo.PeerRelay = prefs.RelayServerPort().Valid()` (`ipn/ipnlocal/local.go:7102`). |
-| Advertise UDP relay endpoint | `net/udprelay/server.go:455` `addrDiscoveryLoop`: local addresses + cloud metadata + STUN via DERP (netcheck `OnlySTUN`), plus optional static `AddrPort`s. Advertised over disco as `UDPRelayEndpoint`. |
-| Grant other endpoint permission | Relay server checks `nodeHasCap(filt, requester, self, peercap.Relay)` (`wgengine/magicsock/magicsock.go:2603`). Client considers a node a usable relay only with `peercap.RelayTarget` (`:3074`, `:3538`). Capability version must be >= 121 (`capVerIsRelayCapable`, `:3005`). |
-| Select relay for traffic to the same node | `updateRelayServersSet` appends `self` to the node list (`:3065`), so a node can be its own relay candidate when its filter grants A->A `relay-target`. Upstream test `self-candidate-relay-server` (`magicsock_test.go:4348`) covers exactly this. |
-| Relay-to-self forwarding | `sendDiscoAllocateUDPRelayEndpointRequest` detects `dstKey == selfNodeKey` and publishes the allocation over the eventbus in-process (`magicsock.go:2053-2065`); `onUDPRelayAllocResp` has an explicit "we can peer relay through ourselves" branch (`:619-630`). |
-| End-to-end WireGuard | The relay server forwards Geneve-encapsulated, already-encrypted WireGuard packets by `netip.AddrPort` binding; it has no WireGuard keys and cannot decrypt traffic. |
+| Register the feature | `internal/tailnet/v2/provider.go` blank-imports `tailscale.com/feature/relayserver`. `tsnet` deliberately does not import it (`feature.Register` docs). |
+| Enable server | `ipn.Prefs.RelayServerPort` via `LocalClient.EditPrefs`. `ipnlocal` sets `Hostinfo.PeerRelay` from it (`ipn/ipnlocal/local.go:7102`). Config is authoritative: port 0 clears a persisted pref on restart (fixed defect found by the live test). |
+| Advertise endpoint | `net/udprelay/server.go:455` `addrDiscoveryLoop`: local addresses + cloud metadata + STUN via DERP, plus optional static `AddrPort`s, advertised over disco. |
+| Grant permission | Server checks `nodeHasCap(filt, requester, self, peercap.Relay)` (`magicsock.go:2603`); client needs `peercap.RelayTarget` (`:3074`, `:3538`). Capability version must be ≥ 121; v1.106.3 is capver 152. |
+| Relay to self | `updateRelayServersSet` appends `self` (`magicsock.go:3065`); upstream test `self-candidate-relay-server` (`magicsock_test.go:4348`) covers A→A. |
+| Relay-to-self forwarding | `sendDiscoAllocateUDPRelayEndpointRequest` short-circuits when `dstKey == selfNodeKey` (`magicsock.go:2053-2065`); `onUDPRelayAllocResp` has an explicit "we can peer relay through ourselves" branch (`:619-630`). |
+| WireGuard encryption | The relay forwards Geneve-encapsulated, already-encrypted WireGuard packets by `netip.AddrPort` binding; it holds no WireGuard keys and cannot decrypt traffic. |
+| Disable | Port 0 clears the pref; native server stops and releases the UDP port (verified by the live test reading `/proc/net/udp`). |
 
-## Headscale compatibility
+### Host networking
 
-Headscale v0.29.8 supports peer relays and grants (`docs/about/features.md`:
-`- [x] Peer relays` / `- [x] Grants`). It compiles a
-`tailscale.com/cap/relay` grant into a forward `CapGrant` and a reversed
-companion `CapGrant` carrying `tailscale.com/cap/relay-target`
-(`hscontrol/policy/v2/filter.go:56`, `compiled.go:795`). This is why one
-symmetric grant is enough for both directions and for the self->self case.
+- The relay server binds a **host UDP socket** on all suitable interfaces at
+  `peer_relay_port` (Tailscale's `udprelay.NewServer`). This is the only host
+  socket the Node opens; the SSH service remains `127.0.0.1` only.
+- Static endpoints change only **advertisement**, not binding.
+- Firewall: allow inbound UDP on the relay port from tailnet peers. An occupied
+  port fails to bind; Tailscale logs the error and `peer_relay` will not be
+  selected — DERP still works. The relay port must not conflict with another
+  local UDP listener.
+- After an interface/network change or restart, Tailscale's own discovery
+  re-advertises endpoints (20–26 s cycle) and prefs persist; config remains
+  authoritative at startup.
+- The relay never exposes the SSH listener: end-to-end WireGuard stays
+  encrypted and the bridge still performs WhoIs + allowlist authorization.
 
-Minimum policy used in the E2E (two nodes, same tailnet user):
+## Why direct P2P stays first
+
+Nothing disables or wraps Tailscale's selection: STUN/disco hole punching,
+endpoint roaming, and direct-path upgrades are native. `betterAddr`
+(`wgengine/magicsock/endpoint.go`) ranks non-Geneve direct endpoints above
+Geneve-encapsulated relay endpoints; DERP remains a lower-priority fallback.
+Observed recovery order: `direct → peer-relay → DERP → peer-relay → direct →
+peer-relay → DERP`.
+
+## Headscale v0.29.8 — least-privilege production policy
+
+Headscale supports peer relays and grants (`docs/about/features.md`). A
+`tailscale.com/cap/relay` grant compiles into a forward `CapGrant` plus a
+**reversed companion** `CapGrant` carrying `tailscale.com/cap/relay-target`
+(`hscontrol/policy/v2/filter.go:56`, `compiled.go:795`). A relay→relay grant is
+therefore what gives A the A→A `relay-target` needed for relay-to-self.
+
+Recommended minimum (role tags, no `autogroup:member`):
 
 ```hujson
 {
+  "tagOwners": {
+    "tag:peer-relay":        ["owner@"],
+    "tag:peer-relay-client": ["owner@"]
+  },
   "grants": [
-    {
-      "src": ["autogroup:member"],
-      "dst": ["autogroup:member"],
-      "ip": ["*"],
-      "app": { "tailscale.com/cap/relay": [] }
-    }
+    { "src": ["tag:peer-relay-client"], "dst": ["tag:peer-relay"],
+      "ip": ["*"], "app": { "tailscale.com/cap/relay": [] } },
+    { "src": ["tag:peer-relay"],        "dst": ["tag:peer-relay"],
+      "ip": ["*"], "app": { "tailscale.com/cap/relay": [] } }
   ]
 }
 ```
 
-This policy was applied to Headscale 0.29.8 and produced `peer-relay` for
-B->A with A as the relay. It does **not** weaken the application's authorization:
-relay capability only permits allocating relay bindings, not using the SSH
-service. The bridge still requires WhoIs + the OutboundAll allowlist (unchanged).
+- A (target + relay) carries `tag:peer-relay`; B carries
+  `tag:peer-relay-client`; B does **not** need to run a relay server.
+- Untagged C cannot allocate through A (negative test E in the harness).
+- The broad `autogroup:member` grant is used only as a controlled fixture in
+  the older `.tmp/` harness and is **not** the production recommendation.
+- Capability version ≥ 121 is required for relay candidacy; both v1.106.3
+  peers report 152.
+- Node attribute `DisableRelayServer` is not consumed by OutboundAll; disabling
+  is done by `peer_relay_port = 0`.
 
-## Reproduce
+This does not weaken application authorization: relay capability only permits
+allocating relay bindings. WhoIs, user/device registry, SSH CA, host-key
+pinning, PQ-only KEX, and revocation are unchanged.
+
+## Reproduce (tracked harness)
 
 ```bash
-# WSL Ubuntu, root. Uses .e2e-deps binaries already pinned in the repo.
-bash .tmp/e2e-peerrelay/setup.sh
-bash .tmp/e2e-peerrelay/accept.sh
+scripts/e2e/peerrelay/fetch-deps.sh     # pins Tailscale 1.106.4, Headscale 0.29.8
+sudo scripts/e2e/peerrelay/setup.sh     # prereq checks; dedicated namespaces
+sudo scripts/e2e/peerrelay/accept.sh    # nonzero exit on any failed assertion
+sudo scripts/e2e/peerrelay/cleanup.sh
 ```
 
-The harness creates `prA` (Easy NAT analogue, UDP reachable) and `prB`, runs
-Headscale 0.29.8 with an embedded DERP, enables A's native relay on UDP/40000,
-then uses `tc flower` to drop only A:41641 <-> B:41642 direct UDP while leaving
-A:40000 and DERP reachable. Every path assertion is from runtime diagnostics.
+The harness uses three netns (A/B/C) with the embedded DERP, enables A's native
+relay on UDP/40000, drops only the A↔B direct UDP tuple with `tc flower`, and
+asserts: direct → peer-relay → DERP → peer-relay → direct → peer-relay → DERP,
+plus negative authorization for untagged C and recovery after A restarts. It
+never touches unrelated namespaces, the host default route, or production
+firewall rules, and has EXIT/INT/TERM cleanup traps.
 
-## Verified acceptance evidence
+## Evidence boundary
 
-- `direct`: initial ping `via 10.200.0.10:41641`.
-- `peer-relay`: `pong ... via peer-relay(10.200.0.10:40000:vni:1)`, and
-  `B status --json` reports `PeerRelay: 10.200.0.10:40000:vni:1` for A.
-- A's `debug peer-relay-sessions` shows one session with B's and A's own
-  WireGuard/listen endpoints in both directions.
-- `derp`: with A's relay disabled and direct blocked, ping reports `via DERP(headscale)`.
-- Recovery: direct returns immediately when the block is lifted; relay is
-  reselected when the block returns; DERP remains final fallback.
-- Application path (SSH CA, host-key pinning, PQ-only KEX, revocation) is
-  unchanged — the relay operates below the bridge, which still performs all
-  authorization.
+- Namespace + `tc` simulation is **automated network-environment verification**,
+  not a real two-router Easy NAT + Hard NAT Internet test.
+- Unit tests are not E2E. Binding the UDP port alone is not proof of
+  relay-to-self; the harness requires both a runtime `PeerRelay` path and an
+  active native relay-server session.
+- The live tsnet provider test (`TestProviderPeerRelayLive`) is skipped unless
+  `OUTBOUNDALL_LIVE_HEADSCALE` / `OUTBOUNDALL_LIVE_AUTHKEY` are supplied; a skip
+  is not a passing live integration result.
+- SSH CA / host-key pinning / PQ KEX / revocation remain covered by the Go
+  integration tests; they are independent of the relay data path.
 
-## Limits
+## Remaining outstanding
 
-- The Easy/Hard NAT pair is emulated with two netns on one WSL host plus tc
-  filtering of direct tuples; a real two-NAT internet deployment was not
-  available in this session.
-- Headscale node-attribute `DisableRelayServer` is not consumed here; disabling
-  is done by leaving `peer_relay_port` at zero (the default).
+A real internet Easy NAT + Hard NAT deployment test has not been run (no second
+public NAT host was available). All other acceptance items were verified in the
+namespace harness and Go tests.

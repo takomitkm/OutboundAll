@@ -6,6 +6,24 @@ this file records exactly what is done, what is deliberately deferred, and what
 the next agent must do. It is based on `docs/V2_FINAL_ACCEPTANCE.md`, which
 remains **Production NO-GO**. No acceptance criterion was lowered.
 
+## Native Peer Relay integration (2026-12-12, after the audit baseline)
+
+- Branch `v2` now includes opt-in native Tailscale Peer Relay support with the
+  destination node acting as its own relay (direct → peer-relay → DERP, all
+  managed by Tailscale inside Tier 1). Baseline before this work: `f25afd9`.
+- Enable on a fresh install with `v2 node install --peer-relay-port 40000`;
+  reconfigure an existing Node without losing identity with
+  `v2 node configure --peer-relay-port 40000 [--restart]`; disable with port 0.
+  Config is validated and written atomically; `--restart` rolls back on failure.
+- Least-privilege Headscale v0.29.8 tag policy and full reproduction harness are
+  tracked under `scripts/e2e/peerrelay/` (10/10 checks passed, including negative
+  authorization for an untagged node). Details and evidence boundary:
+  `docs/V2_PEER_RELAY_SELF.md`. Tier 1 wording updated in
+  `docs/V2_TRANSPORT_LADDER_STATUS.md` and `docs/01-V2-ARCHITECTURE.md`.
+- Not covered: a real two-router Easy NAT + Hard NAT Internet test (the harness
+  uses netns + `tc` on one host). This does not change the audit's Production
+  NO-GO or the bridge idle-timeout regression listed above.
+
 ## Independent audit baseline (2026-12-12)
 
 - Audited HEAD: `25d4634dccb539742ed4e121b019c7f710c20993` (local `v2` = `origin/v2`, tracked tree clean). The older baseline below (`79677b8`, CI `48777899088`) is historical.

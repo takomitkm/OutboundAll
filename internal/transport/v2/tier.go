@@ -7,8 +7,15 @@
 //
 // Tier 2 (the v1-style SSH `-N -R` reverse loop) was deliberately retired: the
 // product does not re-introduce that topology. The ladder is Tier 1 (Tailscale
-// direct/DERP) and Tier 3 (delay-machine application relay); the tier schema
-// keeps the numeric gap so existing reports/decisions stay unambiguous.
+// native transport) and Tier 3 (delay-machine application relay); the tier
+// schema keeps the numeric gap so existing reports/decisions stay unambiguous.
+//
+// Tier 1 is managed entirely by Tailscale: direct UDP P2P (STUN/disco hole
+// punching) is preferred; when direct is unavailable, Tailscale's native Peer
+// Relay may be selected (including the destination node relaying traffic bound
+// to itself, when enabled via tailnet.peer_relay_port and authorized by the
+// Headscale grant); DERP is the final native fallback. OutboundAll does not run
+// a parallel path state machine inside Tier 1.
 package v2
 
 import (
@@ -24,7 +31,8 @@ type Tier int
 
 const (
 	// TierTailnet is the default userspace Tailscale/tsnet path. Traffic does
-	// not traverse the delay machine.
+	// not traverse the delay machine. Tailscale itself selects the path inside
+	// this tier: direct UDP P2P first, native Peer Relay second, DERP last.
 	TierTailnet Tier = 1
 	// TierDelayRelay is an application relay on the delay machine. The delay
 	// machine terminates the transport and relays the SSH byte stream; it is a

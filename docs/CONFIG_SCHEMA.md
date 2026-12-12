@@ -239,6 +239,10 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
 - `config_version` 必须等于 2；拒绝 v1/未来版本。
 - `sshd.listen` 必须是字面量 `127.0.0.1:<port>`；wildcard/LAN/public 一律拒绝。
 - `tailnet.listen_address` 只能是 `:<port>`；禁止宿主地址（它是 tsnet tailnet 监听器）。
+- `tailnet.peer_relay_port` 默认 `0`（禁用）；非 0 时启用 Tailscale 原生 Peer Relay
+  服务端，绑定宿主 UDP 端口（唯一允许的宿主监听，SSH 仍仅 127.0.0.1）。
+  `tailnet.peer_relay_static_endpoints` 必须是合法 `ip:port`，仅作额外广播候选，不改变绑定。两者都经 CLI
+  `--peer-relay-port` / `--peer-relay-static-endpoint` 与 `v2 node configure` 写入。
 - `security.require_pq_wireguard_handshake` 与 `require_pq_ssh_kex` 在
   `mode=persistent` 下默认强制为 true；关闭需显式 `allow_insecure:true`。
 - `allowed_ssh_kex` 只允许 PQ 混合算法（mlkem768x25519-sha256、
