@@ -291,7 +291,7 @@ class ValidatorTests(unittest.TestCase):
                     cpu = "arm64" if "arm64" in lower else "x86_64"
                     return make_cmd(a, stdout=f"MH_EXECUTE {cpu}\nMH_DSYM {cpu}\n")
                 return make_cmd(a, stdout=(
-                    "architecture: aarch64\n" if "arm64" in lower else "architecture: x86-64\n"
+                    "architecture: aarch64\n" if "arm64" in lower else "architecture: x86_64\n"
                 ))
             if "--uuid" in a:
                 return make_cmd(a, stdout="UUID: SAME\nUUID: SAME\n")
@@ -338,7 +338,7 @@ class ValidatorTests(unittest.TestCase):
                     return make_cmd(a, stdout="  1 .text 0000 0000\n")
                 return make_cmd(a, stdout="  2 .zdebug_info 0000 0000\n")
             if "-f" in a:
-                return make_cmd(a, stdout="architecture: x86-64\n")
+                return make_cmd(a, stdout="architecture: x86_64\n")
             if "--debug-info" in a:
                 return make_cmd(a, stdout="main.main")
             return make_cmd(a, stdout="")

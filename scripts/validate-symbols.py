@@ -388,9 +388,11 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
         if not require_zero(tag, f"{label} file-header probe", r):
             continue
         hdr = r.stdout
-        if "MH_EXECUTE" not in hdr and label == "shipping Mach-O":
+        # llvm-objdump -f prints `EXECUTE` / `DSYM` (not MH_EXECUTE/MH_DSYM);
+        # accept either spelling for version tolerance.
+        if not any(x in hdr for x in ("MH_EXECUTE", "EXECUTE")) and label == "shipping Mach-O":
             fail(f"{tag}: shipping file is not Mach-O MH_EXECUTE: {hdr[:200]!r}")
-        if "MH_DSYM" not in hdr and label == "detached Mach-O":
+        if not any(x in hdr for x in ("MH_DSYM", "DSYM")) and label == "detached Mach-O":
             fail(f"{tag}: detached file is not Mach-O MH_DSYM: {hdr[:200]!r}")
         want_cpu = "x86_64" if tag.endswith("amd64") else "arm64"
         if want_cpu not in hdr:
@@ -507,7 +509,7 @@ def check_windows(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, record
     if od:
         a = tools.runner((od, "-f", str(dbg)))
         if require_zero(tag, "detached PE architecture probe", a):
-            want = "x86-64" if tag.endswith("amd64") else "aarch64"
+            want = "x86_64" if tag.endswith("amd64") else "aarch64"
             if want not in a.stdout:
                 fail(f"{tag}: wrong detached PE architecture (expected {want}): {a.stdout[:200]!r}")
 
