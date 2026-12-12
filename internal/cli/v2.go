@@ -157,7 +157,7 @@ func (o *v2Options) resolve() error {
 
 func runV2Node(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: v2 node run|status|logs|start|stop|uninstall", errs.ErrUsage)
+		return fmt.Errorf("%w: v2 node run|status|logs|start|stop|uninstall|install|configure", errs.ErrUsage)
 	}
 	switch args[0] {
 	case "status":
@@ -172,10 +172,12 @@ func runV2Node(args []string) error {
 		return runV2NodeUninstall(args[1:])
 	case "install":
 		return runV2NodeInstall(args[1:])
+	case "configure":
+		return runV2NodeConfigure(args[1:])
 	case "run":
 		// fall through to the existing foreground runner
 	default:
-		return fmt.Errorf("%w: v2 node run|status|logs|start|stop|uninstall", errs.ErrUsage)
+		return fmt.Errorf("%w: v2 node run|status|logs|start|stop|uninstall|install|configure", errs.ErrUsage)
 	}
 	fs := flag.NewFlagSet("v2 node run", flag.ContinueOnError)
 	configPath := fs.String("config", "", "canonical config_version=2 JSON")

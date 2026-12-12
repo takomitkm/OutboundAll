@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,15 @@ import (
 	installer "github.com/takomitkm/outboundall/internal/installer/v2"
 	"github.com/takomitkm/outboundall/internal/platform"
 )
+
+// multiFlag collects a repeatable string flag value.
+type multiFlag []string
+
+func (m *multiFlag) String() string { return fmt.Sprint([]string(*m)) }
+func (m *multiFlag) Set(v string) error {
+	*m = append(*m, v)
+	return nil
+}
 
 func runV2NodeInstall(args []string) error {
 	fs := flag.NewFlagSet("v2 node install", flag.ContinueOnError)
@@ -24,8 +34,19 @@ func runV2NodeInstall(args []string) error {
 	tailnetControlURL := fs.String("tailnet-control-url", "", "tsnet/Headscale HTTPS control URL written into the Node config")
 	sshdPath := fs.String("sshd", "", "portable OpenSSH sshd path (system sshd may lack PQ KEX)")
 	enroll := fs.Bool("enroll", false, "exchange the one-time token for a short-lived PreAuthKey before installing")
+	peerRelayPort := fs.Int("peer-relay-port", 0, "enable the native Tailscale Peer Relay server on this UDP port (0 = disabled)")
+	var peerRelayEndpoints multiFlag
+	fs.Var(&peerRelayEndpoints, "peer-relay-static-endpoint", "extra relay endpoint to advertise (ip:port); repeatable")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *peerRelayPort < 0 || *peerRelayPort > 65535 {
+		return fmt.Errorf("%w: --peer-relay-port must be 0..65535", errs.ErrUsage)
+	}
+	for _, ep := range peerRelayEndpoints {
+		if _, err := netip.ParseAddrPort(ep); err != nil {
+			return fmt.Errorf("%w: --peer-relay-static-endpoint %q: %v", errs.ErrUsage, ep, err)
+		}
 	}
 	if *token == "" {
 		return fmt.Errorf("%w: --token is required", errs.ErrUsage)
@@ -47,6 +68,8 @@ func runV2NodeInstall(args []string) error {
 	}
 	plan.TailnetControlURL = *tailnetControlURL
 	plan.SSHDExe = *sshdPath
+	plan.PeerRelayPort = uint16(*peerRelayPort)
+	plan.PeerRelayStaticEndpoints = append([]string(nil), peerRelayEndpoints...)
 	if *enroll || *controlURL != "" {
 		if *controlURL == "" {
 			return fmt.Errorf("%w: --control-url is required with --enroll", errs.ErrUsage)
@@ -67,6 +90,7 @@ func runV2NodeInstall(args []string) error {
 	if *dryRun {
 		fmt.Printf("PLAN data-dir=%s port=%d node=%s reuse-state=%t autostart=%t\n",
 			plan.DataDir, plan.Port, plan.NodeName, plan.ReuseState, plan.Autostart)
+		fmt.Printf("PEER-RELAY port=%d static-endpoints=%v\n", plan.PeerRelayPort, plan.PeerRelayStaticEndpoints)
 		fmt.Printf("AUTOSTART=%s\n", plan.Command)
 		return nil
 	}
