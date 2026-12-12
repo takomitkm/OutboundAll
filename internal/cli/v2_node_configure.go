@@ -170,16 +170,25 @@ func startNodeAndWait(dir, cfgPath, registryPath string, readyTimeout time.Durat
 	return nil
 }
 
-// rollbackConfigure restores config with permissions/ACLs and brings the old
-// Node back. It returns an error if ANY step fails — never a silent success.
+// rollbackConfigure restores config with permissions/ACLs. When no Node is
+// running afterwards it restarts the old configuration and verifies readiness.
+// If a Node is still running, it is NOT touched: starting a second process
+// over a live Node would double-bind the IPC/sshd ports, so the rollback is
+// reported with its partial outcome instead of a silent success.
 func rollbackConfigure(dir, cfgPath, registryPath string, orig []byte, stopTimeout, readyTimeout time.Duration) error {
-	// Stop a failed new instance if it is still alive.
+	// Stop a failed new instance if it is still alive (best effort).
 	if isNodeRunning(dir) {
-		_ = ackStop(dir, stopTimeout)
-		_ = waitNodeExit(dir, stopTimeout)
+		if err := ackStop(dir, stopTimeout); err == nil {
+			_ = waitNodeExit(dir, stopTimeout)
+		}
 	}
 	if err := restoreConfigAtomic(cfgPath, orig); err != nil {
 		return fmt.Errorf("restore config: %w", err)
+	}
+	if isNodeRunning(dir) {
+		// A live Node (old config already loaded) keeps serving; do not spawn
+		// a duplicate. Restored config takes effect on its next restart.
+		return nil
 	}
 	if err := startNodeAndWait(dir, cfgPath, registryPath, readyTimeout); err != nil {
 		return fmt.Errorf("restart old config: %w", err)

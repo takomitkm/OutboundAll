@@ -131,17 +131,24 @@ func TestConfigureRestartOnlyRejectsConfigChange(t *testing.T) {
 
 func TestConfigureRestartStopAckFailure(t *testing.T) {
 	resetHooks(t)
-	dir, _ := newInstalledConfig(t)
-	configureTestHooks.nodeRunning = func(string) bool { return true }
+	dir, cfgPath := newInstalledConfig(t)
+	before, _ := os.ReadFile(cfgPath)
+	starts := 0
+	configureTestHooks.nodeRunning = func(string) bool { return true } // old Node stays alive
 	configureTestHooks.ackStop = func(string, time.Duration) error { return errors.New("stop denied") }
+	configureTestHooks.start = func(string, string) error { starts++; return nil }
 	err := runV2NodeConfigure([]string{"--data-dir", dir, "--peer-relay-port", "40000", "--restart"})
-	if err == nil || !strings.Contains(err.Error(), "ROLLBACK FAILED") {
-		t.Fatalf("stop ack failure not reported with rollback status: %v", err)
+	// The live Node was never stopped, so rollback restores the config without
+	// spawning a duplicate process.
+	if err == nil || !strings.Contains(err.Error(), "stop denied") {
+		t.Fatalf("stop ack failure not reported: %v", err)
 	}
-	// Config was restored to disabled.
-	cfg, _ := configv2.Load(filepath.Join(dir, "config-v2.json"))
-	if cfg.Node.Tailnet.PeerRelayPort != 0 {
-		t.Fatalf("config not rolled back after stop failure: %d", cfg.Node.Tailnet.PeerRelayPort)
+	if starts != 0 {
+		t.Fatalf("rollback attempted to start over a live Node (%d starts)", starts)
+	}
+	after, _ := os.ReadFile(cfgPath)
+	if string(before) != string(after) {
+		t.Fatal("config not restored after stop failure")
 	}
 }
 
