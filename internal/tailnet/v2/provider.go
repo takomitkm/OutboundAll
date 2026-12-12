@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,6 +21,10 @@ import (
 	"github.com/takomitkm/outboundall/internal/platform"
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
+	_ "tailscale.com/feature/relayserver" // register Tailscale's native UDP Peer Relay server extension
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
+	relaystatus "tailscale.com/net/udprelay/status"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 )
@@ -105,8 +110,45 @@ func (p *Provider) Start(ctx context.Context, authKey string) error {
 		s.Close()
 		return errors.New("tailnet: up returned no tailnet IP")
 	}
+	if err := configurePeerRelay(ctx, s, &p.cfg.Tailnet); err != nil {
+		s.Close()
+		return err
+	}
 	p.server = s
 	p.started = true
+	return nil
+}
+
+// configurePeerRelay opts this node into Tailscale's native Peer Relay server.
+// It only sets ipn.Prefs; Tailscale handles endpoint advertisement, discovery,
+// capability checks, relaying, and path selection. Direct UDP and DERP stay
+// enabled and keep their native priority.
+func configurePeerRelay(ctx context.Context, s *tsnet.Server, tn *cfgv2.Tailnet) error {
+	port := tn.PeerRelayPort
+	if port == 0 {
+		return nil
+	}
+	lc, err := s.LocalClient()
+	if err != nil {
+		return fmt.Errorf("tailnet: peer relay local client: %w", err)
+	}
+	mp := &ipn.MaskedPrefs{RelayServerPortSet: true}
+	mp.Prefs.RelayServerPort = &port
+	if len(tn.PeerRelayStaticEndpoints) > 0 {
+		eps := make([]netip.AddrPort, 0, len(tn.PeerRelayStaticEndpoints))
+		for _, raw := range tn.PeerRelayStaticEndpoints {
+			ap, err := netip.ParseAddrPort(raw)
+			if err != nil {
+				return fmt.Errorf("tailnet: peer relay endpoint %q: %w", raw, err)
+			}
+			eps = append(eps, ap)
+		}
+		mp.RelayServerStaticEndpointsSet = true
+		mp.Prefs.RelayServerStaticEndpoints = eps
+	}
+	if _, err := lc.EditPrefs(ctx, mp); err != nil {
+		return fmt.Errorf("tailnet: enable peer relay: %w", err)
+	}
 	return nil
 }
 
@@ -169,6 +211,80 @@ func (p *Provider) LocalClient() (*local.Client, error) {
 		return nil, ErrNotStarted
 	}
 	return s.LocalClient()
+}
+
+// PathType is the transport class Tailscale is actually using for a peer.
+// Values are reported from runtime state, never inferred from ping success.
+type PathType string
+
+const (
+	PathDirect    PathType = "direct"
+	PathPeerRelay PathType = "peer-relay"
+	PathDERP      PathType = "derp"
+	PathNone      PathType = "none"
+)
+
+// PathState is the observed state of one peer's transport path.
+type PathState struct {
+	Type      PathType
+	Endpoint  string // direct address, relay ip:port:vni, or DERP region code
+	PeerRelay string // raw ipnstate PeerStatus.PeerRelay value, when set
+	Relay     string // raw DERP region code, when set
+}
+
+// PeerPaths reads Tailscale's own per-peer connection state. Selection order is
+// direct > peer-relay > DERP, mirroring magicsock: CurAddr means a direct
+// endpoint was established; PeerRelay means a Geneve-encapsulated UDP relay
+// path; Relay alone means DERP. A node serving as a relay for traffic bound to
+// itself is reported as peer-relay like any other relay path.
+func (p *Provider) PeerPaths(ctx context.Context) (map[string]PathState, error) {
+	lc, err := p.LocalClient()
+	if err != nil {
+		return nil, err
+	}
+	st, err := lc.Status(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("tailnet: status: %w", err)
+	}
+	out := make(map[string]PathState, len(st.Peer))
+	for nodeKey, ps := range st.Peer {
+		out[nodeKey.String()] = classifyPeerPath(ps)
+	}
+	return out, nil
+}
+
+// classifyPeerPath maps a single ipnstate peer status to the observed path.
+// Direct wins over relay, which wins over DERP, matching magicsock's
+// bestAddr/bestDERP selection rather than assuming ping success implies direct.
+func classifyPeerPath(ps *ipnstate.PeerStatus) PathState {
+	state := PathState{Type: PathNone}
+	if ps == nil {
+		return state
+	}
+	state.PeerRelay, state.Relay = ps.PeerRelay, ps.Relay
+	switch {
+	case ps.CurAddr != "":
+		state.Type, state.Endpoint = PathDirect, ps.CurAddr
+	case ps.PeerRelay != "":
+		state.Type, state.Endpoint = PathPeerRelay, ps.PeerRelay
+	case ps.Relay != "":
+		state.Type, state.Endpoint = PathDERP, ps.Relay
+	}
+	return state
+}
+
+// RelayServerSessions reports the native Tailscale peer relay server status.
+// It returns an error if the relay-server feature was not linked into the build.
+func (p *Provider) RelayServerSessions(ctx context.Context) (*relaystatus.ServerStatus, error) {
+	lc, err := p.LocalClient()
+	if err != nil {
+		return nil, err
+	}
+	st, err := lc.DebugPeerRelaySessions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("tailnet: peer relay sessions: %w", err)
+	}
+	return st, nil
 }
 
 // Close stops the provider and releases all tailnet resources.
