@@ -13,6 +13,10 @@ dist/
 !docs/v2-evidence/**/*.log
 !formal/TLC-OutboundAllV2.log
 
+# Python bytecode from validator self-tests
+__pycache__/
+*.pyc
+
 # TLC runtime metadata (regenerated on each model-check run)
 formal/states/
 .e2e-deps/

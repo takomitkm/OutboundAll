@@ -86,6 +86,12 @@ jobs:
           llvm-objcopy --version | head -1
           llvm-dwarfdump --version | head -1
           gdb-multiarch --version | head -1
+          go version
+          python3 --version
+          # Missing tooling is a hard failure; never silently skip validation.
+          for tool in objcopy llvm-objcopy llvm-objdump llvm-nm llvm-dwarfdump gdb-multiarch go python3; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing required tool: $tool"; exit 1; }
+          done
 
       - name: resolve tag
         shell: bash
@@ -105,6 +111,11 @@ jobs:
 
       - name: build matrix + detached symbols + validate
         shell: bash
+        env:
+          # The release runner is Linux; native macOS LLDB / Windows GDB run
+          # in the dedicated debugger jobs in ci.yml on the v2 branch. Here
+          # we enforce all static/section/identity gates fail-closed.
+          VALIDATOR_FLAGS: --static-only
         run: |
           set -euo pipefail
           chmod +x scripts/build-matrix.sh scripts/extract-symbols.sh
@@ -115,6 +126,21 @@ jobs:
           ls -l dist/symbols
           echo '--- manifest ---'
           cat dist/symbols/SYMBOLS-MANIFEST.json
+
+      - name: validator unit tests
+        shell: bash
+        run: python3 scripts/test_validate_symbols.py
+
+      - name: non-publishing release asset staging verification
+        # Verifies the exact 15 assets that `gh release create/upload` will
+        # receive: 6 executables + SHA256SUMS + 6 symbol zips +
+        # SYMBOLS-SHA256SUMS + SYMBOLS-MANIFEST.json. This step NEVER contacts
+        # GitHub; it is a hard gate before anything is published.
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-release-staging.py dist
+          echo "STAGING VERIFIED: 6 exe + 6 symbol archives + 3 checksum/manifest files"
 
       - name: write release notes
         shell: bash
@@ -149,7 +175,7 @@ jobs:
           |---|---|---|
           | Windows amd64/arm64 | `OutboundAll-debug-symbols-windows-*.zip` | GDB；Go DWARF in PE（**不是 PDB**，WinDbg 不可用） |
           | Linux amd64/arm64 | `OutboundAll-debug-symbols-linux-*.zip` | GDB；ELF `.gnu_debuglink` |
-          | macOS amd64/arm64 | `OutboundAll-debug-symbols-darwin-*.zip` | LLDB；dSYM 风格 Mach-O debug-only 文件，按 UUID 匹配 |
+          | macOS amd64/arm64 | `OutboundAll-debug-symbols-darwin-*.zip` | LLDB；自定义 detached Mach-O DWARF（MH_DSYM，按 UUID 匹配），**非 Apple .dSYM 目录包** |
 
           校验符号包：`cd symbols && sha256sum -c SYMBOLS-SHA256SUMS`。
           完整性清单见 `symbols/SYMBOLS-MANIFEST.json`（包含二进制、debug 文件、

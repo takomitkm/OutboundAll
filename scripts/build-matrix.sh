@@ -8,6 +8,9 @@ set -euo pipefail
 
 VERSION="${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)"
+# Extra flags for validate-symbols.py (e.g. --static-only on cross-platform
+# build jobs that cannot run native LLDB / Windows GDB).
+VALIDATOR_FLAGS="${VALIDATOR_FLAGS:-}"
 OUT="dist"
 # Debug info is NO LONGER removed at link time. Detached symbols are produced
 # by scripts/extract-symbols.sh from these exact binaries.
@@ -66,7 +69,10 @@ OA_VERSION="$VERSION" OA_COMMIT="$(git rev-parse HEAD 2>/dev/null || echo none)"
 )
 
 echo "--- validating binaries + symbols ---"
-python3 scripts/validate-symbols.py "$OUT"
+# Cross-platform build jobs cannot run native LLDB/Windows GDB. They use
+# --static-only; dedicated debugger jobs on matching host OS run the real
+# debugger checks. Release builds use full validation (no --static-only).
+python3 scripts/validate-symbols.py "$OUT" $VALIDATOR_FLAGS
 
 (
   cd "$OUT"

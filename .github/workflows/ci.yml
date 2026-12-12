@@ -105,6 +105,11 @@ jobs:
     name: build matrix + detached symbols + validate
     runs-on: ubuntu-latest
     needs: test
+    env:
+      # This job builds all six targets but only Linux GDB is native here.
+      # Dedicated debugger-* jobs below run real debugger validation on the
+      # matching host OS; this job runs static/section/identity gates only.
+      VALIDATOR_FLAGS: --static-only
     steps:
       - name: normalize git line endings
         run: git config --global core.autocrlf false
@@ -128,12 +133,26 @@ jobs:
               break
             done
           fi
+          # Missing validation tooling is a hard failure, not a silent skip.
+          for tool in objcopy llvm-objcopy llvm-objdump llvm-nm llvm-dwarfdump gdb-multiarch go python3; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing required tool: $tool"; exit 1; }
+          done
+          echo "--- validation tool versions ---"
+          go version
+          objcopy --version | head -1
           llvm-objcopy --version | head -1
+          llvm-dwarfdump --version | head -1
           gdb-multiarch --version | head -1
-      - name: build all targets + extract/validate symbols
+          python3 --version
+      - name: validator unit tests (mocked subprocesses)
+        run: python3 scripts/test_validate_symbols.py
+      - name: build all targets + extract/validate symbols (static gates)
         run: |
           chmod +x scripts/build-matrix.sh scripts/extract-symbols.sh
           ./scripts/build-matrix.sh "${{ github.ref_name }}-${{ github.sha }}"
+          # build-matrix.sh calls validate-symbols.py without --static-only;
+          # it cannot run native LLDB/Windows GDB here. The dedicated debugger
+          # jobs below run real debugger validation on the matching host OS.
       - name: upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -180,4 +199,153 @@ jobs:
           echo "install-with-bad-cred exit=$code"
           # must fail (not panic) with a nonzero exit
           test "$code" != "0"
+
+  debugger-linux:
+    name: debugger GDB (linux amd64 + arm64, native ELF)
+    runs-on: ubuntu-latest
+    needs: build-matrix
+    steps:
+      - name: normalize git line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OutboundAll-dist
+          path: dist
+      - name: install GDB + binutils
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq binutils llvm gdb-multiarch
+          for tool in llvm-objdump llvm-dwarfdump gdb-multiarch python3; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing $tool"; exit 1; }
+          done
+          gdb-multiarch --version | head -1
+      - name: GDB loads detached DWARF for both ELF targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/extract-symbols.sh
+          python3 scripts/validate-symbols.py dist \
+            --gdb gdb-multiarch \
+            --target linux/amd64 --target linux/arm64
+          echo "DEBUGGER VERIFICATION: linux/amd64 + linux/arm64 GDB PASS"
+
+  debugger-macos:
+    name: debugger LLDB (darwin amd64 + arm64, native Mach-O)
+    runs-on: macos-latest
+    needs: build-matrix
+    steps:
+      - name: normalize git line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OutboundAll-dist
+          path: dist
+      - name: install LLVM tools
+        run: |
+          set -euo pipefail
+          brew install llvm
+          LLVM_BIN="$(brew --prefix llvm)/bin"
+          for tool in llvm-objdump llvm-dwarfdump lldb; do
+            { command -v "$tool" || [ -x "$LLVM_BIN/$tool" ]; } \
+              || { echo "::error::missing $tool"; exit 1; }
+          done
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          "$(brew --prefix llvm)/bin/llvm-dwarfdump" --version | head -2
+          lldb --version | head -1
+      - name: LLDB loads detached Mach-O for both darwin targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/validate-symbols.py dist \
+            --llvm-dwarfdump llvm-dwarfdump --lldb lldb \
+            --target darwin/amd64 --target darwin/arm64
+          echo "DEBUGGER VERIFICATION: darwin/amd64 + darwin/arm64 LLDB PASS"
+
+  debugger-windows:
+    name: debugger GDB + native smoke (windows amd64 + arm64)
+    runs-on: windows-latest
+    needs: build-matrix
+    steps:
+      - name: normalize git line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OutboundAll-dist
+          path: dist
+      - name: install GDB + LLVM tools via MSYS2
+        shell: bash
+        run: |
+          set -euo pipefail
+          # windows-latest ships MSYS2; install MinGW GDB and LLVM for PE DWARF.
+          C:/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-x86_64-gdb mingw-w64-x86_64-llvm
+          echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
+          for tool in gdb llvm-objcopy llvm-objdump llvm-nm llvm-dwarfdump python; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "::error::missing $tool"; exit 1; }
+          done
+          echo "--- Windows validation tool versions ---"
+          gdb --version | head -1
+          llvm-objcopy --version | head -1
+          llvm-dwarfdump --version | head -1
+          python --version
+      - name: GDB explicitly loads detached PE DWARF
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/validate-symbols.py dist \
+            --gdb gdb \
+            --target windows/amd64 --target windows/arm64
+          echo "DEBUGGER VERIFICATION: windows/amd64 + windows/arm64 GDB explicit-load PASS"
+      - name: native Windows executable smoke tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($arch in @('amd64','arm64')) {
+            $exe = "dist/OutboundAll-windows-$arch.exe"
+            if (-not (Test-Path $exe)) { throw "missing $exe" }
+            # arm64 PE cannot execute on an amd64 hosted runner; static checks
+            # cover that target, native execution is only claimed for amd64.
+            if ($arch -ne 'amd64') {
+              Write-Host "SKIP native execution: $arch PE on amd64 runner (static+debugger checks only)"
+              continue
+            }
+            $v = & $exe version
+            if ($LASTEXITCODE -ne 0) { throw "version failed for $exe (exit $LASTEXITCODE)" }
+            Write-Host "version: $v"
+            $d = & $exe doctor
+            if ($LASTEXITCODE -ne 0) { throw "doctor failed for $exe (exit $LASTEXITCODE)" }
+            Write-Host "doctor: $d"
+            $u = & $exe 2>&1
+            Write-Host "startup exit: $LASTEXITCODE"
+            if ($LASTEXITCODE -eq 0) { throw "expected nonzero usage exit for bare startup" }
+          }
+
+  release-staging-test:
+    name: non-publishing release asset staging verification
+    runs-on: ubuntu-latest
+    needs: build-matrix
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OutboundAll-dist
+          path: dist
+      - name: verify exact 15-asset staging list (no publish)
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-release-staging.py dist
+          echo "RELEASE STAGING PASS: no release was created, no tag pushed, nothing published"
+      - name: emit before/after symbol evidence table
+        run: |
+          set -euo pipefail
+          python3 scripts/emit-symbol-evidence.py dist | tee symbol-evidence.md
+      - name: upload symbol evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: OutboundAll-symbol-evidence
+          path: symbol-evidence.md
+          retention-days: 14
 
