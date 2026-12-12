@@ -434,8 +434,14 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
     d = macho_sections(tools, dbg, tag, "detached Mach-O")
     if "__debug_info" not in d and "__zdebug_info" not in d:
         fail(f"{tag}: detached Mach-O file has no DWARF sections")
-    if "__text" in d:
-        fail(f"{tag}: detached Mach-O contains __text (not a debug-only file)")
+    # A real dSYM carries __text section *headers* (address/size) but no text
+    # bytes: its section file offset must be 0. Reject any file that actually
+    # embeds the executable's text bytes.
+    for block in d.split("Section {")[1:]:
+        if "Name: __text" in block:
+            m = re.search(r"Offset:\s*(0x[0-9a-fA-F]+|\d+)", block)
+            if m and int(m.group(1), 0) != 0:
+                fail(f"{tag}: detached Mach-O contains __text data (offset {m.group(1)})")
 
     dd = require_tool(tools, "llvm_dwarfdump", tools.llvm_dwarfdump, tag)
     if dd:
@@ -663,7 +669,8 @@ def main(dist: Path, tools: Tools, *, debugger: bool = True,
         for line in FAIL:
             print("  FAIL:", line)
         print(f"\nSYMBOL VALIDATION FAILED ({len(FAIL)} failure(s))")
-        return 1    print("ALL MANDATORY SYMBOL CHECKS PASSED")
+        return 1
+    print("ALL MANDATORY SYMBOL CHECKS PASSED")
     if not debugger:
         print("NOTE: --static-only was used; debugger loading was NOT verified.")
     return 0

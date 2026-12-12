@@ -76,11 +76,20 @@ architecture, `.gnu_debuglink`, Go runtime metadata, GDB exit status and
 ### macOS Mach-O — LLDB, custom detached file (not a .dSYM bundle)
 
 Go's internal linker emits DWARF directly into `__debug_*` sections with no
-debug map. Apple's `dsymutil` therefore reports "no debug symbols" for these
-binaries and **cannot** be used to regenerate symbols. The extractor instead
-uses `scripts/macho_debugcopy.py` to build a **custom** detached Mach-O debug
-file: `MH_DSYM` with an `__DWARF` segment, the original `LC_UUID`, and no
-`__text`. This is *not* an Apple-generated `.dSYM` bundle directory.
+debug map. Apple's `dsymutil` therefore cannot regenerate symbols: on a macOS
+host it exits 0 but prints `warning: no debug symbols in executable` and writes
+an empty ~8 KB dSYM. The extractor instead uses `scripts/macho_debugcopy.py`
+to build a **custom** detached Mach-O debug file that mirrors a real dSYM:
+`MH_DSYM`, `LC_UUID` and `LC_BUILD_VERSION`/`LC_VERSION_MIN_*` copied from the
+executable, an `__TEXT` segment carrying the executable's section addresses,
+an `__DWARF` segment with the real debug section data, and empty
+`LC_SYMTAB`/`LC_DYSYMTAB` commands. This is *not* an Apple-generated `.dSYM`
+bundle directory; it is a single debug-only Mach-O file.
+
+The copied `LC_BUILD_VERSION` matters: without it LLDB derives the debug file's
+architecture as `arm64-apple-*` (unknown OS) while the executable is
+`arm64-apple-macosx…`, and `target symbols add` rejects the file with
+"does not match any existing module".
 
 Load it in a fresh LLDB session against the exact matching executable:
 
@@ -95,10 +104,11 @@ lldb --batch --no-lldbinit \
 
 CI (`debugger-macos` job, `macos-latest`) runs the validator in debugger mode
 for **both** `darwin/amd64` and `darwin/arm64`: it checks file type
-(`MH_EXECUTE` / `MH_DSYM`), CPU architecture, matching `LC_UUID`, real
-`__DWARF` sections with no `__text`, LLDB resolving `main.main` to
-`cmd/OutboundAll/main.go`, and a usable breakpoint location. Runtime execution
-of macOS binaries is still **not** claimed.
+(`MH_DSYM` / `DWARFSymbol`), CPU architecture, matching `LC_UUID`, real
+`__DWARF` sections with no `__text` data, LLDB's `symbol file … has been added
+to …` confirmation, `main.main` resolving to `cmd/OutboundAll/main.go`, and a
+usable breakpoint location. Runtime execution of macOS binaries is still
+**not** claimed.
 
 ### Windows PE — GDB, Go DWARF (NOT PDB), EXE is not stripped
 

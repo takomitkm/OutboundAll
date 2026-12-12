@@ -1,5 +1,5 @@
-name: macos-llvm-probe6
-# TEMPORARY diagnostic: test the rewritten dSYM builder with real LLDB.
+name: macos-llvm-probe7
+# TEMPORARY diagnostic: test new dSYM builder on an unstripped Go Mach-O.
 on:
   workflow_dispatch:
   push:
@@ -14,33 +14,29 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: download dist artifact
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          aid=$(gh api repos/${{ github.repository }}/actions/runs/49033110912/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-dist") | .id')
-          gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" > /tmp/dist.zip
-          mkdir -p dist && cd dist && unzip -q /tmp/dist.zip
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
       - name: install llvm
         run: |
           brew install llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: new builder + LLDB
+      - name: build unstripped Go exe + dSYM builder + LLDB
         run: |
           set -x
-          cd dist
-          E="$PWD/OutboundAll-darwin-arm64"
-          python3 "$GITHUB_WORKSPACE/scripts/macho_debugcopy.py" "$E" /tmp/new.debug; echo "BUILDER_RC=$?"
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-X main.version=probe -X main.commit=probe" -o /tmp/Unbound-darwin-arm64 ./cmd/OutboundAll
+          echo "BUILD_RC=$?"
+          python3 "$GITHUB_WORKSPACE/scripts/macho_debugcopy.py" /tmp/Unbound-darwin-arm64 /tmp/new.debug; echo "BUILDER_RC=$?"
           llvm-readobj --file-headers /tmp/new.debug | head -22
+          llvm-dwarfdump --uuid /tmp/Unbound-darwin-arm64
           llvm-dwarfdump --uuid /tmp/new.debug
-          echo "=== lldb direct add (new builder) ==="
+          echo "=== LLDB direct add ==="
           lldb --batch --no-lldbinit \
-            -o "target create $E" \
+            -o "target create /tmp/Unbound-darwin-arm64" \
             -o "target symbols add /tmp/new.debug" \
             -o "image lookup -n main.main" \
             -o "breakpoint set --name main.main" 2>&1 || echo "NEW_LLDB_RC=$?"
-          echo "=== bundle automatic discovery (new builder) ==="
-          mkdir -p "$E.dSYM/Contents/Resources/DWARF"
-          cp /tmp/new.debug "$E.dSYM/Contents/Resources/DWARF/OutboundAll-darwin-arm64"
-          lldb --batch --no-lldbinit -o "target create $E" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "NEW_AUTO_RC=$?"
+          echo "=== automatic dSYM discovery ==="
+          mkdir -p /tmp/Unbound-darwin-arm64.dSYM/Contents/Resources/DWARF
+          cp /tmp/new.debug /tmp/Unbound-darwin-arm64.dSYM/Contents/Resources/DWARF/Unbound-darwin-arm64
+          lldb --batch --no-lldbinit -o "target create /tmp/Unbound-darwin-arm64" -o "image lookup -n main.main" -o "breakpoint set --name main.main" 2>&1 || echo "NEW_AUTO_RC=$?"
