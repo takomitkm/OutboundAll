@@ -1,0 +1,64 @@
+name: macos-llvm-probe17
+# TEMPORARY diagnostic: attach to the STRIPPED exe exactly like CI.
+on:
+  workflow_dispatch:
+  push:
+    branches: [v2]
+    paths: ['.github/workflows/macos-probe.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: download dist + symbols from final run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist dist/symbols
+          aid=$(gh api repos/${{ github.repository }}/actions/runs/49040689004/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-dist") | .id')
+          gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" > /tmp/dist.zip
+          (cd dist && unzip -q /tmp/dist.zip)
+          sid=$(gh api repos/${{ github.repository }}/actions/runs/49040689004/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-debug-symbols") | .id')
+          gh api "repos/${{ github.repository }}/actions/artifacts/$sid/zip" > /tmp/sym.zip
+          (cd dist/symbols && unzip -q /tmp/sym.zip)
+          ls -l dist/OutboundAll-darwin-* dist/symbols/*.zip | head
+      - name: install llvm
+        run: |
+          brew install llvm
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+      - name: inspect CI artifact
+        run: |
+          set -x
+          cd dist
+          mkdir -p probe && unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe >/dev/null
+          E="$PWD/OutboundAll-darwin-arm64"
+          D="$PWD/probe/OutboundAll-darwin-arm64.debug"
+          echo "=== exe header ==="; llvm-readobj --file-headers "$E" | head -22
+          echo "=== dbg header ==="; llvm-readobj --file-headers "$D" | head -22
+          echo "=== uuids ==="; llvm-dwarfdump --uuid "$E"; llvm-dwarfdump --uuid "$D"
+          echo "=== lldb specs + add ==="
+          lldb --batch --no-lldbinit \
+            -o "target create $E" \
+            -o "script print('EXE', lldb.SBModuleSpecList.GetModuleSpecifications('$E'))" \
+            -o "script print('DBG', lldb.SBModuleSpecList.GetModuleSpecifications('$D'))" \
+            -o "target symbols add $D" \
+            -o "image lookup -n main.main" 2>&1 || echo "CI_ARTIFACT_RC=$?"
+      - name: reproduce local strip pipeline
+        run: |
+          set -x
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p /tmp/p17
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p17/u ./cmd/OutboundAll
+          python3 scripts/macho_debugcopy.py /tmp/p17/u /tmp/p17/u.debug
+          cp /tmp/p17/u /tmp/p17/u.stripped
+          llvm-objcopy --strip-all /tmp/p17/u.stripped
+          echo "=== stripped exe header ==="; llvm-readobj --file-headers /tmp/p17/u.stripped | head -22
+          lldb --batch --no-lldbinit \
+            -o "target create /tmp/p17/u.stripped" \
+            -o "target symbols add /tmp/p17/u.debug" \
+            -o "image lookup -n main.main" 2>&1 || echo "STRIPPED_RC=$?"

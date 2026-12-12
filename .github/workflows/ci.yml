@@ -361,6 +361,9 @@ jobs:
           $shaAfter = (Get-FileHash -Algorithm SHA256 $src).Hash
           Write-Host "STRIP_PROBE shipping_unchanged=$($shaBefore -eq $shaAfter)"
           Write-Host "STRIP_PROBE shipping_artifact=kept-unstripped"
+          # Evidence-only step: a rejected stripped copy is the expected
+          # outcome and must not fail the job.
+          exit 0
 
   debugger-windows-cross:
     name: debugger GDB cross-check (windows amd64 + arm64 PE, gdb-multiarch)
