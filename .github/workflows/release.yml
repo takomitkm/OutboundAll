@@ -5,6 +5,7 @@ name: release
 #
 # 仓库默认 workflow 权限是 read-only，所以 publish job 显式声明 contents: write。
 # 发布前先跑 gofmt + vet + test 作为 gate：测试不过就不发。
+# 每个二进制的 detached debug symbols 单独打包、单独校验、单独上传。
 
 on:
   push:
@@ -46,7 +47,7 @@ jobs:
         run: go test ./... -count=1
 
   release:
-    name: build matrix + publish
+    name: build matrix + detached symbols + publish
     needs: gate
     runs-on: ubuntu-latest
     permissions:
@@ -60,6 +61,31 @@ jobs:
         with:
           go-version: '1.27'
           cache: true
+
+      - name: install symbol tooling
+        # Real detached symbols need: GNU objcopy (PE amd64 extraction), LLVM
+        # objcopy (ELF + Mach-O + PE arm64), llvm-dwarfdump (UUIDs), and
+        # gdb-multiarch (symbol resolution). Ubuntu ships binutils+gdb; install
+        # LLVM and expose unversioned tool names for the scripts.
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq binutils llvm gdb-multiarch
+          if ! command -v llvm-objcopy >/dev/null 2>&1; then
+            for d in /usr/lib/llvm-*/bin; do
+              [ -x "$d/llvm-objcopy" ] || continue
+              sudo ln -sf "$d/llvm-objcopy" /usr/local/bin/llvm-objcopy
+              sudo ln -sf "$d/llvm-objdump" /usr/local/bin/llvm-objdump
+              sudo ln -sf "$d/llvm-nm" /usr/local/bin/llvm-nm
+              sudo ln -sf "$d/llvm-dwarfdump" /usr/local/bin/llvm-dwarfdump
+              break
+            done
+          fi
+          objcopy --version | head -1
+          llvm-objcopy --version | head -1
+          llvm-dwarfdump --version | head -1
+          gdb-multiarch --version | head -1
 
       - name: resolve tag
         shell: bash
@@ -77,14 +103,18 @@ jobs:
           echo "TAG=${TAG}" >> "$GITHUB_ENV"
           echo "release tag = ${TAG}"
 
-      - name: build matrix
+      - name: build matrix + detached symbols + validate
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x scripts/build-matrix.sh   # committed as 100644, same as ci.yml does
+          chmod +x scripts/build-matrix.sh scripts/extract-symbols.sh
           ./scripts/build-matrix.sh "$TAG"
           echo '--- dist ---'
           ls -l dist
+          echo '--- dist/symbols ---'
+          ls -l dist/symbols
+          echo '--- manifest ---'
+          cat dist/symbols/SYMBOLS-MANIFEST.json
 
       - name: write release notes
         shell: bash
@@ -95,8 +125,8 @@ jobs:
           把**没有公网 IP、不能开入站端口、不给管理员**的机器拨回家。一个二进制，三个角色：
           `node` / `controller` / `relay`。
 
-          本 release 由 CI 从 `go` 分支构建（代码存档点 `0b78c37`），先过 `gofmt` + `go vet`
-          + `go test ./...`，再产出六平台矩阵。
+          本 release 由 CI 从 `v2` 分支构建，先过 `gofmt` + `go vet`
+          + `go test ./...`，再产出六平台矩阵与每个平台的 detached debug symbols。
 
           ## 下载
 
@@ -108,7 +138,27 @@ jobs:
           | `OutboundAll-linux-arm64` | Linux ARM64 |
           | `OutboundAll-darwin-amd64` | macOS Intel（未实机验证） |
           | `OutboundAll-darwin-arm64` | macOS Apple Silicon（未实机验证） |
-          | `SHA256SUMS` | 全部二进制的校验和 |
+          | `SHA256SUMS` | 全部可执行文件的校验和 |
+
+          ## 调试符号（单独下载）
+
+          `symbols/` 下每个平台的 debug 包与可执行文件一一对应，内含 detached
+          symbols、`README.txt`（提取与加载方法）及匹配的 build ID / SHA-256：
+
+          | 平台 | 符号包 | 调试器 / 格式 |
+          |---|---|---|
+          | Windows amd64/arm64 | `OutboundAll-debug-symbols-windows-*.zip` | GDB；Go DWARF in PE（**不是 PDB**，WinDbg 不可用） |
+          | Linux amd64/arm64 | `OutboundAll-debug-symbols-linux-*.zip` | GDB；ELF `.gnu_debuglink` |
+          | macOS amd64/arm64 | `OutboundAll-debug-symbols-darwin-*.zip` | LLDB；dSYM 风格 Mach-O debug-only 文件，按 UUID 匹配 |
+
+          校验符号包：`cd symbols && sha256sum -c SYMBOLS-SHA256SUMS`。
+          完整性清单见 `symbols/SYMBOLS-MANIFEST.json`（包含二进制、debug 文件、
+          归档各自的 SHA-256、Go build ID、commit、toolchain、version）。
+
+          已知限制：Windows PE 无法用 objcopy/llvm-objcopy 安全地剥离调试节（会破坏
+          Go 的 PE 运行时布局，Windows loader 拒绝加载），因此 Windows 可执行文件保留
+          DWARF 节；符号包仍提供独立的 detached DWARF 供 GDB 加载。详见仓库
+          `docs/DEBUG_SYMBOLS.md`。
 
           ## 平台状态
 
@@ -152,16 +202,18 @@ jobs:
             `docs/ARCHITECTURE.md` / `man` 里提到的 `OutboundAlld.exe` 尚未实现（`cmd/` 只有
             `OutboundAll`），构建矩阵也只产出一个 Windows 二进制。
           - macOS 只保证能编译，未做运行验证。
+          - Windows PE detached symbols 仅适用于 GDB，不是 PDB。
 
           ## 校验
 
               sha256sum -c SHA256SUMS                                  # Linux / macOS
+              cd symbols && sha256sum -c SYMBOLS-SHA256SUMS            # debug archives
               Get-FileHash -Algorithm SHA256 .\OutboundAll-windows-amd64.exe   # Windows
 
           ## 源码
 
-          分支 `go`，代码存档点 `0b78c37`；本 tag 额外包含 release 工作流一个提交。
-          文档见仓库 `docs/`（NODE_MANUAL / CONTROLLER_MANUAL / RELAY_MANUAL / SECURITY_MODEL / PITFALLS）。
+          分支 `v2`；文档见仓库 `docs/`（NODE_MANUAL / CONTROLLER_MANUAL / RELAY_MANUAL /
+          SECURITY_MODEL / PITFALLS / DEBUG_SYMBOLS）。
           NOTES
 
       - name: publish
@@ -170,11 +222,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # ONLY the publish job has contents:write. Symbol archives are uploaded
+          # separately from executables and are never matched by OutboundAll-*.
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG already exists -- re-uploading assets with --clobber"
-            gh release upload "$TAG" dist/OutboundAll-* dist/SHA256SUMS --clobber
+            gh release upload "$TAG" dist/OutboundAll-* dist/SHA256SUMS \
+              dist/symbols/OutboundAll-debug-symbols-*.zip \
+              dist/symbols/SYMBOLS-SHA256SUMS \
+              dist/symbols/SYMBOLS-MANIFEST.json \
+              --clobber
           else
             gh release create "$TAG" dist/OutboundAll-* dist/SHA256SUMS \
+              dist/symbols/OutboundAll-debug-symbols-*.zip \
+              dist/symbols/SYMBOLS-SHA256SUMS \
+              dist/symbols/SYMBOLS-MANIFEST.json \
               --target "$GITHUB_SHA" \
               --title "OutboundAll ${TAG} (Go edition)" \
               --notes-file RELEASE_NOTES.md
