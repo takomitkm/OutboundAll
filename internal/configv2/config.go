@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -60,6 +61,14 @@ type Tailnet struct {
 	AuthKeyEnv   string   `json:"auth_key_env"` // env var name holding the short-lived key, never the key itself
 	EnrollTags   []string `json:"enroll_tags"`
 	RequireReady bool     `json:"require_ready"`
+
+	// PeerRelayPort enables this node as a Tailscale Peer Relay server when
+	// non-zero. Zero (the default) leaves the feature off. Tailscale still
+	// selects direct P2P first; the relay is only a fallback path, and DERP
+	// stays available. No custom packet forwarding is involved.
+	PeerRelayPort uint16 `json:"peer_relay_port,omitempty"`
+	// PeerRelayStaticEndpoints are advertised as extra relay candidates.
+	PeerRelayStaticEndpoints []string `json:"peer_relay_static_endpoints,omitempty"`
 }
 
 // SSHD is the loopback-only OpenSSH endpoint the bridge forwards to.
@@ -252,6 +261,11 @@ func (c *Config) Validate() error {
 	}
 	if c.Node.Tailnet.ControlURL == "" {
 		return fmt.Errorf("tailnet.control_url is required")
+	}
+	for _, ep := range c.Node.Tailnet.PeerRelayStaticEndpoints {
+		if _, err := netip.ParseAddrPort(ep); err != nil {
+			return fmt.Errorf("tailnet.peer_relay_static_endpoints: %q: %w", ep, err)
+		}
 	}
 
 	// P0 PQ gates: hybrid WireGuard + PQ-only SSH KEX are mandatory in

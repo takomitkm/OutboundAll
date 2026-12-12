@@ -13,11 +13,13 @@ import (
 const Version = canonical.Version
 
 type Tailnet struct {
-	ControlURL    string   `json:"control_url"`
-	StateDir      string   `json:"state_dir"`
-	ListenAddress string   `json:"listen_address"`
-	Hostname      string   `json:"hostname"`
-	Tags          []string `json:"tags,omitempty"`
+	ControlURL               string   `json:"control_url"`
+	StateDir                 string   `json:"state_dir"`
+	ListenAddress            string   `json:"listen_address"`
+	Hostname                 string   `json:"hostname"`
+	Tags                     []string `json:"tags,omitempty"`
+	PeerRelayPort            uint16   `json:"peer_relay_port,omitempty"`
+	PeerRelayStaticEndpoints []string `json:"peer_relay_static_endpoints,omitempty"`
 }
 
 type SSHD struct {
@@ -88,6 +90,8 @@ func (c *NodeConfig) ToCanonical() *canonical.Config {
 				ControlURL: c.Tailnet.ControlURL, StateDir: c.Tailnet.StateDir,
 				ListenAddr: c.Tailnet.ListenAddress, Hostname: c.Tailnet.Hostname,
 				EnrollTags: c.Tailnet.Tags, RequireReady: true,
+				PeerRelayPort:            c.Tailnet.PeerRelayPort,
+				PeerRelayStaticEndpoints: c.Tailnet.PeerRelayStaticEndpoints,
 			},
 			SSHD: canonical.SSHD{
 				Listen: c.SSHD.Listen, OpenSSHDir: c.SSHD.OpenSSHDir,
@@ -129,7 +133,9 @@ func FromCanonical(c *canonical.Config) *NodeConfig {
 		Tailnet: Tailnet{
 			ControlURL: c.Node.Tailnet.ControlURL, StateDir: c.Node.Tailnet.StateDir,
 			ListenAddress: c.Node.Tailnet.ListenAddr, Hostname: c.Node.Tailnet.Hostname,
-			Tags: c.Node.Tailnet.EnrollTags,
+			Tags:                     c.Node.Tailnet.EnrollTags,
+			PeerRelayPort:            c.Node.Tailnet.PeerRelayPort,
+			PeerRelayStaticEndpoints: c.Node.Tailnet.PeerRelayStaticEndpoints,
 		},
 		SSHD: SSHD{
 			Listen: c.Node.SSHD.Listen, OpenSSHDir: c.Node.SSHD.OpenSSHDir,
