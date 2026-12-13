@@ -83,7 +83,6 @@ def parse(data: bytes) -> dict:
         "text_seg": None,
         "debug_sections": [],
         "symtab": None,
-        "dysymtab": None,
     }
     off = header_size
     for _ in range(ncmds):
@@ -96,8 +95,6 @@ def parse(data: bytes) -> dict:
             symoff, nsyms, stroff, strsize = struct.unpack_from("<IIII", data, off + 8)
             info["symtab"] = {"symoff": symoff, "nsyms": nsyms,
                               "stroff": stroff, "strsize": strsize}
-        elif cmd == LC_DYSYMTAB:
-            info["dysymtab"] = data[off + 8:off + 80]
         elif cmd in VERSION_COMMANDS:
             info["version_cmds"].append(data[off:off + cmdsize])
         elif cmd == LC_SEGMENT_64:
@@ -218,11 +215,15 @@ def build(parsed) -> bytes:
                            sym_start + NLIST_64_SIZE * nsyms, strsize)
     else:
         out += struct.pack("<IIIIII", LC_SYMTAB, symtab_cmd, 0, 0, 0, 0)
-    if parsed.get("dysymtab"):
-        out += struct.pack("<II", LC_DYSYMTAB, dysymtab_cmd) + parsed["dysymtab"]
-    else:
-        out += struct.pack("<IIIIIIIIIIIIIIIIIIII", LC_DYSYMTAB, dysymtab_cmd,
-                           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    # LC_DYSYMTAB with a ZERO payload. The executable's ancillary-table offsets
+    # (indirectsymoff, extrefsymoff, modtaboff, ...) are relative to the
+    # executable's file layout and point past the end of the much smaller
+    # detached file, which makes llvm-readobj and llvm-dwarfdump reject it as
+    # "truncated or malformed object". LLDB ignores these fields, but the static
+    # validator does not. A detached debug file has no indirect/external/
+    # relocation tables, so zeros are the correct payload.
+    out += struct.pack("<IIIIIIIIIIIIIIIIIIII", LC_DYSYMTAB, dysymtab_cmd,
+                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     out += b"\0" * (data_start - len(out))
     out += nlist
     out += b"\0" * (sym_start + nlist_size - len(out))

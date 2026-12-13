@@ -193,7 +193,8 @@ macOS Mach-O (LLDB):
   This is a detached Mach-O DWARF file (MH_DSYM with an __DWARF segment) built
   by scripts/macho_debugcopy.py. It mirrors a dSYM's structure (LC_UUID and
   LC_BUILD_VERSION copied from the executable, __TEXT section addresses,
-  LC_SYMTAB/LC_DYSYMTAB), but it is NOT an Apple .dSYM bundle directory.
+  LC_SYMTAB/LC_DYSYMTAB; the LC_DYSYMTAB payload is all zeros so llvm-readobj
+  and llvm-dwarfdump accept the file), but it is NOT an Apple .dSYM bundle directory.
   Go's internal linker emits DWARF directly with no debug map, so `dsymutil`
   exits 0 but reports "no debug symbols" and writes an empty dSYM; do not run
   dsymutil on these binaries.

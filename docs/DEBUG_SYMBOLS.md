@@ -85,7 +85,10 @@ to build a **custom** detached Mach-O debug file that mirrors a real dSYM:
 `MH_DSYM`, `LC_UUID` and `LC_BUILD_VERSION`/`LC_VERSION_MIN_*` copied from the
 executable, an `__TEXT` segment carrying the executable's section addresses,
 an `__DWARF` segment with the real debug section data, and `LC_SYMTAB` /
-`LC_DYSYMTAB` commands.
+`LC_DYSYMTAB` commands (the `LC_DYSYMTAB` payload is all zeros: the
+executable's ancillary-table offsets are relative to its own file layout and
+point past the end of the smaller detached file, which would make
+`llvm-readobj`/`llvm-dwarfdump` reject it as "truncated or malformed object").
 
 The copied `LC_SYMTAB` is **not empty**: it carries the executable's nlist
 records and string table. A detached Mach-O with `nsyms=0` is rejected by LLDB

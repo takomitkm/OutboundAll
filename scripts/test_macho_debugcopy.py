@@ -74,7 +74,14 @@ def build_fake_exe(with_symtab: bool = True) -> tuple[bytes, int]:
         # is laid out right after them. Compute its offset once the full load
         # command block size is known.
         symtab_cmd = struct.pack("<IIIIII", 0x2, 24, 0, SYMTAB_NLIST, 0, SYMTAB_STRTAB_SIZE)
-        dysymtab_cmd = struct.pack("<II", 0xB, 80) + b"\0" * 72
+        # DYSYMTAB payload with a NON-ZERO indirectsymoff: a real Go exe's
+        # ancillary-table offsets point into its own large file layout, far past
+        # the end of the small detached file. llvm-readobj rejects such a file
+        # ("indirectsymoff ... extends past the end of the file"); the builder
+        # must ZERO the payload.
+        dysym_payload = bytearray(72)
+        struct.pack_into("<I", dysym_payload, 24, 0x400000)  # indirectsymoff
+        dysymtab_cmd = struct.pack("<II", 0xB, 80) + bytes(dysym_payload)
         load += symtab_cmd + dysymtab_cmd
     data_start = 32 + len(load)
     data = NLIST + STRTAB if with_symtab else b""
@@ -102,6 +109,18 @@ def _parse_symtab(blob: bytes) -> tuple[int, int, int, int]:
             return nsyms, symoff, strsize, stroff
         off += cmdsize
     raise AssertionError("no LC_SYMTAB in output")
+
+
+def _parse_dysymtab_payload(blob: bytes) -> bytes:
+    """Return the 72-byte LC_DYSYMTAB payload from the output."""
+    ncmds = struct.unpack_from("<I", blob, 16)[0]
+    off = 32
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from("<II", blob, off)
+        if cmd == 0xB:
+            return blob[off + 8:off + 80]
+        off += cmdsize
+    raise AssertionError("no LC_DYSYMTAB in output")
 
 
 def main() -> int:
@@ -157,6 +176,13 @@ def main() -> int:
                 # No input symtab → output must have an empty LC_SYMTAB.
                 assert nsyms == 0, (nsyms,)
                 print("symtab empty (no input symtab): as expected")
+            # The output LC_DYSYMTAB payload must be all zeros: a real exe's
+            # ancillary offsets (indirectsymoff etc.) point past the end of the
+            # small detached file and make llvm-readobj reject it. The fixture's
+            # input DYSYMTAB carries indirectsymoff=0x400000 to catch this.
+            dysym = _parse_dysymtab_payload(blob)
+            assert dysym == b"\0" * 72, f"output LC_DYSYMTAB payload not zeroed: {dysym[:32]!r}"
+            print("dysymtab payload zeroed: as expected")
     print("STRUCTURAL SELF-TEST PASS")
     return 0
 
