@@ -672,8 +672,10 @@ def check_windows(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, record
         "-ex", "info address main.main",
     ), cwd=str(td))
     # GDB prints an error and still exits 0 in batch mode for "No symbol table";
-    # the assertion is on the absence of a resolved location.
-    if EXPECTED_SOURCE in neg.output or "main.main" in neg.output:
+    # the assertion is on the absence of a resolved location. The error text
+    # itself contains "main.main" (quoted), so only a resolved source path
+    # (cmd/OutboundAll/main.go:<line>) counts as a resolution.
+    if EXPECTED_SOURCE in neg.output:
         fail(f"{tag}: negative control resolved main.main without a symbol file — "
              f"detached provenance unproven: {neg.output[:400]!r}")
         return
