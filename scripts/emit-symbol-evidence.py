@@ -58,6 +58,7 @@ def main(dist: Path) -> int:
         runtime = {
             ("linux", "amd64"): "yes (CI smoke)",
             ("windows", "amd64"): "yes (native CI smoke)",
+            ("windows", "arm64"): "yes (native windows-11-arm runner)",
         }.get((o, a), "no (build/debugging only)")
         print(f"| {o}/{a} | {exe_size:,} B | {dbg_size:,} B | {retained} | {debugger} | {runtime} |")
     return 0

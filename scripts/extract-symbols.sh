@@ -21,22 +21,19 @@
 #                exits 0 but reports "no debug symbols" and writes an empty
 #                dSYM; it is not usable for these binaries. Darwin builds use
 #                -compressdwarf=false so sections are plain __debug_*.
-#   windows/*  : Go DWARF is present (as .zdebug_* PE sections) and can be
+#   windows/*  : Go DWARF is present (as .debug_*/.zdebug_* PE sections) and is
 #                extracted into an independent debug file with binutils objcopy
-#                (or llvm --only-section for arm64). GDB (native MinGW GDB on
-#                Windows / gdb-multiarch elsewhere) can load it. HOWEVER,
-#                rewriting the PE with objcopy/llvm-objcopy --strip-debug
-#                produces a binary the Windows loader rejects (Access denied),
-#                because it perturbs the Go PE section layout and Go's runtime
-#                metadata. We therefore DO NOT ship such a binary. Instead the
-#                Windows executable keeps its debug sections (no -s/-w), and
-#                the symbol archive carries a separate, genuinely detached
-#                DWARF copy. This is recorded honestly in the manifest:
-#                  executable_stripped=false
-#                  strip.status=blocked
-#                The release validator treats a missing detached symbol/identity
-#                as a hard failure but reports the Windows strip limitation as
-#                a documented WARNING, not a false "success".
+#                (amd64) or llvm-objcopy (arm64). The shipping image is then
+#                made debug-free by scripts/pe_strip_debug.py: GNU/LLVM objcopy
+#                rebuild the whole PE and the Windows loader rejects every
+#                such rewrite of a Go executable with ERROR_BAD_EXE_FORMAT
+#                (193), so the sections are removed with a minimal,
+#                self-checked edit instead (verified on real amd64 and arm64
+#                Windows runners: version, doctor and bare startup all exit 0
+#                and the Go build ID is unchanged). GDB (native MinGW GDB /
+#                gdb-multiarch) loads the detached DWARF with `symbol-file`
+#                against `exec-file <stripped exe>`; a strip failure aborts
+#                the build — there is no unstripped fallback.
 #
 # Usage: scripts/extract-symbols.sh [DIST_DIR]
 set -euo pipefail
@@ -99,7 +96,7 @@ for bin in "$DIST"/OutboundAll-*; do
     uuid="$(llvm-dwarfdump --uuid "$bin" 2>/dev/null | awk '{print $2}' | head -1 || echo "")"
 
   elif [ "$os" = windows ]; then
-    # Real detached DWARF extraction; see note in header about PE strip.
+    # Real detached DWARF extraction, then a real strip of the shipping copy.
     if [ "$arch" = amd64 ]; then
       "$OBJCOPY" --only-keep-debug "$bin" "$debug" 2>/dev/null \
         || { echo "ERROR: cannot extract PE DWARF for $base" >&2; exit 3; }
@@ -109,7 +106,12 @@ for bin in "$DIST"/OutboundAll-*; do
       "$LLVM_OBJCOPY" --only-keep-debug "$bin" "$debug" 2>/dev/null \
         || { echo "ERROR: cannot extract arm64 PE DWARF for $base" >&2; exit 3; }
     fi
-    dbg_fmt="pe-dwarf-gdb"; stripped=false; strip_status="blocked:objcopy-rewrite-breaks-go-pe-loader"; dbg_created=true
+    # objcopy cannot produce a loadable Go PE (see header); strip the debug
+    # sections with a minimal, self-checked edit instead. Fail closed.
+    python3 "$(dirname "$0")/pe_strip_debug.py" "$bin" "$work/$base.stripped" \
+      || { echo "ERROR: cannot strip PE debug sections from $base" >&2; exit 6; }
+    mv "$work/$base.stripped" "$bin"
+    dbg_fmt="pe-dwarf-gdb"; stripped=true; strip_status="ok"; dbg_created=true
   else
     echo "unsupported target: $os/$arch" >&2; exit 2
   fi
@@ -150,33 +152,34 @@ EOF
   case "$os" in
     windows) cat >> "$work/README.txt" <<'TXT'
 Windows PE (GDB, NOT WinDbg/PDB):
-  This artifact contains Go's DWARF in PE .debug_*/ .zdebug_* sections. It is
-  NOT an MSVC PDB and does not work with WinDbg/Visual Studio native symbols.
-  Use MinGW GDB (e.g. MSYS2 gdb) or gdb-multiarch.
+  The shipping executable has NO debug sections: they were removed after this
+  archive was extracted, so all DWARF lives in the detached file above. This
+  is Go DWARF in a PE container, NOT an MSVC PDB; WinDbg/Visual Studio native
+  symbols do not work with it. Use MinGW GDB (e.g. MSYS2 gdb) or
+  gdb-multiarch.
 
-  To PROVE the symbols come from the detached file (not the EXE's own DWARF),
-  start a FRESH GDB process against a DWARF-free copy of the EXE, then load the
-  detached debug file with `symbol-file`. GDB reads the copy via BFD only and
-  never executes it, so the shipped EXE is untouched:
+  Load the detached debug file explicitly in a FRESH GDB process:
 
-      # throwaway copy with debug sections removed (proof only, never shipped)
-      llvm-objcopy --remove-section=.zdebug_info --remove-section=.zdebug_line \
-        ... OutboundAll-windows-<arch>.exe stripped.exe
       gdb -nx \
         -ex 'set auto-load no' -ex 'set debuginfod enabled off' \
-        -ex 'exec-file stripped.exe' \
+        -ex 'exec-file OutboundAll-windows-<arch>.exe' \
         -ex 'symbol-file OutboundAll-windows-<arch>.exe.debug' \
         -ex 'info files' -ex 'info line main.main'
 
-  NEVER use `file <exe>` here: that loads the EXE's embedded DWARF. CI asserts
-  GDB exits 0, resolves `main.main` to cmd/OutboundAll/main.go, names the
-  .debug file as the symbol source, and that a negative control without
-  `symbol-file` does NOT resolve main.main.
+  NEVER use `file <exe>` here: that would try to load symbols from the
+  executable. CI asserts GDB exits 0, resolves main.main to
+  cmd/OutboundAll/main.go from the .debug file, and that the same session
+  WITHOUT `symbol-file` resolves nothing: the executable carries no DWARF to
+  fall back on.
 
-Known limitation: GNU/llvm objcopy cannot produce a *runnable* stripped Go
-PE on Windows (rewriting section layout breaks Go runtime metadata). The
-distributed Windows exe therefore still contains its debug sections; the
-archive provides a genuinely detached DWARF copy for GDB/symbol servers.
+  Why scripts/pe_strip_debug.py strips the executable instead of objcopy:
+  GNU/LLVM objcopy rebuild the whole PE (they shrink SizeOfHeaders, rewrite
+  section flags, grow the file) and the Windows loader rejects every such
+  rewrite of a Go executable with ERROR_BAD_EXE_FORMAT (193), on amd64 and
+  arm64 alike. The tool only drops the .debug_*/.zdebug_* section headers and
+  their data, moves the later sections down, relocates the import,
+  base-relocation and exception tables, and self-checks that nothing else
+  changed. Code and data bytes are identical; SizeOfImage shrinks.
 TXT
 ;;
     linux) cat >> "$work/README.txt" <<'TXT'

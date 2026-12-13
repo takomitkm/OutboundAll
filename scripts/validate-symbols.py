@@ -17,12 +17,14 @@ Design rules (all learned from real failures):
     transport errors.  Non-zero exit is NEVER silently treated as success and
     incidental text in stderr is NEVER evidence of symbol resolution.
   * A missing mandatory tool is a FAIL, not a warning.  Warnings are reserved
-    for documented platform limitations (e.g. an unstripped Windows EXE), and
-    never replace a skipped mandatory check.
-  * Windows: GDB starts with ``exec-file <exe>`` ONLY (never ``file <exe>``),
-    then explicitly loads ``symbol-file <detached .debug>``.  Symbol provenance
-    is verified by checking that GDB's symbol-file listing names the detached
-    file.  This makes the check fail if the EXE's embedded DWARF was used.
+    for documented platform limitations, and never replace a skipped mandatory
+    check.
+  * Windows: the shipping PE is debug-free (scripts/pe_strip_debug.py removed
+    its DWARF sections after extraction).  GDB starts with
+    ``exec-file <exe>`` ONLY (never ``file <exe>``), then explicitly loads
+    ``symbol-file <detached .debug>``.  A negative control (the same
+    executable without ``symbol-file``) proves that the detached file is the
+    only symbol source.
   * Linux: the existing ELF assertions are preserved and strengthened: the
     shipping ELF must have no .debug_* sections, must have .gnu_debuglink,
     and must retain .gopclntab and .note.go.buildid.
@@ -579,52 +581,35 @@ def _pe_debug_sections(tools: Tools, path: Path, tag: str) -> list[str]:
     return names
 
 
-def _strip_debug_copy(tools: Tools, exe: Path, dest: Path, names: list[str], tag: str) -> bool:
-    """Make a DWARF-free COPY of the executable for use as GDB exec-file.
+def check_windows(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, record: dict,
+                  debugger: bool) -> None:
+    """Windows PE: the shipping image is debug-free, GDB must load the detached
+    DWARF explicitly with ``exec-file`` + ``symbol-file``."""
+    if record.get("executable_stripped") is not True:
+        fail(f"{tag}: manifest must set executable_stripped=true (the shipping PE is "
+             "stripped of its DWARF sections)")
+    if str(record.get("strip_status", "")) != "ok":
+        fail(f"{tag}: strip_status must be 'ok', got {record.get('strip_status')!r}")
 
-    GDB reads this copy through BFD only (it never executes it), so removing
-    debug sections is safe for the test even though the Windows loader would
-    reject such a rewrite. The shipping artifact is never modified.
-    """
-    oc = require_tool(tools, "llvm_objcopy", "llvm-objcopy", tag)
-    if oc is None:
-        return False
-    shutil.copy2(exe, dest)
-    args = [oc]
-    for n in names:
-        args += ["--remove-section", n]
-    args.append(str(dest))
-    r = tools.runner(tuple(args))
-    if not require_zero(tag, "creating DWARF-free exec-file copy", r):
-        return False
-    remaining = _pe_debug_sections(tools, dest, tag)
-    if remaining:
-        fail(f"{tag}: DWARF-free copy still contains debug sections {remaining}")
-        return False
-    return True
-
-
-def check_windows(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, record: dict, debugger: bool) -> None:
-    """Windows PE: GDB must load symbols from the detached file explicitly."""
-    if record.get("executable_stripped") is not False:
-        fail(f"{tag}: manifest must set executable_stripped=false (PE strip is unsafe)")
-    if "blocked" not in str(record.get("strip_status", "")):
-        fail(f"{tag}: strip_status must document the blocked PE strip")
-    warn(f"{tag}: Windows PE not stripped in distributable; objcopy rewrite breaks Go PE "
-         "loader (documented limitation, not a validation failure)")
-
+    # The shipping executable must not carry DWARF: the detached file is the
+    # only symbol source.
+    names = _pe_debug_sections(tools, exe, tag)
+    if names:
+        fail(f"{tag}: shipping PE still contains debug sections {names}")
+        return
     d = sections_of(tools, dbg, tag, "detached PE")
     if ".debug_info" not in d and ".zdebug_info" not in d:
         fail(f"{tag}: detached PE debug has no DWARF info section")
 
-    # Architecture check on the detached file.
+    # Architecture check on both files.
     od = require_tool(tools, "objdump", "llvm-objdump", tag)
     if od:
-        a = tools.runner((od, "-f", str(dbg)))
-        if require_zero(tag, "detached PE architecture probe", a):
-            want = "x86_64" if tag.endswith("amd64") else "aarch64"
-            if want not in a.stdout:
-                fail(f"{tag}: wrong detached PE architecture (expected {want}): {a.stdout[:200]!r}")
+        for label, path in (("shipping PE", exe), ("detached PE", dbg)):
+            a = tools.runner((od, "-f", str(path)))
+            if require_zero(tag, f"{label} architecture probe", a):
+                want = "x86_64" if tag.endswith("amd64") else "aarch64"
+                if want not in a.stdout:
+                    fail(f"{tag}: wrong {label} architecture (expected {want}): {a.stdout[:200]!r}")
 
     # Real DWARF content must include the project function, not just runtime symbols.
     dd = tools.resolve(tools.llvm_dwarfdump)
@@ -648,29 +633,20 @@ def check_windows(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, record
     if gdb is None:
         return
 
-    # Strongest provenance proof: build a DWARF-free copy of the EXE and use it
-    # as the GDB exec-file. GDB then *cannot* read symbols from the executable
-    # (they no longer exist), so any main.main resolution must come from the
-    # detached .debug loaded via `symbol-file`. The shipped EXE is untouched.
-    stripped = td / ("stripped-" + exe.name)
-    names = _pe_debug_sections(tools, exe, tag)
-    if not names:
-        fail(f"{tag}: shipping PE has no .debug_*/.zdebug_* sections to remove for the "
-             "independent-load control; cannot prove detached provenance")
-        return
-    if not _strip_debug_copy(tools, exe, stripped, names, tag):
-        return
-
+    # A fresh GDB process: `exec-file` names the runtime executable (never
+    # `file`, which would also load symbols from it) and `symbol-file` names
+    # the detached DWARF explicitly. The shipping PE is debug-free, so a
+    # negative control (the same commands without `symbol-file`) proves that
+    # the detached file is the only symbol source.
     common = (
         gdb, "--batch", "-nx",
         "-ex", "set pagination off",
         "-ex", "set auto-load no",
         "-ex", "set debuginfod enabled off",
-        "-ex", f"exec-file {stripped.name}",
+        "-ex", f"exec-file {exe.absolute()}",
     )
-    # Positive: explicit symbol-file must resolve the project function.
     r = tools.runner(common + (
-        "-ex", f"symbol-file {dbg.name}",
+        "-ex", f"symbol-file {dbg.absolute()}",
         "-ex", "info files",
         "-ex", "info address main.main",
         "-ex", "info line main.main",
@@ -682,26 +658,24 @@ def check_windows(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, record
     if "main.main" not in out or EXPECTED_SOURCE not in out:
         fail(f"{tag}: GDB did not resolve main.main -> {EXPECTED_SOURCE} from detached file: {out[:400]!r}")
         return
-    if dbg.name not in out:
+    if dbg.absolute().name not in out and str(dbg.absolute()) not in out:
         fail(f"{tag}: GDB output does not prove {dbg.name!r} was loaded as the symbol file")
         return
-    if stripped.name not in out:
-        fail(f"{tag}: GDB output does not confirm the runtime executable is {stripped.name!r}")
+    if exe.absolute().name not in out and str(exe.absolute()) not in out:
+        fail(f"{tag}: GDB output does not confirm the runtime executable is {exe.name!r}")
         return
-    # Negative control: without symbol-file, the DWARF-free copy must NOT yield
-    # main.main. This proves the positive result came from the detached file.
     neg = tools.runner(common + (
         "-ex", "info line main.main",
         "-ex", "info address main.main",
     ), cwd=str(td))
     # GDB prints an error and still exits 0 in batch mode for "No symbol table";
     # the assertion is on the absence of a resolved location.
-    if EXPECTED_SOURCE in neg.stdout or EXPECTED_SOURCE in neg.stderr:
+    if EXPECTED_SOURCE in neg.output or "main.main" in neg.output:
         fail(f"{tag}: negative control resolved main.main without a symbol file — "
              f"detached provenance unproven: {neg.output[:400]!r}")
         return
     info(f"{tag}: GDB verified detached PE DWARF independently of EXE symbols "
-         f"(DWARF-free exec-file + negative control)")
+         f"(debug-free exec-file + explicit symbol-file, negative control)")
 
 
 def main(dist: Path, tools: Tools, *, debugger: bool = True,

@@ -132,6 +132,7 @@ jobs:
         run: |
           python3 scripts/test_validate_symbols.py
           python3 scripts/test_macho_debugcopy.py
+          python3 scripts/test_pe_strip_debug.py
 
       - name: non-publishing release asset staging verification
         # Verifies the exact 15 assets that `gh release create/upload` will
@@ -183,9 +184,10 @@ jobs:
           完整性清单见 `symbols/SYMBOLS-MANIFEST.json`（包含二进制、debug 文件、
           归档各自的 SHA-256、Go build ID、commit、toolchain、version）。
 
-          已知限制：Windows PE 无法用 objcopy/llvm-objcopy 安全地剥离调试节（会破坏
-          Go 的 PE 运行时布局，Windows loader 拒绝加载），因此 Windows 可执行文件保留
-          DWARF 节；符号包仍提供独立的 detached DWARF 供 GDB 加载。详见仓库
+          已知限制：objcopy/llvm-objcopy 直接重写 Go PE 会被 Windows loader 拒绝
+          （ERROR_BAD_EXE_FORMAT 193），因此 Windows 调试节由 `scripts/pe_strip_debug.py`
+          以最小改动移除：可执行文件本身不再包含 DWARF，全部符号都在 detached `.debug`
+          里，用 GDB 的 `exec-file` + `symbol-file` 加载。详见仓库
           `docs/DEBUG_SYMBOLS.md`。
 
           ## 平台状态
@@ -194,7 +196,7 @@ jobs:
           |---|---|
           | Windows amd64 | 实机验收 |
           | Linux amd64 | 实机验收（Debian 13 生产 relay） |
-          | Windows / Linux arm64 | 能编译，未实机验收 |
+          | Windows / Linux arm64 | Windows arm64 已在 `windows-11-arm` runner 实机验收；Linux arm64 能编译，未实机验收 |
           | macOS amd64 / arm64 | 仅能编译，运行未验证 |
 
           ## 三条不变式

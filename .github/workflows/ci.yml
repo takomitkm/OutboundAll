@@ -148,6 +148,7 @@ jobs:
         run: |
           python3 scripts/test_validate_symbols.py
           python3 scripts/test_macho_debugcopy.py
+          python3 scripts/test_pe_strip_debug.py
       - name: build all targets + extract/validate symbols (static gates)
         run: |
           chmod +x scripts/build-matrix.sh scripts/extract-symbols.sh
@@ -319,28 +320,48 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($arch in @('amd64','arm64')) {
-            $exe = "dist/OutboundAll-windows-$arch.exe"
-            if (-not (Test-Path $exe)) { throw "missing $exe" }
-            # arm64 PE cannot execute on an amd64 hosted runner; static checks
-            # cover that target, native execution is only claimed for amd64.
-            if ($arch -ne 'amd64') {
-              Write-Host "SKIP native execution: $arch PE on amd64 runner (static+debugger checks only)"
-              continue
-            }
-            $v = & $exe version
-            if ($LASTEXITCODE -ne 0) { throw "version failed for $exe (exit $LASTEXITCODE)" }
-            Write-Host "version: $v"
-            $d = & $exe doctor
-            if ($LASTEXITCODE -ne 0) { throw "doctor failed for $exe (exit $LASTEXITCODE)" }
-            Write-Host "doctor: $d"
-            $u = (& $exe 2>&1 | Out-String)
-            Write-Host "startup exit: $LASTEXITCODE"
-            if ($LASTEXITCODE -ne 0) { throw "bare startup exit $LASTEXITCODE for $exe" }
-            # Bare invocation prints the usage text and exits 0 (internal/cli/cli.go).
-            if ($u -notmatch 'OutboundAll doctor') { throw "bare startup did not print usage for $exe" }
-            Write-Host "startup: usage printed"
-          }
+          $exe = "dist/OutboundAll-windows-amd64.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          $v = & $exe version
+          if ($LASTEXITCODE -ne 0) { throw "version failed for $exe (exit $LASTEXITCODE)" }
+          Write-Host "version: $v"
+          $d = & $exe doctor
+          if ($LASTEXITCODE -ne 0) { throw "doctor failed for $exe (exit $LASTEXITCODE)" }
+          Write-Host "doctor: $d"
+          $u = (& $exe 2>&1 | Out-String)
+          Write-Host "startup exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { throw "bare startup exit $LASTEXITCODE for $exe" }
+          # Bare invocation prints the usage text and exits 0 (internal/cli/cli.go).
+          if ($u -notmatch 'OutboundAll doctor') { throw "bare startup did not print usage for $exe" }
+          Write-Host "startup: usage printed"
+
+  debugger-windows-arm64:
+    name: native runtime smoke (windows arm64, real ARM64 runner)
+    runs-on: windows-11-arm
+    needs: build-matrix
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: OutboundAll-dist
+          path: dist
+      - name: native arm64 executable smoke tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "dist/OutboundAll-windows-arm64.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          $v = & $exe version
+          if ($LASTEXITCODE -ne 0) { throw "version failed for $exe (exit $LASTEXITCODE)" }
+          Write-Host "version: $v"
+          $d = & $exe doctor
+          if ($LASTEXITCODE -ne 0) { throw "doctor failed for $exe (exit $LASTEXITCODE)" }
+          Write-Host "doctor: $d"
+          $u = (& $exe 2>&1 | Out-String)
+          Write-Host "startup exit: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { throw "bare startup exit $LASTEXITCODE for $exe" }
+          if ($u -notmatch 'OutboundAll doctor') { throw "bare startup did not print usage for $exe" }
+          Write-Host "NATIVE arm64 RUNTIME PASS: version + doctor + bare startup all exit 0"
 
   debugger-windows-cross:
     name: debugger GDB cross-check (windows amd64 + arm64 PE, gdb-multiarch)

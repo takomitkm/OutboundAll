@@ -45,8 +45,8 @@ def base_manifest():
                 "symbol_archive": f"OutboundAll-debug-symbols-{o}-{a}.zip",
                 "go_toolchain": "go1.27.4", "version": "test", "commit": "abc123",
                 "executable_sha256": "", "debug_file_sha256": "", "symbol_archive_sha256": "",
-                "executable_stripped": False if o == "windows" else True,
-                "strip_status": "blocked:test" if o == "windows" else "ok",
+                "executable_stripped": True,
+                "strip_status": "ok",
                 "mach_o_uuid": "",
             }
             for o, a in vs.TARGETS
@@ -218,8 +218,10 @@ class ValidatorTests(unittest.TestCase):
         def runner(argv, **kw):
             a = tuple(argv)
             if "-h" in a:
-                # PE section map: real debug section names present.
-                return make_cmd(a, stdout="  2 .zdebug_info 0000 0000\n  3 .debug_line 0000 0000\n")
+                # The shipping PE is debug-free; the detached file has DWARF.
+                if "debug" in str(a[-1]).lower():
+                    return make_cmd(a, stdout="  2 .zdebug_info 0000 0000\n  3 .debug_line 0000 0000\n")
+                return make_cmd(a, stdout="  1 .text 0000 0000\n")
             return make_cmd(a, stdout="runtime.main runtime.sigpanic")
         tools = self.tools(runner)
         dist = fake_dist(self.root)
@@ -269,8 +271,9 @@ class ValidatorTests(unittest.TestCase):
             if a and "gdb" in a[0]:
                 # Windows validator runs a positive then a negative GDB call.
                 # The negative call has no `symbol-file` argument.
-                if "symbol-file" in a:
+                if any(str(x).startswith("symbol-file ") for x in a):
                     return make_cmd(a, rc=gdb_rc, stdout=(
+                        f"Symbol file: {next(str(x)[12:] for x in a if str(x).startswith('symbol-file '))}\n"
                         "main.main\ncmd/OutboundAll/main.go:14\n"
                     ))
                 return make_cmd(a, rc=gdb_rc, stdout="No symbol table is loaded.\n")
@@ -301,11 +304,11 @@ class ValidatorTests(unittest.TestCase):
                     if "debug" in lower:
                         return make_cmd(a, stdout="__debug_info __DWARF")
                     return make_cmd(a, stdout="__gopclntab __TEXT")
-                # PE: shipping exe has debug sections, but its DWARF-free
-                # stripped copy (name contains "stripped") must not.
-                if "stripped" in lower:
-                    return make_cmd(a, stdout="  1 .text 0000 0000\n")
-                return make_cmd(a, stdout="  2 .zdebug_info 0000 0000\n  3 .debug_line 0000 0000\n")
+                # PE: the shipping exe is debug-free (stripped); the detached
+                # .debug file carries the DWARF.
+                if "debug" in lower:
+                    return make_cmd(a, stdout="  2 .zdebug_info 0000 0000\n  3 .zdebug_line 0000 0000\n")
+                return make_cmd(a, stdout="  1 .text 0000 0000\n")
             if "-f" in a:
                 if "linux" in lower:
                     fmt = "aarch64" if "arm64" in lower else "elf64-x86-64"
@@ -365,16 +368,18 @@ class ValidatorTests(unittest.TestCase):
             a = tuple(argv)
             if a and "gdb" in a[0]:
                 # Both positive and negative calls resolve the project source.
+                sym = next((str(x)[len("symbol-file "):] for x in a
+                            if str(x).startswith("symbol-file ")), "dbg.debug")
+                exe_arg = next((str(x)[len("exec-file "):] for x in a
+                                if str(x).startswith("exec-file ")), "exe")
                 return make_cmd(a, stdout=(
-                    "Executable: stripped-OutboundAll-windows-amd64.exe\n"
-                    "From symbol file dbg\nmain.main cmd/OutboundAll/main.go:14\n"
+                    f"Executable: {exe_arg}\nSymbol file: {sym}\n"
+                    "main.main cmd/OutboundAll/main.go:14\n"
                 ))
-            if "--remove-section" in a:
-                return make_cmd(a, stdout="")
             if "-h" in a:
-                if "stripped" in str(a[-1]).lower():
-                    return make_cmd(a, stdout="  1 .text 0000 0000\n")
-                return make_cmd(a, stdout="  2 .zdebug_info 0000 0000\n")
+                if "debug" in str(a[-1]).lower():
+                    return make_cmd(a, stdout="  2 .zdebug_info 0000 0000\n")
+                return make_cmd(a, stdout="  1 .text 0000 0000\n")
             if "-f" in a:
                 return make_cmd(a, stdout="architecture: x86_64\n")
             if "--debug-info" in a:
@@ -390,14 +395,32 @@ class ValidatorTests(unittest.TestCase):
             vs.check_windows(tools, "windows/amd64", exe, dbg, Path(td), rec, debugger=True)
         self.assertTrue(any("negative control" in f for f in vs.FAIL), vs.FAIL)
 
-    def test_windows_missing_debug_sections_in_shipping_pe_fails(self):
-        """A PE with no debug sections gives us nothing to prove provenance with."""
+    def test_windows_manifest_must_record_the_strip(self):
+        """A manifest claiming the PE is unstripped contradicts the artifacts."""
+        vs.FAIL.clear()
+        dist = fake_dist(self.root)
+        rec = json.loads((dist / "symbols" / vs.MANIFEST).read_text(encoding="utf-8"))["targets"][0]
+        rec["executable_stripped"] = False
+        rec["strip_status"] = "blocked:test"
+        exe = dist / rec["executable"]
+        dbg = self.root / "dbg"
+        dbg.write_bytes(b"x" * 8192)
+        tools = self.tools(self._full_runner())
+        with tempfile.TemporaryDirectory() as td:
+            vs.check_windows(tools, "windows/amd64", exe, dbg, Path(td), rec, debugger=False)
+        self.assertTrue(any("executable_stripped=true" in f for f in vs.FAIL), vs.FAIL)
+        self.assertTrue(any("strip_status" in f for f in vs.FAIL), vs.FAIL)
+
+    def test_windows_shipping_pe_with_debug_sections_fails(self):
+        """The shipping PE must be debug-free; DWARF in it breaks the separation."""
         vs.FAIL.clear()
         def runner(argv, **kw):
             a = tuple(argv)
             if "-h" in a:
-                # No debug sections anywhere, including the shipping exe.
-                return make_cmd(a, stdout="  1 .text 0000 0000\n")
+                # Every PE still carries debug sections.
+                return make_cmd(a, stdout="  2 .zdebug_info 0000 0000\n")
+            if "-f" in a:
+                return make_cmd(a, stdout="architecture: x86_64\n")
             if "--debug-info" in a:
                 return make_cmd(a, stdout="main.main")
             return make_cmd(a, stdout="")
@@ -409,7 +432,7 @@ class ValidatorTests(unittest.TestCase):
         dbg.write_bytes(b"x" * 8192)
         with tempfile.TemporaryDirectory() as td:
             vs.check_windows(tools, "windows/amd64", exe, dbg, Path(td), rec, debugger=True)
-        self.assertTrue(any("no .debug_*/.zdebug_* sections" in f for f in vs.FAIL), vs.FAIL)
+        self.assertTrue(any("still contains debug sections" in f for f in vs.FAIL), vs.FAIL)
 
     def test_lldb_symbol_add_failure_fails(self):
         """LLDB nonzero / no 'has been added' message must fail validation."""

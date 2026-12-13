@@ -15,9 +15,9 @@ The validator has two modes and the distinction is explicit in its output:
   function-name lookup are upstream LLDB limitations, see below).
 - **STATIC-ONLY** — section/identity checks passed on a cross-platform build
   runner, but no native debugger ran. This is never reported as full support.
-- **WARNING** — a documented platform limitation (currently: Windows EXE is
-  not stripped). Warnings never hide a skipped mandatory check; missing tools
-  and non-zero debugger exits are hard FAILs.
+- **WARNING** — a documented platform limitation. Warnings never hide a
+  skipped mandatory check; missing tools and non-zero debugger exits are hard
+  FAILs.
 
 ## Release layout
 
@@ -164,59 +164,65 @@ and `darwin/arm64`. Go's `-trimpath` stores `DW_AT_comp_dir="."`, so
 line table itself is separately asserted via `llvm-dwarfdump`. Runtime execution
 of macOS binaries is **not** claimed.
 
-### Windows PE — GDB, Go DWARF (NOT PDB), EXE is not stripped
+### Windows PE — GDB, Go DWARF (NOT PDB), EXE is stripped
 
 Go emits DWARF in PE `.zdebug_*`/`.debug_*` sections. `objcopy
 --only-keep-debug` (amd64) or `llvm-objcopy --only-keep-debug` (arm64) extracts
-a genuinely detached DWARF copy. This is **not** an MSVC PDB and does not work
-in WinDbg / Visual Studio native debugging.
+a genuinely detached DWARF copy **before** the shipping image is made
+debug-free. This is **not** an MSVC PDB and does not work in WinDbg / Visual
+Studio native debugging.
 
-To prove the symbols are loaded from the detached file rather than the EXE's
-own DWARF, start a **fresh** GDB process, point `exec-file` at a copy of the
-EXE whose `.debug_*`/`.zdebug_*` sections have been removed (GDB reads this
-copy through BFD only and never executes it, so the shipping EXE is untouched),
-then explicitly load the detached debug file with `symbol-file`:
+The shipping executable carries **no debug sections**: they are removed after
+extraction by `scripts/pe_strip_debug.py`, so the detached file is the only
+symbol source. Load it in a fresh GDB process with `exec-file` + explicit
+`symbol-file`:
 
 ```sh
-# throwaway DWARF-free copy, for the proof only — never shipped
-llvm-objcopy --remove-section=.zdebug_info --remove-section=.zdebug_line ... \
-  OutboundAll-windows-amd64.exe stripped-amd64.exe
-
 gdb -nx \
   -ex 'set auto-load no' -ex 'set debuginfod enabled off' \
-  -ex 'exec-file stripped-amd64.exe' \
+  -ex 'exec-file OutboundAll-windows-amd64.exe' \
   -ex 'symbol-file OutboundAll-windows-amd64.exe.debug' \
   -ex 'info files' -ex 'info address main.main' -ex 'info line main.main'
 ```
 
-**Never use `file OutboundAll-windows-amd64.exe` in this test** — that would
-load the EXE's embedded DWARF and invalidate the proof. Because the exec-file
-copy has no debug sections, `exec-file` alone cannot resolve `main.main`; any
-resolution must come from `symbol-file`. CI asserts GDB exits 0, resolves
-`main.main` to `cmd/OutboundAll/main.go`, names the `.debug` file as the symbol
-source, and that a **negative control** (same commands without `symbol-file`)
-does *not* resolve `main.main`.
+**Never use `file OutboundAll-windows-amd64.exe` in this test** — `file` would
+try to read symbols from the executable itself. Because the executable is
+debug-free, `exec-file` alone cannot resolve `main.main`; any resolution must
+come from `symbol-file`. CI asserts GDB exits 0, resolves `main.main` to
+`cmd/OutboundAll/main.go`, names the `.debug` file as the symbol source, and
+that a **negative control** (same commands without `symbol-file`) does *not*
+resolve `main.main`.
 
 **Go toolchain note:** as of the pinned Go 1.27.4, `cmd/link` has no flag to
 emit separate PE debug info. `-ldflags=-compressdwarf=false` only disables
 compression; the proposed `-external-debuginfo` (golang/go#51692) is
-unimplemented. So detached PE DWARF is produced post-link by objcopy/llvm-objcopy.
+unimplemented. So detached PE DWARF is produced post-link by objcopy/llvm-objcopy,
+and the strip is a post-link edit.
 
-**Important limitation:** every external objcopy/llvm-objcopy rewrite of the
-Go PE tested so far (`--strip-debug`, `-R .debug_*`, full `--strip-all`)
-produces a file the Windows loader rejects ("Access denied") or that fails Go
-runtime checks, because rewriting the PE section table breaks Go's runtime
-metadata assumptions. Therefore the distributed Windows executable is **not
-stripped**; it retains its debug sections while running normally. The archive
-still provides a genuinely detached DWARF copy for GDB. The manifest records
-`"executable_stripped": false` and `"strip_status": "blocked:..."`, and the
-validator emits an explicit warning rather than claiming full detach for PE.
+**Why `pe_strip_debug.py` instead of objcopy:** every external objcopy/
+llvm-objcopy rewrite of the Go PE (`--strip-debug`, `--strip-all`,
+`-R .debug_*`, `--remove-section`) rebuilds the whole image (shrinks
+SizeOfHeaders, rewrites section flags, changes file layout) and the Windows
+loader rejects every such rewrite of a Go executable with
+`ERROR_BAD_EXE_FORMAT` (193 / "%1 is not a valid Win32 application") on amd64
+and arm64 alike (verified on real Windows runners). `pe_strip_debug.py` instead
+drops only the `.debug_*`/`.zdebug_*` section headers and their raw data, moves
+the later sections down by the freed range, patches the import table,
+base-relocation blocks and `.pdata` entries, updates SizeOfImage and the COFF
+symbol-table pointer, and self-checks that no other byte changed. Code and data
+bytes are identical; there is no unstripped fallback (a strip failure aborts
+the build).
+
+**Verified on real Windows runners** (amd64 `windows-latest`, arm64
+`windows-11-arm`): the stripped executable runs `version`, `doctor` and a bare
+startup, all exiting 0, with the Go build ID unchanged; GDB resolves
+`main.main` in it from the detached file (`Breakpoint 1 … in main.main ()`).
 
 CI (`debugger-windows` job, `windows-latest`) runs the explicit-load GDB test
-for **both** `windows/amd64` and `windows/arm64`, plus native smoke tests
-(`version`, `doctor`, CLI startup) for `windows/amd64`. The `windows/arm64`
-PE is statically and debugger validated but is not executed natively on the
-amd64 hosted runner.
+for `windows/amd64` natively, plus native smoke tests (`version`, `doctor`,
+CLI startup); the new `debugger-windows-arm64` job (`windows-11-arm`) executes
+the stripped arm64 PE natively. `debugger-windows-cross` (`ubuntu-latest`)
+covers the gdb-multiarch explicit-load proof for both PE targets.
 
 ## Known platform limitations
 
@@ -226,16 +232,11 @@ amd64 hosted runner.
 | linux/arm64 | ELF DWARF + `.gnu_debuglink` | yes | GDB resolves `main.main` | no (cross build) |
 | darwin/amd64 | Custom Mach-O DWARF, UUID match | yes | LLDB loads file + resolves `main.main` via `image lookup -a`; **source-path display and function-name lookup not supported (no Go TypeSystem)** | no (build only) |
 | darwin/arm64 | Custom Mach-O DWARF, UUID match | yes | LLDB loads file + resolves `main.main` via `image lookup -a`; **source-path display and function-name lookup not supported (no Go TypeSystem)** | no (build only) |
-| windows/amd64 | PE Go DWARF (GDB) | **no** — PE strip breaks loader | GDB explicit-load from `.debug` | yes (CI smoke) |
-| windows/arm64 | PE Go DWARF (GDB) | **no** — PE strip breaks loader | GDB explicit-load from `.debug` | no (amd64 runner) |
+| windows/amd64 | PE Go DWARF (GDB) | yes (`pe_strip_debug.py`) | GDB explicit-load from `.debug` | yes (CI smoke) |
+| windows/arm64 | PE Go DWARF (GDB) | yes (`pe_strip_debug.py`) | GDB explicit-load from `.debug` | yes (`windows-11-arm` runner) |
 
 Conventional PDB / WinDbg symbols are **not** produced for any Windows target.
 Windows debug info is Go DWARF in PE sections only.
-
-Moving native Windows stripping to the build toolchain (a Go linker feature
-that emits PE debug data separately without a post-link rewrite) would be
-required to remove the Windows limitation. As of the pinned Go 1.27.4
-toolchain, no such supported mode is used by this repository.
 
 ## Before/after evidence (measured from a real matrix build)
 
@@ -245,11 +246,16 @@ size of the `.debug` file inside the symbol ZIP.
 
 | Target | Executable size | Detached debug size | EXE retains debug info | Debugger verification | Runtime verification |
 |---|---:|---:|---|---|---|
-| windows/amd64 | 35,121,152 B | 13,105,254 B | yes (not stripped) | GDB explicit `symbol-file` load | yes (native CI smoke) |
-| windows/arm64 | 45,128,192 B | 24,952,320 B | yes (not stripped) | GDB explicit `symbol-file` load | no (amd64 runner) |
+| windows/amd64 | 35,121,152 → 26,554,368 B | 13,105,254 B | no (stripped, `pe_strip_debug.py`) | GDB explicit `symbol-file` load | yes (native CI smoke, amd64) |
+| windows/arm64 | 45,128,192 → 24,399,872 B | 24,952,320 B | no (stripped, `pe_strip_debug.py`) | GDB explicit `symbol-file` load | yes (`windows-11-arm` runner) |
 | linux/amd64 | 24,033,048 B | 10,902,824 B | no (stripped) | GDB loads detached DWARF | yes (CI smoke) |
 | linux/arm64 | 22,205,784 B | 10,368,104 B | no (stripped) | GDB loads detached DWARF | no (cross build) |
 | darwin/amd64 | 23,876,356 B | 28,120,648 B | no (stripped) | LLDB loads detached Mach-O + resolves `main.main` (no Go TypeSystem) | no (build only) |
 | darwin/arm64 | 22,226,048 B | 28,260,072 B | no (stripped) | LLDB loads detached Mach-O + resolves `main.main` (no Go TypeSystem) | no (build only) |
+
+The Windows "before → after" executable sizes come from the PE strip probe on
+real runners (35,121,152 → 26,554,368 B on amd64; 45,128,192 → 24,399,872 B on
+arm64); the after-sizes above will be re-measured by
+`scripts/emit-symbol-evidence.py` on the next CI build of this branch.
 
 Regenerate this table with `python3 scripts/emit-symbol-evidence.py dist`.
