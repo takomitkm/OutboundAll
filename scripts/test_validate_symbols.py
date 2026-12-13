@@ -325,7 +325,14 @@ class ValidatorTests(unittest.TestCase):
                     '    DW_AT_high_pc (0x0000000100830890)\n'
                 ))
             if "--debug-line" in a:
-                return make_cmd(a, stdout="cmd/OutboundAll/main.go\n")
+                # Real llvm-dwarfdump --debug-line prints each file entry as a
+                # `name:` field + `dir_index`, never the joined path.
+                return make_cmd(a, stdout=(
+                    "file_names[\n"
+                    "  name: main.go\n"
+                    "  dir_index: 1\n"
+                    "]\n"
+                ))
             if "llvm-objcopy" in str(a[0]) or "objcopy" in str(a[0]):
                 return make_cmd(a, stdout="")
             return make_cmd(a, stdout="")
@@ -423,7 +430,14 @@ class ValidatorTests(unittest.TestCase):
                     '    DW_AT_low_pc (0x0000000100830730)\n'
                 ))
             if "--debug-line" in a:
-                return make_cmd(a, stdout="cmd/OutboundAll/main.go\n")
+                # Real llvm-dwarfdump --debug-line prints each file entry as a
+                # `name:` field + `dir_index`, never the joined path.
+                return make_cmd(a, stdout=(
+                    "file_names[\n"
+                    "  name: main.go\n"
+                    "  dir_index: 1\n"
+                    "]\n"
+                ))
             return make_cmd(a, stdout="")
         tools = self.tools(runner)
         dist = fake_dist(self.root)
@@ -489,6 +503,28 @@ class ValidatorTests(unittest.TestCase):
         dbg.write_bytes(b"x" * 8192)
         vs.check_darwin(tools, "darwin/amd64", exe, dbg, debugger=True)
         self.assertTrue(any("negative control resolved" in f for f in vs.FAIL), vs.FAIL)
+
+    def test_darwin_line_table_requires_main_go_basename(self):
+        """The static --debug-line check must require the line table to carry
+        main.go (llvm-dwarfdump prints `name:` per file entry, never the joined
+        comp_dir+dir+name path). A line table lacking main.go must fail."""
+        vs.FAIL.clear()
+        runner = self._full_runner()
+
+        def no_main_go(argv, **kw):
+            a = tuple(argv)
+            if "--debug-line" in a:
+                # Line table with a file entry but no main.go.
+                return make_cmd(a, stdout="file_names[\n  name: other.go\n  dir_index: 1\n]\n")
+            return runner(argv, **kw)
+
+        tools = self.tools(no_main_go)
+        dist = fake_dist(self.root)
+        exe = dist / "OutboundAll-darwin-amd64"
+        dbg = self.root / "OutboundAll-darwin-amd64.debug"
+        dbg.write_bytes(b"x" * 8192)
+        vs.check_darwin(tools, "darwin/amd64", exe, dbg, debugger=True)
+        self.assertTrue(any("line table lacks main.go" in f for f in vs.FAIL), vs.FAIL)
 
     # --- _dwarf_low_pc extraction -----------------------------------------
     def test_dwarf_low_pc_extraction(self):

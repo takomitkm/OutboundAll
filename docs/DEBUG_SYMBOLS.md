@@ -141,7 +141,8 @@ The validator therefore asserts, for each darwin target:
 
 - static: `MH_DSYM`/`DWARFSymbol` file type, CPU architecture, matching
   `LC_UUID`, real `__DWARF` sections with no text bytes, DWARF line table
-  containing `cmd/OutboundAll/main.go` (via `llvm-dwarfdump --debug-line`),
+  carrying `main.go` (via `llvm-dwarfdump --debug-line`; llvm-dwarfdump prints
+  each file entry as a `name:` field + `dir_index`, never the joined path),
   and `main.main`'s `DW_AT_low_pc` present;
 - LLDB: `target symbols add` confirms `symbol file '…' has been added to '…'`;
   `image lookup -a <main.main low_pc>` resolves the line table to

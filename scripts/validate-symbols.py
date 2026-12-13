@@ -63,6 +63,11 @@ MANIFEST = "SYMBOLS-MANIFEST.json"
 SUMS = "SYMBOLS-SHA256SUMS"
 EXE_SUMS = "SHA256SUMS"
 EXPECTED_SOURCE = "cmd/OutboundAll/main.go"
+# llvm-dwarfdump --debug-line prints each line-table file entry as a separate
+# `name:` field plus a `dir_index`, and never the joined comp_dir+dir+name path
+# (DWARFDebugLine::Prologue::dump prints the stored name and dir_index only).
+# The stored `name:` for Go's line table is the basename; require that.
+EXPECTED_SOURCE_BASE = "main.go"
 
 FAIL: list[str] = []
 WARN: list[str] = []
@@ -461,12 +466,15 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
             if main_low_pc is None:
                 fail(f"{tag}: could not extract main.main DW_AT_low_pc from DWARF dump")
         # Independent line-table presence: the DWARF must carry a line program
-        # for cmd/OutboundAll/main.go. DWARF line tables do not require a
-        # TypeSystem, so this is verifiable even though LLDB cannot parse Go
-        # function DIEs (LLDB has no Go language plugin).
+        # for main.go. DWARF line tables do not require a TypeSystem, so this is
+        # verifiable even though LLDB cannot parse Go function DIEs (LLDB has no
+        # Go language plugin). llvm-dwarfdump --debug-line prints each file as a
+        # `name:` field + `dir_index` (never the joined path), so check the
+        # basename; LLDB's `image lookup -a` below is the authoritative
+        # full-path resolution (it joins comp_dir+dir+name).
         lt = tools.runner((dd, "--debug-line", str(dbg)))
-        if require_zero(tag, "detached Mach-O line-table dump", lt) and EXPECTED_SOURCE not in lt.stdout:
-            fail(f"{tag}: detached Mach-O DWARF line table lacks {EXPECTED_SOURCE}")
+        if require_zero(tag, "detached Mach-O line-table dump", lt) and EXPECTED_SOURCE_BASE not in lt.stdout:
+            fail(f"{tag}: detached Mach-O DWARF line table lacks {EXPECTED_SOURCE_BASE}")
 
     if not debugger:
         info(f"{tag}: STATIC-ONLY — Mach-O static checks passed; LLDB not run (--static-only)")
