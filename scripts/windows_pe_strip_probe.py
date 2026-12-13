@@ -329,18 +329,18 @@ def cmd_run(path: str, args: list) -> int:
     return 0
 
 
-TRACE_GDB = r"""set confirm off
+TRACE_GDB = """set confirm off
 set pagination off
 set language c
 set debuginfod enabled off
 handle SIGSEGV nostop noprint pass
-break main.main
+{symbol_file}break main.main
 run
 python
 import gdb
 pc = None
 try:
-    pc = int(gdb.parse_and_eval("(unsigned long)&'runtime.sigpanic'"))
+    pc = int(gdb.parse_and_eval("(unsigned long long)&'runtime.sigpanic'"))
 except Exception as exc:
     print("TRACE_LOOKUP_ERR", exc)
 print("TRACE_INJECT pc=%s" % (hex(pc) if pc else None))
@@ -350,14 +350,19 @@ end
 continue
 """
 TRACE_RE = re.compile(
-    r"Breakpoint 1,|TRACE_|panic:|\[signal|goroutine |main\.main|main\.go|Exception 0x|^PC=|"
+    r"Breakpoint 1,|TRACE_|panic:|\\[signal|goroutine |main\\.main|main\\.go|Exception 0x|^PC=|"
     r"exited with code|exited normally|No symbol|not defined|[Ee]rror")
 
 
-def cmd_trace(gdb: str, exe: str, args: list) -> int:
-    """Force a Go runtime traceback: redirect PC to runtime.sigpanic at main.main."""
+def cmd_trace(gdb: str, exe: str, args: list, dbg: str | None = None) -> int:
+    """Force a Go runtime traceback: redirect PC to runtime.sigpanic at main.main.
+
+    With ``dbg`` the symbols come from a detached debug file (``symbol-file``)
+    instead of the executable itself.
+    """
+    sym = f"symbol-file {dbg}\n" if dbg else ""
     with open("work/trace.gdb", "w", encoding="utf-8") as f:
-        f.write(TRACE_GDB)
+        f.write(TRACE_GDB.format(symbol_file=sym))
     try:
         p = subprocess.run([gdb, "-nx", "-batch", "-x", "work/trace.gdb", "--args", exe, *args],
                            capture_output=True, text=True, timeout=300)
@@ -379,7 +384,12 @@ def main(argv: list) -> int:
     if len(argv) >= 3 and argv[1] == "run":
         return cmd_run(argv[2], argv[3:])
     if len(argv) >= 4 and argv[1] == "trace":
-        return cmd_trace(argv[2], argv[3], argv[4:])
+        rest = argv[4:]
+        dbg = None
+        if len(rest) >= 2 and rest[0] == "--dbg":
+            dbg = rest[1]
+            rest = rest[2:]
+        return cmd_trace(argv[2], argv[3], rest, dbg)
     if len(argv) == 5 and argv[1] == "strip":
         with open(argv[2], "rb") as f:
             data = f.read()
