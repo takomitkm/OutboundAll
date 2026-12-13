@@ -1,5 +1,6 @@
-name: macos-llvm-probe17
-# TEMPORARY diagnostic: attach to the STRIPPED exe exactly like CI.
+name: macos-llvm-probe19
+# TEMPORARY diagnostic: detached Mach-O attach variants, DWARF source proof
+# and native runtime / code-signature state of the CI-built darwin binaries.
 on:
   workflow_dispatch:
   push:
@@ -12,53 +13,148 @@ permissions:
 jobs:
   probe:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: download dist + symbols from final run
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+      - name: install llvm
+        run: |
+          set -euo pipefail
+          brew install llvm
+          B="$(brew --prefix llvm)/bin"
+          test -x "$B/llvm-objcopy"
+          echo "$B" >> "$GITHUB_PATH"
+          "$B/llvm-objcopy" --version | head -1
+          lldb --version | head -1
+          sw_vers
+      - name: download CI dist artifact
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p dist dist/symbols
-          aid=$(gh api repos/${{ github.repository }}/actions/runs/49040689004/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-dist") | .id')
+          mkdir -p ci
+          aid=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=OutboundAll-dist&per_page=1" --jq '.artifacts[0].id')
+          echo "artifact id: $aid"
           gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" > /tmp/dist.zip
-          (cd dist && unzip -oq /tmp/dist.zip)
-          sid=$(gh api repos/${{ github.repository }}/actions/runs/49040689004/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-debug-symbols") | .id')
-          gh api "repos/${{ github.repository }}/actions/artifacts/$sid/zip" > /tmp/sym.zip
-          (cd dist/symbols && unzip -oq /tmp/sym.zip)
-          ls -l dist/OutboundAll-darwin-* dist/symbols/*.zip | head
-      - name: install llvm
+          (cd ci && unzip -oq /tmp/dist.zip)
+          for a in arm64 amd64; do mkdir -p "sym-$a" "var-$a" && unzip -oq "ci/symbols/OutboundAll-debug-symbols-darwin-$a.zip" -d "sym-$a"; done
+          ls -l ci/OutboundAll-darwin-* sym-arm64 sym-amd64
+      - name: native runtime + code signature of the CI-built darwin executables
         run: |
-          brew install llvm
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-      - name: inspect CI artifact
+          set +e
+          chmod +x ci/OutboundAll-darwin-*
+          for a in arm64 amd64; do
+            E="$PWD/ci/OutboundAll-darwin-$a"
+            echo "=== $a: codesign -dv ==="; codesign -dv --verbose=2 "$E" 2>&1 | head -8
+            echo "=== $a: codesign --verify ==="; codesign --verify --strict --verbose=2 "$E" 2>&1 | head -5; echo "VERIFY_RC=$?"
+            echo "=== $a: version ==="; "$E" version; echo "VERSION_RC=$?"
+            "$E" doctor >/dev/null 2>&1; echo "DOCTOR_RC=$?"
+            "$E" >/dev/null 2>&1; echo "BARE_RC=$?"
+          done
+          echo "=== amd64 under Rosetta ==="; arch -x86_64 "$PWD/ci/OutboundAll-darwin-amd64" version; echo "ROSETTA_RC=$?"
+          exit 0
+      - name: detached-file variants against the stripped CI executable
         run: |
-          set -x
-          cd dist
-          mkdir -p probe && unzip -o symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d probe >/dev/null
-          E="$PWD/OutboundAll-darwin-arm64"
-          D="$PWD/probe/OutboundAll-darwin-arm64.debug"
-          echo "=== exe header ==="; llvm-readobj --file-headers "$E" | head -22
-          echo "=== dbg header ==="; llvm-readobj --file-headers "$D" | head -22
-          echo "=== uuids ==="; llvm-dwarfdump --uuid "$E"; llvm-dwarfdump --uuid "$D"
-          echo "=== lldb specs + add ==="
-          lldb --batch --no-lldbinit \
-            -o "target create $E" \
-            -o "script print('EXE', lldb.SBModuleSpecList.GetModuleSpecifications('$E'))" \
-            -o "script print('DBG', lldb.SBModuleSpecList.GetModuleSpecifications('$D'))" \
-            -o "target symbols add $D" \
-            -o "image lookup -n main.main" 2>&1 || echo "CI_ARTIFACT_RC=$?"
-      - name: reproduce local strip pipeline
-        run: |
-          set -x
-          cd "$GITHUB_WORKSPACE"
-          mkdir -p /tmp/p17
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags=-compressdwarf=false -o /tmp/p17/u ./cmd/OutboundAll
-          python3 scripts/macho_debugcopy.py /tmp/p17/u /tmp/p17/u.debug
-          cp /tmp/p17/u /tmp/p17/u.stripped
-          llvm-objcopy --strip-all /tmp/p17/u.stripped
-          echo "=== stripped exe header ==="; llvm-readobj --file-headers /tmp/p17/u.stripped | head -22
-          lldb --batch --no-lldbinit \
-            -o "target create /tmp/p17/u.stripped" \
-            -o "target symbols add /tmp/p17/u.debug" \
-            -o "image lookup -n main.main" 2>&1 || echo "STRIPPED_RC=$?"
+          set +e
+          B="$(brew --prefix llvm)/bin"
+          lldb_try() {
+            echo "##### $1"
+            lldb --batch --no-lldbinit -o "target create $2" -o "target symbols add $3" \
+              -o "image lookup -n main.main -v" -o "breakpoint set --name main.main" \
+              -o "source list -n main.main -c 4" > /tmp/lldb-out.txt 2>&1
+            echo "LLDB_RC=$?"
+            grep -E "symbol file|does not match|error:|warning:|Summary:|LineEntry|decl =|CompileUnit|^ +Function:|Breakpoint [0-9]|^ +[0-9]+ +|File:|1 match|0 matches|main\.go" /tmp/lldb-out.txt | head -40
+          }
+          cat > /tmp/mkvariant.py <<'PY'
+          import struct, sys
+
+          LC_SEGMENT_64 = 0x19
+
+          src, dst = sys.argv[1], sys.argv[2]
+          opts = {sys.argv[i].lstrip("-").replace("-", "_"): sys.argv[i + 1]
+                  for i in range(3, len(sys.argv), 2)}
+          d = open(src, "rb").read()
+          ncmds, sizeofcmds = struct.unpack_from("<II", d, 16)
+          data_start = 32 + sizeofcmds
+          data_start += -data_start % 8
+          off, cmds = 32, []
+          for _ in range(ncmds):
+              cmd, size = struct.unpack_from("<II", d, off)
+              cmds.append(bytearray(d[off:off + size]))
+              off += size
+          dropped = 0
+          for c in cmds:
+              if struct.unpack_from("<I", c, 0)[0] == LC_SEGMENT_64 and \
+                      bytes(c[8:24]).rstrip(b"\0") == b"__TEXT" and "drop_text" in opts:
+                  dropped += len(c)
+                  c.clear()
+          sizeofcmds -= dropped
+          new_start = 32 + sizeofcmds
+          new_start += -new_start % 8
+          delta = data_start - new_start
+          for c in cmds:
+              if not c or struct.unpack_from("<I", c, 0)[0] != LC_SEGMENT_64:
+                  continue
+              if bytes(c[8:24]).rstrip(b"\0") != b"__DWARF":
+                  continue
+              if "segname" in opts:
+                  new = opts["segname"].encode("latin1").ljust(16, b"\0")
+                  c[8:24] = new
+                  nsects = struct.unpack_from("<I", c, 64)[0]
+                  for i in range(nsects):
+                      so = 72 + 80 * i
+                      c[so + 16:so + 32] = new
+              if delta:
+                  struct.pack_into("<Q", c, 40, struct.unpack_from("<Q", c, 40)[0] - delta)
+                  nsects = struct.unpack_from("<I", c, 64)[0]
+                  for i in range(nsects):
+                      so = 72 + 80 * i
+                      struct.pack_into("<I", c, so + 48, struct.unpack_from("<I", c, so + 48)[0] - delta)
+          hdr = bytearray(d[:32])
+          kept = [c for c in cmds if c]
+          struct.pack_into("<II", hdr, 16, len(kept), sizeofcmds)
+          if "filetype" in opts:
+              struct.pack_into("<I", hdr, 12, int(opts["filetype"], 0))
+          with open(dst, "wb") as f:
+              f.write(bytes(hdr) + b"".join(kept) + b"\0" * (new_start - 32 - sizeofcmds) + d[data_start:])
+          print(dst, "ncmds", len(kept), "delta", delta)
+          PY
+          for a in arm64 amd64; do
+            E="$PWD/ci/OutboundAll-darwin-$a"
+            D0="$PWD/sym-$a/OutboundAll-darwin-$a.debug"
+            V="$PWD/var-$a"
+            python3 /tmp/mkvariant.py "$D0" "$V/A/OutboundAll-darwin-$a.debug" --segname __DWARF_GO
+            python3 /tmp/mkvariant.py "$D0" "$V/B2/OutboundAll-darwin-$a.debug" --filetype 6 --drop-text
+            python3 /tmp/mkvariant.py "$D0" "$V/B2t/OutboundAll-darwin-$a.debug" --filetype 6
+            python3 /tmp/mkvariant.py "$D0" "$V/B3/OutboundAll-darwin-$a.debug" --filetype 2 --drop-text
+            python3 /tmp/mkvariant.py "$D0" "$V/B8/OutboundAll-darwin-$a.debug" --filetype 8 --drop-text
+            echo "=================== $a ==================="
+            echo "### negative control: stripped exe, no symbol file"
+            lldb --batch --no-lldbinit -o "target create $E" -o "image lookup -n main.main -v" 2>&1 | grep -E "Summary:|LineEntry|1 match|0 matches|main\.go|error:" | head -8
+            lldb_try "$a V0 original (MH_DSYM, __DWARF)" "$E" "$D0"
+            for v in A B2 B2t B3 B8; do lldb_try "$a $v" "$E" "$V/$v/OutboundAll-darwin-$a.debug"; done
+            echo "### llvm-dwarfdump compile units: variant A / B2"
+            "$B/llvm-dwarfdump" --debug-info "$V/A/OutboundAll-darwin-$a.debug" 2>&1 | grep -c "DW_TAG_compile_unit"
+            "$B/llvm-dwarfdump" --debug-info "$V/B2/OutboundAll-darwin-$a.debug" 2>&1 | grep -c "DW_TAG_compile_unit"
+          done
+          echo "=================== unstripped vs detached ==================="
+          grep -n "^func main" cmd/OutboundAll/main.go
+          rm -rf /tmp/shift /tmp/shiftbin && mkdir -p /tmp/shift /tmp/shiftbin
+          git archive HEAD | tar -x -C /tmp/shift
+          { for i in 1 2 3 4 5 6 7; do echo "// probe line shift $i"; done; cat cmd/OutboundAll/main.go; } > /tmp/shift/cmd/OutboundAll/main.go
+          ( cd /tmp/shift && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-X main.version=probe -X main.commit=probe -compressdwarf=false" -o /tmp/shiftbin/OutboundAll-darwin-arm64 ./cmd/OutboundAll )
+          echo "SHIFT_BUILD_RC=$?"
+          U=/tmp/shiftbin/OutboundAll-darwin-arm64
+          echo "### native unstripped build: codesign + run"
+          codesign -dv --verbose=2 "$U" 2>&1 | head -6
+          "$U" version; echo "UNSTRIPPED_VERSION_RC=$?"
+          python3 scripts/macho_debugcopy.py "$U" /tmp/shiftbin/own.debug
+          python3 /tmp/mkvariant.py /tmp/shiftbin/own.debug /tmp/shiftbin/OutboundAll-darwin-arm64.debug --filetype 6 --drop-text
+          lldb_try "unstripped(shifted lines) + own detached B2" "$U" /tmp/shiftbin/OutboundAll-darwin-arm64.debug
+          cp "$PWD/var-arm64/B2/OutboundAll-darwin-arm64.debug" /tmp/shiftbin/OutboundAll-darwin-arm64.debug
+          lldb_try "unstripped(shifted lines) + CI detached B2 (different build)" "$U" /tmp/shiftbin/OutboundAll-darwin-arm64.debug
+          cp /tmp/shiftbin/own.debug /tmp/shiftbin/OutboundAll-darwin-arm64.debug
+          lldb_try "unstripped(shifted lines) + own detached original format" "$U" /tmp/shiftbin/OutboundAll-darwin-arm64.debug
+          exit 0
