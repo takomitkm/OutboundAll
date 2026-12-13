@@ -332,9 +332,12 @@ jobs:
             $d = & $exe doctor
             if ($LASTEXITCODE -ne 0) { throw "doctor failed for $exe (exit $LASTEXITCODE)" }
             Write-Host "doctor: $d"
-            $u = & $exe 2>&1
+            $u = (& $exe 2>&1 | Out-String)
             Write-Host "startup exit: $LASTEXITCODE"
-            if ($LASTEXITCODE -eq 0) { throw "expected nonzero usage exit for bare startup" }
+            if ($LASTEXITCODE -ne 0) { throw "bare startup exit $LASTEXITCODE for $exe" }
+            # Bare invocation prints the usage text and exits 0 (internal/cli/cli.go).
+            if ($u -notmatch 'OutboundAll doctor') { throw "bare startup did not print usage for $exe" }
+            Write-Host "startup: usage printed"
           }
       - name: experimental PE strip probe on a copy (never the shipping artifact)
         # Investigate whether the Go PE can safely be stripped: a COPY only,
