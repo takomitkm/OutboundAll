@@ -637,16 +637,19 @@ def check_windows(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, record
     # `file`, which would also load symbols from it) and `symbol-file` names
     # the detached DWARF explicitly. The shipping PE is debug-free, so a
     # negative control (the same commands without `symbol-file`) proves that
-    # the detached file is the only symbol source.
+    # the detached file is the only symbol source. Forward-slash paths keep
+    # MinGW GDB from treating backslashes as escapes.
+    exe_arg = exe.resolve().as_posix()
+    dbg_arg = dbg.resolve().as_posix()
     common = (
         gdb, "--batch", "-nx",
         "-ex", "set pagination off",
         "-ex", "set auto-load no",
         "-ex", "set debuginfod enabled off",
-        "-ex", f"exec-file {exe.absolute()}",
+        "-ex", f"exec-file {exe_arg}",
     )
     r = tools.runner(common + (
-        "-ex", f"symbol-file {dbg.absolute()}",
+        "-ex", f"symbol-file {dbg_arg}",
         "-ex", "info files",
         "-ex", "info address main.main",
         "-ex", "info line main.main",
@@ -658,10 +661,10 @@ def check_windows(tools: Tools, tag: str, exe: Path, dbg: Path, td: Path, record
     if "main.main" not in out or EXPECTED_SOURCE not in out:
         fail(f"{tag}: GDB did not resolve main.main -> {EXPECTED_SOURCE} from detached file: {out[:400]!r}")
         return
-    if dbg.absolute().name not in out and str(dbg.absolute()) not in out:
+    if dbg.name not in out and dbg_arg not in out:
         fail(f"{tag}: GDB output does not prove {dbg.name!r} was loaded as the symbol file")
         return
-    if exe.absolute().name not in out and str(exe.absolute()) not in out:
+    if exe.name not in out and exe_arg not in out:
         fail(f"{tag}: GDB output does not confirm the runtime executable is {exe.name!r}")
         return
     neg = tools.runner(common + (
