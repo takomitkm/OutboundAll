@@ -25,7 +25,7 @@ jobs:
           (cd dist && unzip -oq /tmp/dist.zip)
           sid=$(gh api repos/${{ github.repository }}/actions/runs/49040689004/artifacts --jq '.artifacts[] | select(.name=="OutboundAll-debug-symbols") | .id')
           gh api "repos/${{ github.repository }}/actions/artifacts/$sid/zip" > /tmp/sym.zip
-          (cd dist/symbols && unzip -q /tmp/sym.zip)
+          (cd dist/symbols && unzip -oq /tmp/sym.zip)
           ls -l dist/OutboundAll-darwin-* dist/symbols/*.zip | head
       - name: install llvm
         run: |
