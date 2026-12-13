@@ -211,14 +211,13 @@ macOS Mach-O (LLDB):
         -o "image lookup -a 0x<main.main low_pc>"
 
   CI asserts LLDB prints `symbol file ... has been added to ...` and that
-  `image lookup -a` resolves the DWARF line table to cmd/OutboundAll/main.go.
-  Function-name lookup (`image lookup -n main.main`) and breakpoint-by-name do
-  NOT work for Go in LLDB: LLDB ships no Go language plugin (TypeSystem for
-  language go), and Go's Mach-O symtab carries no defined function symbols.
-  Because Go builds use `-trimpath` (`DW_AT_comp_dir="."`), interactive
-  `source list` needs `settings set target.source-map <build-dir>
-  <checkout-dir>`; the DWARF line table still contains cmd/OutboundAll/main.go.
-  The shipped executable has its
+  `image lookup -a` resolves `main.main`. Source-path display, function-name
+  lookup (`image lookup -n main.main`) and breakpoint-by-name do NOT work for
+  Go in LLDB: LLDB ships no Go language plugin (TypeSystem for language go),
+  and Go's Mach-O symtab carries no defined function symbols. Because Go builds
+  use `-trimpath` (`DW_AT_comp_dir="."`), interactive `source list` needs
+  `settings set target.source-map <build-dir> <checkout-dir>`; the DWARF line
+  table still contains main.go. The shipped executable has its
   DWARF sections stripped; Go runtime metadata (__gopclntab) is preserved.
 TXT
 ;;

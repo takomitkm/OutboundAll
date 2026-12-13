@@ -276,11 +276,13 @@ class ValidatorTests(unittest.TestCase):
                 return make_cmd(a, rc=gdb_rc, stdout="No symbol table is loaded.\n")
             if a and "lldb" in a[0]:
                 # Positive call has `target symbols add`; the negative control
-                # does not and must not resolve the source path.
+                # does not and must not resolve main.main. LLDB's `image lookup
+                # -a` resolves the address to the function symbol (Summary:
+                # ...`main.main) but does NOT print the source path for Go.
                 if any("symbols add" in s for s in a):
                     return make_cmd(a, rc=lldb_rc, stdout=(
                         f"symbol file '{path}' has been added to 'exe'\n"
-                        "cmd/OutboundAll/main.go:28\n"
+                        f"      Summary: OutboundAll`main.main\n"
                     ))
                 return make_cmd(a, rc=lldb_rc, stdout="error: no debug info\n")
             if a[1:2] == ("tool",):
@@ -459,11 +461,14 @@ class ValidatorTests(unittest.TestCase):
         self.assertIn("STATIC-ONLY", out)
         self.assertIn("debugger loading was NOT verified", out)
 
-    def test_darwin_lldb_accepts_and_resolves_line_table(self):
-        """Positive path: LLDB accepts the detached file, resolves the line
-        table at main.main's address, and the negative control (no symbol
-        file) does NOT resolve — proving provenance. The Go function-name
-        limitation is recorded as an explicit note, never a false PASS."""
+    def test_darwin_lldb_accepts_and_resolves_main_main(self):
+        """Positive path: LLDB accepts the detached file and resolves main.main
+        at its address (Summary: ...`main.main), and the negative control (no
+        symbol file) does NOT resolve — proving provenance. LLDB does not print
+        the source path for Go (no TypeSystem), so the resolution signal is the
+        function symbol; the line table is asserted statically. The Go
+        function-name/source-path limitation is recorded as an explicit note,
+        never a false PASS."""
         vs.FAIL.clear()
         vs.INFO.clear()
         dist = fake_dist(self.root)
@@ -493,7 +498,9 @@ class ValidatorTests(unittest.TestCase):
         def evil(argv, **kw):
             a = tuple(argv)
             if a and "lldb" in a[0] and not any("symbols add" in s for s in a):
-                return make_cmd(a, stdout="cmd/OutboundAll/main.go:28\n")
+                # Negative control resolves main.main WITHOUT the symbol file:
+                # provenance is unproven.
+                return make_cmd(a, stdout="      Summary: OutboundAll`main.main\n")
             return real(argv, **kw)
 
         tools = self.tools(evil)
