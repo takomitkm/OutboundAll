@@ -1,6 +1,7 @@
-name: macos-llvm-probe21
-# TEMPORARY diagnostic: why does LLDB attach the detached file but fail to
-# resolve main.main from its DWARF on the stripped Go executable?
+name: macos-llvm-probe22
+# TEMPORARY diagnostic: detached-file candidates that carry the executable's
+# nlist symbol table, tested against the stripped Go executable (static
+# lookup and a live process run under LLDB).
 on:
   workflow_dispatch:
   push:
@@ -29,49 +30,47 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          mkdir -p ci sym var
+          mkdir -p ci
           aid=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=OutboundAll-dist&per_page=1" --jq '.artifacts[0].id')
           gh api "repos/${{ github.repository }}/actions/artifacts/$aid/zip" > /tmp/dist.zip
           (cd ci && unzip -oq /tmp/dist.zip)
-          unzip -oq ci/symbols/OutboundAll-debug-symbols-darwin-arm64.zip -d sym
-          chmod +x ci/OutboundAll-darwin-arm64
-      - name: LLDB diagnostics on the stripped arm64 executable + detached file
+          for a in arm64 amd64; do mkdir -p "sym-$a" "var-$a" && unzip -oq "ci/symbols/OutboundAll-debug-symbols-darwin-$a.zip" -d "sym-$a"; done
+          chmod +x ci/OutboundAll-darwin-*
+      - name: candidates with the executable's symbol table
         run: |
           set +e
           B="$(brew --prefix llvm)/bin"
-          E="$PWD/ci/OutboundAll-darwin-arm64"
-          D0="$PWD/sym/OutboundAll-darwin-arm64.debug"
-          python3 scripts/macos_variant_probe.py "$D0" var/B2.debug --filetype 6 --drop-text
-          python3 scripts/macos_variant_probe.py "$D0" var/A.debug --segname __DWARF_GO
-          for v in B2 A; do
-            D="$PWD/var/$v.debug"
-            echo "=================== variant $v ==================="
-            echo "##### S1 image lookup -n (non-verbose)"
-            lldb --batch --no-lldbinit -o "target create $E" -o "target symbols add $D" -o "image lookup -n main.main" 2>&1 | tail -n +5 | head -8 | cut -c1-200
-            echo "##### S2 image lookup -s main.main (symbol table only)"
-            lldb --batch --no-lldbinit -o "target create $E" -o "target symbols add $D" -o "image lookup -s main.main" 2>&1 | tail -n +5 | head -8 | cut -c1-200
-            echo "##### S3 image dump symfile (first lines)"
-            lldb --batch --no-lldbinit -o "target create $E" -o "target symbols add $D" -o "image dump symfile ci/OutboundAll-darwin-arm64" 2>&1 | tail -n +5 | head -12 | cut -c1-200
-            echo "##### S4 image dump sections (names only)"
-            lldb --batch --no-lldbinit -o "target create $E" -o "target symbols add $D" -o "image dump sections ci/OutboundAll-darwin-arm64" 2>&1 | tail -n +5 | grep -o "0x[0-9a-f]*-0x[0-9a-f]* [^ ]*" | head -30 | tr '\n' ' '
-            echo
-            echo "##### S5 LLDB dwarf/symbol log around the lookup"
-            lldb --batch --no-lldbinit -o "log enable -f /tmp/lldb-$v.log lldb dwarf symbol" -o "target create $E" -o "target symbols add $D" -o "image lookup -n main.main -v" >/tmp/s5.txt 2>&1
-            echo "RC=$? log_lines=$(wc -l < /tmp/lldb-$v.log)"
-            grep -i -E "main\.main|warn|error|unsupported|invalid|failed|unable|skipping" "/tmp/lldb-$v.log" | head -25 | cut -c1-230
-            echo "##### S5b last log lines"
-            tail -8 "/tmp/lldb-$v.log" | cut -c1-230
+          lldb_static() { # label exe dbg raw-lines
+            echo "##### $1"
+            lldb --batch --no-lldbinit -o "settings set target.source-map github.com/takomitkm/outboundall $PWD" \
+              -o "target create $2" -o "target symbols add $3" \
+              -o "image lookup -n main.main -v" -o "image lookup -s main.main" \
+              -o "breakpoint set --name main.main" -o "source list -n main.main -c 3" > /tmp/lldb-out.txt 2>&1
+            echo "LLDB_RC=$?"
+            grep -E "symbol file|does not match|error:|warning:|Summary:|LineEntry|CompileUnit|Breakpoint [0-9]|^ +[0-9]+ +|File:|Symbol:" /tmp/lldb-out.txt | head -n "${4:-14}" | cut -c1-215
+          }
+          for a in arm64 amd64; do
+            E="ci/OutboundAll-darwin-$a"
+            D0="$PWD/sym-$a/OutboundAll-darwin-$a.debug"
+            V="var-$a"
+            python3 scripts/macos_variant_probe.py "$D0" "$V/Z2.debug" --filetype 2 --drop-text --symtab --exe "$E"
+            python3 scripts/macos_variant_probe.py "$D0" "$V/Z8.debug" --filetype 8 --drop-text --symtab --exe "$E"
+            python3 scripts/macos_variant_probe.py "$D0" "$V/Y.debug" --segname __DWARF_GO --symtab --exe "$E"
+            echo "=================== $a ==================="
+            for v in Z2 Z8 Y; do
+              echo "CU count $v: $("$B/llvm-dwarfdump" --debug-info "$V/$v.debug" 2>&1 | grep -c 'DW_TAG_compile_unit') uuid=$("$B/llvm-dwarfdump" --uuid "$V/$v.debug" 2>&1 | cut -c1-60) type=$("$B/llvm-readobj" --file-headers "$V/$v.debug" 2>&1 | grep FileType | tr -d ' ')"
+            done
+            if [ "$a" = arm64 ]; then lldb_static "$a Z2 (MH_EXECUTE, __DWARF, symtab)" "$E" "$V/Z2.debug" 16; else lldb_static "$a Z2 (MH_EXECUTE, __DWARF, symtab)" "$E" "$V/Z2.debug"; fi
+            lldb_static "$a Z8 (MH_BUNDLE, __DWARF, symtab)" "$E" "$V/Z8.debug"
+            lldb_static "$a Y (MH_DSYM, __DWARF_GO, symtab)" "$E" "$V/Y.debug"
           done
-          echo "##### S6 DWARF of main.main in variant A (llvm-dwarfdump)"
-          "$B/llvm-dwarfdump" --debug-info var/A.debug 2>/dev/null | grep -n -A14 'DW_AT_name.*("main.main")' | head -34 | cut -c1-200
-          exit 0
-      - name: C control with a real dSYM on a stripped binary
-        run: |
-          set +e
-          cd /tmp
-          printf 'int helper(int x){return x+1;}\nint main(void){return helper(1);}\n' > ctl.c
-          clang -g -O0 -c ctl.c -o ctl.o && clang -g -O0 ctl.o -o ctl && dsymutil ctl -o ctl.dSYM
-          echo "dsymutil_rc=$?"
-          cp ctl ctl.stripped && strip ctl.stripped && echo "strip_rc=$?"
-          lldb --batch --no-lldbinit -o "target create /tmp/ctl.stripped" -o "target symbols add /tmp/ctl.dSYM" -o "image lookup -n main -v" -o "breakpoint set --name main" -o "source list -n main -c 3" 2>&1 | head -26 | cut -c1-200
+          echo "=================== arm64 live run under LLDB (Z2) ==================="
+          lldb --batch --no-lldbinit -o "settings set target.source-map github.com/takomitkm/outboundall $PWD" \
+            -o "target create ci/OutboundAll-darwin-arm64" -o "target symbols add var-arm64/Z2.debug" \
+            -o "breakpoint set --name main.main" -o "process launch -- version" -o "bt 3" -o "frame info" \
+            -o "source list -c 3" -o "image lookup -a \$pc -v" -o "kill" 2>&1 | grep -v "^(lldb) " | head -40 | cut -c1-215
+          echo "=================== arm64 live run under LLDB (Y) ==================="
+          lldb --batch --no-lldbinit -o "settings set target.source-map github.com/takomitkm/outboundall $PWD" \
+            -o "target create ci/OutboundAll-darwin-arm64" -o "target symbols add var-arm64/Y.debug" \
+            -o "breakpoint set --name main.main" -o "process launch -- version" -o "bt 3" -o "kill" 2>&1 | grep -v "^(lldb) " | head -16 | cut -c1-215
           exit 0
