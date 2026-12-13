@@ -129,7 +129,9 @@ jobs:
 
       - name: validator unit tests
         shell: bash
-        run: python3 scripts/test_validate_symbols.py
+        run: |
+          python3 scripts/test_validate_symbols.py
+          python3 scripts/test_macho_debugcopy.py
 
       - name: non-publishing release asset staging verification
         # Verifies the exact 15 assets that `gh release create/upload` will

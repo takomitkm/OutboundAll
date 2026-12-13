@@ -444,6 +444,7 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
                 fail(f"{tag}: detached Mach-O contains __text data (offset {m.group(1)})")
 
     dd = require_tool(tools, "llvm_dwarfdump", tools.llvm_dwarfdump, tag)
+    main_low_pc = None
     if dd:
         u1 = tools.runner((dd, "--uuid", str(exe)))
         u2 = tools.runner((dd, "--uuid", str(dbg)))
@@ -453,8 +454,19 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
             if not a or a != b:
                 fail(f"{tag}: Mach-O UUID mismatch exe={a!r} dbg={b!r}")
         di = tools.runner((dd, "--debug-info", str(dbg)))
-        if require_zero(tag, "detached Mach-O DWARF dump", di) and "main.main" not in di.stdout:
-            fail(f"{tag}: detached Mach-O DWARF has no main.main")
+        if require_zero(tag, "detached Mach-O DWARF dump", di):
+            if "main.main" not in di.stdout:
+                fail(f"{tag}: detached Mach-O DWARF has no main.main")
+            main_low_pc = _dwarf_low_pc(di.stdout, "main.main")
+            if main_low_pc is None:
+                fail(f"{tag}: could not extract main.main DW_AT_low_pc from DWARF dump")
+        # Independent line-table presence: the DWARF must carry a line program
+        # for cmd/OutboundAll/main.go. DWARF line tables do not require a
+        # TypeSystem, so this is verifiable even though LLDB cannot parse Go
+        # function DIEs (LLDB has no Go language plugin).
+        lt = tools.runner((dd, "--debug-line", str(dbg)))
+        if require_zero(tag, "detached Mach-O line-table dump", lt) and EXPECTED_SOURCE not in lt.stdout:
+            fail(f"{tag}: detached Mach-O DWARF line table lacks {EXPECTED_SOURCE}")
 
     if not debugger:
         info(f"{tag}: STATIC-ONLY — Mach-O static checks passed; LLDB not run (--static-only)")
@@ -465,13 +477,22 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
     # Batch mode with one -o per command; no stdin, no interactive state.
     # Use absolute paths: the extracted debug file lives in a temp dir and
     # `dist/` is relative to the runner workspace, not to LLDB's cwd.
+    if main_low_pc is None:
+        fail(f"{tag}: cannot run LLDB address test without main.main DW_AT_low_pc")
+        return
+    addr = f"0x{main_low_pc:x}"
+    # POSITIVE: LLDB must accept the detached file and resolve the DWARF line
+    # table at main.main's address to cmd/OutboundAll/main.go. Line-table
+    # resolution is independent of a TypeSystem and is the capability LLDB can
+    # actually provide for Go. Function-name lookup and breakpoint-by-name are
+    # NOT supported by LLDB for Go (no Go language plugin; Go Mach-O symbol
+    # table carries no defined function symbols) and are recorded as an explicit
+    # limitation below rather than a false PASS.
     r = tools.runner((
         lldb, "--batch", "--no-lldbinit",
         "-o", f"target create {exe.absolute()}",
         "-o", f"target symbols add {dbg.absolute()}",
-        "-o", "image lookup -n main.main",
-        "-o", "image lookup -n main.main -v",
-        "-o", "breakpoint set --name main.main",
+        "-o", f"image lookup -a {addr} -v",
     ), cwd=str(exe.parent))
     if not require_zero(tag, "LLDB detached-symbol load", r):
         return
@@ -479,18 +500,60 @@ def check_darwin(tools: Tools, tag: str, exe: Path, dbg: Path, debugger: bool) -
     if f"symbol file '{dbg.absolute()}'" not in out and "has been added to" not in out:
         fail(f"{tag}: LLDB did not confirm adding the detached symbol file: {out[:800]!r}")
         return
-    if "main.main" not in out:
-        fail(f"{tag}: LLDB did not resolve main.main: {out[:800]!r}")
+    if EXPECTED_SOURCE not in out:
+        fail(f"{tag}: LLDB did not resolve {EXPECTED_SOURCE} at {addr} via the detached "
+             f"line table: {out[:800]!r}")
         return
-    if re.search(r"Breakpoint 1:.*main\.main|1 location|where = .+main\.main", out) is None:
-        fail(f"{tag}: LLDB did not report a usable breakpoint location: {out[:800]!r}")
+    # NEGATIVE control: without the detached symbol file, the same address must
+    # NOT resolve. This proves the positive result came from the detached file.
+    neg = tools.runner((
+        lldb, "--batch", "--no-lldbinit",
+        "-o", f"target create {exe.absolute()}",
+        "-o", f"image lookup -a {addr} -v",
+    ), cwd=str(exe.parent))
+    negout = neg.stdout + neg.stderr
+    if EXPECTED_SOURCE in negout:
+        fail(f"{tag}: negative control resolved {EXPECTED_SOURCE} without the detached "
+             f"symbol file — provenance unproven: {negout[:400]!r}")
         return
     # Go -trimpath stores DW_AT_comp_dir=".", so LLDB's `source list` cannot
-    # locate main.go unless a source-map is configured. DWARF-level source
-    # identity is asserted statically via llvm-dwarfdump above; document this
-    # in DEBUG_SYMBOLS.md rather than fail a working symbol load.
-    info(f"{tag}: LLDB verified detached Mach-O, main.main resolved + breakpoint "
-         f"(source path from DWARF; runtime source files need target.source-map)")
+    # locate main.go unless a source-map is configured. The line table itself
+    # is resolved above; document the source-mapping requirement in
+    # DEBUG_SYMBOLS.md rather than fail a working load.
+    info(f"{tag}: LLDB accepted detached Mach-O and resolved {EXPECTED_SOURCE} line table "
+         f"at {addr}; negative control without symbol-file did NOT resolve")
+    info(f"{tag}: LLDB limitation (documented, not a PASS): function-name lookup of "
+         f"main.main and breakpoint-by-name are NOT supported for Go — LLDB has no Go "
+         f"language plugin (TypeSystem for language go) and the Go Mach-O symbol table "
+         f"carries no defined function symbols")
+
+
+def _dwarf_low_pc(dump: str, name: str) -> int | None:
+    """Extract DW_AT_low_pc for a named subprogram from llvm-dwarfdump output.
+
+    llvm-dwarfdump --debug-info prints each DIE's attributes in order, e.g.:
+
+        DW_TAG_subprogram
+            DW_AT_name    ("main.main")
+            DW_AT_low_pc  (0x0000000100830730)
+            DW_AT_high_pc (0x0000000100830890)
+
+    Returns the low_pc as an int, or None if not found. The low_pc is the VM
+    address of the function in the executable, which the stripped binary
+    preserves (strip only removes debug sections).
+    """
+    lines = dump.splitlines()
+    for i, line in enumerate(lines):
+        if f'"{name}"' in line and "DW_AT_name" in line:
+            for j in range(i + 1, min(i + 12, len(lines))):
+                if "DW_AT_low_pc" in lines[j]:
+                    m = re.search(r"0x[0-9a-fA-F]+", lines[j])
+                    if m:
+                        return int(m.group(0), 16)
+                    break
+                if "DW_AT_name" in lines[j]:
+                    break
+    return None
 
 
 def _pe_debug_sections(tools: Tools, path: Path, tag: str) -> list[str]:

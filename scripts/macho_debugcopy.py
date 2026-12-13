@@ -15,7 +15,10 @@ dsymutil closely enough for LLDB:
     matches the target);
   * an `__TEXT` segment with the executable's section headers (no data);
   * an `__DWARF` segment with the real `__debug_*` section data;
-  * empty `LC_SYMTAB` / `LC_DYSYMTAB` load commands.
+  * `LC_SYMTAB` / `LC_DYSYMTAB` commands. The symbol table is carried over
+    from the executable (nlist + string table) because LLDB rejects a detached
+    Mach-O with an empty symtab (`nsyms=0`) as "does not match any existing
+    module" even when the UUID matches.
 
 Usage: macho_debugcopy.py <input-macho> <output-macho>
 """
@@ -36,6 +39,7 @@ LC_VERSION_MIN_IPHONEOS = 0x25
 LC_VERSION_MIN_TVOS = 0x2F
 LC_VERSION_MIN_WATCHOS = 0x30
 MH_DSYM = 0xA
+NLIST_64_SIZE = 16
 VERSION_COMMANDS = {
     LC_BUILD_VERSION,
     LC_VERSION_MIN_MACOSX,
@@ -78,6 +82,8 @@ def parse(data: bytes) -> dict:
         "version_cmds": [],
         "text_seg": None,
         "debug_sections": [],
+        "symtab": None,
+        "dysymtab": None,
     }
     off = header_size
     for _ in range(ncmds):
@@ -86,6 +92,12 @@ def parse(data: bytes) -> dict:
             break
         if cmd == LC_UUID:
             info["uuid"] = data[off + 8:off + 24]
+        elif cmd == LC_SYMTAB:
+            symoff, nsyms, stroff, strsize = struct.unpack_from("<IIII", data, off + 8)
+            info["symtab"] = {"symoff": symoff, "nsyms": nsyms,
+                              "stroff": stroff, "strsize": strsize}
+        elif cmd == LC_DYSYMTAB:
+            info["dysymtab"] = data[off + 8:off + 80]
         elif cmd in VERSION_COMMANDS:
             info["version_cmds"].append(data[off:off + cmdsize])
         elif cmd == LC_SEGMENT_64:
@@ -142,7 +154,24 @@ def build(parsed) -> bytes:
     if not dbg_secs:
         raise SystemExit("no __debug/__zdebug sections found")
 
-    # Layout: header + load commands + debug section data.
+    # Carry the executable's symbol table so LLDB's `target symbols add` can
+    # associate the detached file with the module. A Mach-O with an empty
+    # LC_SYMTAB (nsyms=0) is rejected by LLDB with "does not match any existing
+    # module" even when LC_UUID matches, because ObjectFileMachO needs the
+    # nlist records to build a valid section/symbol association. Go's symtab
+    # has no defined function symbols (only undefined dylib imports), so this
+    # does not enable Go function-name lookup; it only makes the file loadable.
+    sym = parsed.get("symtab")
+    nlist = b""
+    symtab = None
+    if sym and sym["nsyms"] > 0 and sym["strsize"] > 0:
+        nlist = (parsed["_raw"][sym["symoff"]:sym["symoff"] + NLIST_64_SIZE * sym["nsyms"]]
+                 + parsed["_raw"][sym["stroff"]:sym["stroff"] + sym["strsize"]])
+        symtab = (sym["nsyms"], sym["strsize"])
+    nlist_size = len(nlist)
+    nlist_size += (8 - nlist_size % 8) % 8
+
+    # Layout: header + load commands + nlist/strtab + debug section data.
     header_size = 32
     uuid_cmd = 24
     text_seg = parsed["text_seg"]
@@ -155,7 +184,10 @@ def build(parsed) -> bytes:
     data_start = header_size + load_size
     data_start += (8 - data_start % 8) % 8
 
-    cur = data_start
+    # nlist + strtab sit right after the load commands (matching a real dSYM's
+    # __LINKEDIT layout), aligned to 8.
+    sym_start = data_start
+    cur = sym_start + nlist_size
     for s in dbg_secs:
         align_bytes = 1 << s.align if s.align < 31 else 8
         cur += (align_bytes - cur % align_bytes) % align_bytes
@@ -179,11 +211,21 @@ def build(parsed) -> bytes:
         out += _seg_cmd(text_seg, text_seg["sections"], 0, 0)
     out += _seg_cmd(dict(name="__DWARF", vmaddr=vmaddr, vmsize=vmend - vmaddr,
                          maxprot=7, initprot=3, flags=0),
-                    dbg_secs, data_start, data_end - data_start)
-    out += struct.pack("<IIIIII", LC_SYMTAB, symtab_cmd, 0, 0, 0, 0)
-    out += struct.pack("<IIIIIIIIIIIIIIIIIIII", LC_DYSYMTAB, dysymtab_cmd,
-                       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                    dbg_secs, sym_start + nlist_size, data_end - (sym_start + nlist_size))
+    if symtab:
+        nsyms, strsize = symtab
+        out += struct.pack("<IIIIII", LC_SYMTAB, symtab_cmd, sym_start, nsyms,
+                           sym_start + NLIST_64_SIZE * nsyms, strsize)
+    else:
+        out += struct.pack("<IIIIII", LC_SYMTAB, symtab_cmd, 0, 0, 0, 0)
+    if parsed.get("dysymtab"):
+        out += struct.pack("<II", LC_DYSYMTAB, dysymtab_cmd) + parsed["dysymtab"]
+    else:
+        out += struct.pack("<IIIIIIIIIIIIIIIIIIII", LC_DYSYMTAB, dysymtab_cmd,
+                           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     out += b"\0" * (data_start - len(out))
+    out += nlist
+    out += b"\0" * (sym_start + nlist_size - len(out))
     for s in dbg_secs:
         assert len(out) == s.offset, (len(out), s.offset)
         out += s.data
@@ -193,9 +235,12 @@ def build(parsed) -> bytes:
 if __name__ == "__main__":
     src, dst = sys.argv[1], sys.argv[2]
     with open(src, "rb") as f:
-        p = parse(f.read())
+        raw = f.read()
+    p = parse(raw)
+    p["_raw"] = raw
     blob = build(p)
     with open(dst, "wb") as f:
         f.write(blob)
     print(f"wrote {dst}: {len(p['debug_sections'])} debug sections, "
-          f"uuid={p['uuid'].hex() if p['uuid'] else 'none'}")
+          f"uuid={p['uuid'].hex() if p['uuid'] else 'none'}, "
+          f"symtab={'yes' if p.get('symtab') and p['symtab']['nsyms'] > 0 else 'empty'}")

@@ -275,10 +275,14 @@ class ValidatorTests(unittest.TestCase):
                     ))
                 return make_cmd(a, rc=gdb_rc, stdout="No symbol table is loaded.\n")
             if a and "lldb" in a[0]:
-                return make_cmd(a, rc=lldb_rc, stdout=(
-                    f"symbol file '{path}' has been added to 'exe'\n"
-                    "main.main\ncmd/OutboundAll/main.go:14\n1 location\n"
-                ))
+                # Positive call has `target symbols add`; the negative control
+                # does not and must not resolve the source path.
+                if any("symbols add" in s for s in a):
+                    return make_cmd(a, rc=lldb_rc, stdout=(
+                        f"symbol file '{path}' has been added to 'exe'\n"
+                        "cmd/OutboundAll/main.go:28\n"
+                    ))
+                return make_cmd(a, rc=lldb_rc, stdout="error: no debug info\n")
             if a[1:2] == ("tool",):
                 os_part = "darwin" if "darwin" in lower else "linux" if "linux" in lower else "windows"
                 arch_part = "arm64" if "arm64" in lower else "amd64"
@@ -313,7 +317,15 @@ class ValidatorTests(unittest.TestCase):
             if "--uuid" in a:
                 return make_cmd(a, stdout="UUID: SAME\nUUID: SAME\n")
             if "--debug-info" in a:
-                return make_cmd(a, stdout="main.main cmd/OutboundAll/main.go:14")
+                # llvm-dwarfdump --debug-info: named subprogram with a low_pc.
+                return make_cmd(a, stdout=(
+                    'DW_TAG_subprogram\n'
+                    '    DW_AT_name ("main.main")\n'
+                    '    DW_AT_low_pc (0x0000000100830730)\n'
+                    '    DW_AT_high_pc (0x0000000100830890)\n'
+                ))
+            if "--debug-line" in a:
+                return make_cmd(a, stdout="cmd/OutboundAll/main.go\n")
             if "llvm-objcopy" in str(a[0]) or "objcopy" in str(a[0]):
                 return make_cmd(a, stdout="")
             return make_cmd(a, stdout="")
@@ -397,7 +409,7 @@ class ValidatorTests(unittest.TestCase):
             a = tuple(argv)
             if a and "lldb" in a[0]:
                 # LLDB prints source info but never confirms the symfile add.
-                return make_cmd(a, rc=1, stdout="main.main cmd/OutboundAll/main.go:14")
+                return make_cmd(a, rc=1, stdout="cmd/OutboundAll/main.go:28")
             if "-h" in a:
                 return make_cmd(a, stdout="__debug_info __gopclntab")
             if "-f" in a:
@@ -405,7 +417,13 @@ class ValidatorTests(unittest.TestCase):
             if "--uuid" in a:
                 return make_cmd(a, stdout="UUID: SAME\n")
             if "--debug-info" in a:
-                return make_cmd(a, stdout="main.main")
+                return make_cmd(a, stdout=(
+                    'DW_TAG_subprogram\n'
+                    '    DW_AT_name ("main.main")\n'
+                    '    DW_AT_low_pc (0x0000000100830730)\n'
+                ))
+            if "--debug-line" in a:
+                return make_cmd(a, stdout="cmd/OutboundAll/main.go\n")
             return make_cmd(a, stdout="")
         tools = self.tools(runner)
         dist = fake_dist(self.root)
@@ -426,6 +444,95 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(rc, 0, vs.FAIL)
         self.assertIn("STATIC-ONLY", out)
         self.assertIn("debugger loading was NOT verified", out)
+
+    def test_darwin_lldb_accepts_and_resolves_line_table(self):
+        """Positive path: LLDB accepts the detached file, resolves the line
+        table at main.main's address, and the negative control (no symbol
+        file) does NOT resolve — proving provenance. The Go function-name
+        limitation is recorded as an explicit note, never a false PASS."""
+        vs.FAIL.clear()
+        vs.INFO.clear()
+        dist = fake_dist(self.root)
+        tools = self.tools(self._full_runner())
+        exe = dist / "OutboundAll-darwin-amd64"
+        # Fixture name must contain "debug" so the mocked --file-headers
+        # reports FileType: DWARFSymbol for the detached file.
+        dbg = self.root / "OutboundAll-darwin-amd64.debug"
+        dbg.write_bytes(b"x" * 8192)
+        vs.check_darwin(tools, "darwin/amd64", exe, dbg, debugger=True)
+        self.assertEqual(vs.FAIL, [], vs.FAIL)
+        joined = "\n".join(vs.INFO)
+        self.assertIn("accepted detached Mach-O", joined)
+        self.assertIn("negative control without symbol-file did NOT resolve", joined)
+        self.assertIn("LLDB limitation", joined)
+        self.assertIn("no Go language plugin", joined)
+
+    def test_darwin_lldb_negative_control_resolving_fails(self):
+        """If the negative control resolves the source path WITHOUT the symbol
+        file, provenance is unproven and validation must fail."""
+        vs.FAIL.clear()
+        runner = self._full_runner()
+        # Override: make the negative-control LLDB call (no `symbols add`)
+        # also resolve the source path — provenance is then unproven.
+        real = runner
+
+        def evil(argv, **kw):
+            a = tuple(argv)
+            if a and "lldb" in a[0] and not any("symbols add" in s for s in a):
+                return make_cmd(a, stdout="cmd/OutboundAll/main.go:28\n")
+            return real(argv, **kw)
+
+        tools = self.tools(evil)
+        dist = fake_dist(self.root)
+        exe = dist / "OutboundAll-darwin-amd64"
+        dbg = self.root / "OutboundAll-darwin-amd64.debug"
+        dbg.write_bytes(b"x" * 8192)
+        vs.check_darwin(tools, "darwin/amd64", exe, dbg, debugger=True)
+        self.assertTrue(any("negative control resolved" in f for f in vs.FAIL), vs.FAIL)
+
+    # --- _dwarf_low_pc extraction -----------------------------------------
+    def test_dwarf_low_pc_extraction(self):
+        dump = (
+            "DW_TAG_compile_unit\n"
+            "    DW_AT_name (\"cmd/OutboundAll/main.go\")\n"
+            "DW_TAG_subprogram\n"
+            "    DW_AT_name (\"main.main\")\n"
+            "    DW_AT_low_pc (0x0000000100830730)\n"
+            "    DW_AT_high_pc (0x0000000100830890)\n"
+            "    DW_AT_decl_file (0x00000001)\n"
+        )
+        self.assertEqual(vs._dwarf_low_pc(dump, "main.main"), 0x100830730)
+
+    def test_dwarf_low_pc_missing_returns_none(self):
+        dump = (
+            "DW_TAG_subprogram\n"
+            "    DW_AT_name (\"main.main\")\n"
+            "    DW_AT_high_pc (0x0000000100830890)\n"
+        )
+        self.assertIsNone(vs._dwarf_low_pc(dump, "main.main"))
+
+    def test_dwarf_low_pc_ignores_other_subprograms(self):
+        dump = (
+            "DW_TAG_subprogram\n"
+            "    DW_AT_name (\"main.other\")\n"
+            "    DW_AT_low_pc (0x0000000100830000)\n"
+            "DW_TAG_subprogram\n"
+            "    DW_AT_name (\"main.main\")\n"
+            "    DW_AT_low_pc (0x0000000100830730)\n"
+        )
+        self.assertEqual(vs._dwarf_low_pc(dump, "main.main"), 0x100830730)
+
+    def test_dwarf_low_pc_stops_at_next_name(self):
+        # The search must stop at the next DW_AT_name: a low_pc belonging to a
+        # *following* DIE must not be attributed to main.main.
+        dump = (
+            "DW_TAG_subprogram\n"
+            "    DW_AT_name (\"main.main\")\n"
+            "DW_TAG_subprogram\n"
+            "    DW_AT_name (\"main.other\")\n"
+            "    DW_AT_low_pc (0x0000000100830000)\n"
+        )
+        self.assertIsNone(vs._dwarf_low_pc(dump, "main.main"))
 
 
 if __name__ == "__main__":

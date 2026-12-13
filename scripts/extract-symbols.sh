@@ -193,25 +193,31 @@ macOS Mach-O (LLDB):
   This is a detached Mach-O DWARF file (MH_DSYM with an __DWARF segment) built
   by scripts/macho_debugcopy.py. It mirrors a dSYM's structure (LC_UUID and
   LC_BUILD_VERSION copied from the executable, __TEXT section addresses,
-  empty LC_SYMTAB/LC_DYSYMTAB), but it is NOT an Apple .dSYM bundle directory.
+  LC_SYMTAB/LC_DYSYMTAB), but it is NOT an Apple .dSYM bundle directory.
   Go's internal linker emits DWARF directly with no debug map, so `dsymutil`
   exits 0 but reports "no debug symbols" and writes an empty dSYM; do not run
   dsymutil on these binaries.
 
-  The file preserves the executable's LC_UUID and build version (recorded
-  above). Load it in a fresh LLDB session against the exact executable:
+  The file preserves the executable's LC_UUID, build version (recorded above),
+  and symbol table (nlist + string table). The symbol table must not be empty:
+  LLDB rejects a detached Mach-O with nsyms=0 as "does not match any existing
+  module" even when the UUID matches. Load it in a fresh LLDB session against
+  the exact executable:
 
       lldb --batch --no-lldbinit \
         -o "target create OutboundAll-darwin-<arch>" \
         -o "target symbols add OutboundAll-darwin-<arch>.debug" \
-        -o "image lookup -n main.main" \
-        -o "breakpoint set --name main.main"
+        -o "image lookup -a 0x<main.main low_pc>"
 
-  CI asserts LLDB prints `symbol file ... has been added to ...`, resolves
-  `main.main`, and creates a usable breakpoint location. Because Go builds use
-  `-trimpath` (`DW_AT_comp_dir="."`), interactive `source list` needs
-  `settings set target.source-map <build-dir> <checkout-dir>`; the DWARF line
-  table still contains cmd/OutboundAll/main.go. The shipped executable has its
+  CI asserts LLDB prints `symbol file ... has been added to ...` and that
+  `image lookup -a` resolves the DWARF line table to cmd/OutboundAll/main.go.
+  Function-name lookup (`image lookup -n main.main`) and breakpoint-by-name do
+  NOT work for Go in LLDB: LLDB ships no Go language plugin (TypeSystem for
+  language go), and Go's Mach-O symtab carries no defined function symbols.
+  Because Go builds use `-trimpath` (`DW_AT_comp_dir="."`), interactive
+  `source list` needs `settings set target.source-map <build-dir>
+  <checkout-dir>`; the DWARF line table still contains cmd/OutboundAll/main.go.
+  The shipped executable has its
   DWARF sections stripped; Go runtime metadata (__gopclntab) is preserved.
 TXT
 ;;

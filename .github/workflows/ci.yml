@@ -145,7 +145,9 @@ jobs:
           gdb-multiarch --version | head -1
           python3 --version
       - name: validator unit tests (mocked subprocesses)
-        run: python3 scripts/test_validate_symbols.py
+        run: |
+          python3 scripts/test_validate_symbols.py
+          python3 scripts/test_macho_debugcopy.py
       - name: build all targets + extract/validate symbols (static gates)
         run: |
           chmod +x scripts/build-matrix.sh scripts/extract-symbols.sh
@@ -339,34 +341,6 @@ jobs:
             if ($u -notmatch 'OutboundAll doctor') { throw "bare startup did not print usage for $exe" }
             Write-Host "startup: usage printed"
           }
-      - name: experimental PE strip probe on a copy (never the shipping artifact)
-        # Investigate whether the Go PE can safely be stripped: a COPY only,
-        # on an amd64 Windows runner. The shipping artifact is never touched.
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          $src = "dist/OutboundAll-windows-amd64.exe"
-          $out = Join-Path $env:RUNNER_TEMP "strip-probe-amd64.exe"
-          $shaBefore = (Get-FileHash -Algorithm SHA256 $src).Hash
-          & llvm-objcopy --strip-debug $src $out 2>&1
-          Write-Host "STRIP_PROBE objcopy_rc=$LASTEXITCODE"
-          if (-not (Test-Path $out)) { Write-Host "STRIP_PROBE result=objcopy-no-output"; exit 0 }
-          try {
-            $probeOut = & $out version 2>&1
-            $probeRc = $LASTEXITCODE
-            Write-Host "STRIP_PROBE exit=$probeRc"
-            Write-Host "STRIP_PROBE output=$probeOut"
-            if ($probeRc -eq 0) { Write-Host "STRIP_PROBE runs=yes" }
-            else { Write-Host "STRIP_PROBE runs=no (loader/runtime rejected)" }
-          } catch {
-            Write-Host "STRIP_PROBE runs=no exception=$($_.Exception.Message)"
-          }
-          $shaAfter = (Get-FileHash -Algorithm SHA256 $src).Hash
-          Write-Host "STRIP_PROBE shipping_unchanged=$($shaBefore -eq $shaAfter)"
-          Write-Host "STRIP_PROBE shipping_artifact=kept-unstripped"
-          # Evidence-only step: a rejected stripped copy is the expected
-          # outcome and must not fail the job.
-          exit 0
 
   debugger-windows-cross:
     name: debugger GDB cross-check (windows amd64 + arm64 PE, gdb-multiarch)

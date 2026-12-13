@@ -9,8 +9,10 @@ publication.
 The validator has two modes and the distinction is explicit in its output:
 
 - **PASS / debugger verified** — a fresh GDB or LLDB process actually loaded
-  the detached debug file, exited 0, and resolved `main.main` to
-  `cmd/OutboundAll/main.go`.
+  the detached debug file, exited 0, and resolved the debug info: GDB resolves
+  `main.main` to `cmd/OutboundAll/main.go`; LLDB (darwin) resolves the DWARF
+  line table at `main.main`'s address to `cmd/OutboundAll/main.go` (Go
+  function-name lookup is an upstream LLDB limitation, see below).
 - **STATIC-ONLY** — section/identity checks passed on a cross-platform build
   runner, but no native debugger ran. This is never reported as full support.
 - **WARNING** — a documented platform limitation (currently: Windows EXE is
@@ -82,12 +84,19 @@ an empty ~8 KB dSYM. The extractor instead uses `scripts/macho_debugcopy.py`
 to build a **custom** detached Mach-O debug file that mirrors a real dSYM:
 `MH_DSYM`, `LC_UUID` and `LC_BUILD_VERSION`/`LC_VERSION_MIN_*` copied from the
 executable, an `__TEXT` segment carrying the executable's section addresses,
-an `__DWARF` segment with the real debug section data, and empty
-`LC_SYMTAB`/`LC_DYSYMTAB` commands. This is *not* an Apple-generated `.dSYM`
-bundle directory; it is a single debug-only Mach-O file.
+an `__DWARF` segment with the real debug section data, and `LC_SYMTAB` /
+`LC_DYSYMTAB` commands.
 
-The copied `LC_BUILD_VERSION` matters: without it LLDB derives the debug file's
-architecture as `arm64-apple-*` (unknown OS) while the executable is
+The copied `LC_SYMTAB` is **not empty**: it carries the executable's nlist
+records and string table. A detached Mach-O with `nsyms=0` is rejected by LLDB
+(`target symbols add` → `symbol file '…' does not match any existing module`)
+even when `LC_UUID` matches, because `ObjectFileMachO::ParseSymtab` needs the
+nlist records to build a valid section/symbol association. Go's Mach-O symtab
+has no *defined* function symbols (only undefined dylib imports), so the copied
+table does not enable Go function-name lookup — it only makes the file loadable.
+
+The copied `LC_BUILD_VERSION` also matters: without it LLDB derives the debug
+file's architecture as `arm64-apple-*` (unknown OS) while the executable is
 `arm64-apple-macosx…`, and `target symbols add` rejects the file with
 "does not match any existing module". Darwin targets are also built with
 `-ldflags=-compressdwarf=false` so the debug sections are plain `__debug_*`
@@ -100,19 +109,50 @@ unzip OutboundAll-debug-symbols-darwin-arm64.zip
 lldb --batch --no-lldbinit \
   -o 'target create OutboundAll-darwin-arm64' \
   -o 'target symbols add OutboundAll-darwin-arm64.debug' \
-  -o 'image lookup -n main.main' \
-  -o 'breakpoint set --name main.main'
+  -o 'image lookup -a 0x<main.main low_pc>'
 ```
 
-CI (`debugger-macos` job, `macos-latest`) runs the validator in debugger mode
-for **both** `darwin/amd64` and `darwin/arm64`: it checks file type
-(`MH_DSYM` / `DWARFSymbol`), CPU architecture, matching `LC_UUID`, real
-`__DWARF` sections with no text bytes, LLDB's `symbol file … has been added
-to …` confirmation, `main.main` resolution, and a usable breakpoint location.
+`image lookup -a <address>` resolves the DWARF **line table** to
+`cmd/OutboundAll/main.go`. Address-based line-table resolution does not require
+a language TypeSystem, so it is the one LLDB capability that works for Go.
+
+**Documented limitation — function-name lookup and breakpoint-by-name do NOT
+work for Go in LLDB.** `image lookup -n main.main` returns 0 matches and
+`breakpoint set --name main.main` reports `no locations (pending)`. This is an
+upstream LLDB limitation, not a defect in the detached file, with two proven
+causes:
+
+1. **LLDB has no Go language plugin.** `eLanguageTypeGo` exists in
+   `lldb-enumerations.h` but `Plugins/Language/` ships no Go `TypeSystem`.
+   `SymbolFileDWARF::ParseFunction` → `GetTypeSystemForLanguage(Go)` → no entry
+   → `Unable to parse function: TypeSystem for language go doesn't exist`.
+   So the DWARF function-resolution path (`FindFunctions` →
+   `ResolveFunction` → `ParseFunction`) fails for every Go DIE.
+2. **Go's Mach-O symtab has 0 defined function symbols.** The executable's
+   `LC_SYMTAB` (e.g. 131 entries on darwin/amd64, 134 on arm64) is all
+   undefined externals (`_CFArrayAppendValue`, `_accept`, …); there is no
+   `n_sect!=0` / `N_EXT` defined symbol. So the symtab fallback
+   (`symtab->FindFunctionSymbols`) cannot find `main.main` either.
+
+The validator therefore asserts, for each darwin target:
+
+- static: `MH_DSYM`/`DWARFSymbol` file type, CPU architecture, matching
+  `LC_UUID`, real `__DWARF` sections with no text bytes, DWARF line table
+  containing `cmd/OutboundAll/main.go` (via `llvm-dwarfdump --debug-line`),
+  and `main.main`'s `DW_AT_low_pc` present;
+- LLDB: `target symbols add` confirms `symbol file '…' has been added to '…'`;
+  `image lookup -a <main.main low_pc>` resolves the line table to
+  `cmd/OutboundAll/main.go`; and a **negative control** (same `image lookup -a`
+  without the symbol file) does **not** resolve the source path — proving the
+  positive result came from the detached file, not the executable.
+
+Function-name lookup and breakpoint-by-name are recorded as an explicit
+limitation, never as a PASS. CI (`debugger-macos` job, `macos-latest`) runs the
+validator in debugger mode for **both** `darwin/amd64` and `darwin/arm64`.
 Go's `-trimpath` stores `DW_AT_comp_dir="."`, so `source list` cannot display
-`cmd/OutboundAll/main.go` unless `target.source-map` is configured; the
-DWARF line table itself is separately asserted via `llvm-dwarfdump`. Runtime
-execution of macOS binaries is **not** claimed.
+`cmd/OutboundAll/main.go` unless `target.source-map` is configured; the DWARF
+line table itself is separately asserted via `llvm-dwarfdump`. Runtime execution
+of macOS binaries is **not** claimed.
 
 ### Windows PE — GDB, Go DWARF (NOT PDB), EXE is not stripped
 
@@ -174,8 +214,8 @@ amd64 hosted runner.
 |---|---|---|---|---|
 | linux/amd64 | ELF DWARF + `.gnu_debuglink` | yes | GDB resolves `main.main` | yes (CI smoke) |
 | linux/arm64 | ELF DWARF + `.gnu_debuglink` | yes | GDB resolves `main.main` | no (cross build) |
-| darwin/amd64 | Custom Mach-O DWARF, UUID match | yes | LLDB resolves `main.main` | no (build only) |
-| darwin/arm64 | Custom Mach-O DWARF, UUID match | yes | LLDB resolves `main.main` | no (build only) |
+| darwin/amd64 | Custom Mach-O DWARF, UUID match | yes | LLDB loads file + line-table at `main.main`; **function-name lookup not supported (no Go TypeSystem)** | no (build only) |
+| darwin/arm64 | Custom Mach-O DWARF, UUID match | yes | LLDB loads file + line-table at `main.main`; **function-name lookup not supported (no Go TypeSystem)** | no (build only) |
 | windows/amd64 | PE Go DWARF (GDB) | **no** — PE strip breaks loader | GDB explicit-load from `.debug` | yes (CI smoke) |
 | windows/arm64 | PE Go DWARF (GDB) | **no** — PE strip breaks loader | GDB explicit-load from `.debug` | no (amd64 runner) |
 
@@ -199,7 +239,7 @@ size of the `.debug` file inside the symbol ZIP.
 | windows/arm64 | 45,128,192 B | 24,952,320 B | yes (not stripped) | GDB explicit `symbol-file` load | no (amd64 runner) |
 | linux/amd64 | 24,033,048 B | 10,902,824 B | no (stripped) | GDB loads detached DWARF | yes (CI smoke) |
 | linux/arm64 | 22,205,784 B | 10,368,104 B | no (stripped) | GDB loads detached DWARF | no (cross build) |
-| darwin/amd64 | 23,876,356 B | 28,120,648 B | no (stripped) | LLDB loads detached Mach-O | no (build only) |
-| darwin/arm64 | 22,226,048 B | 28,260,072 B | no (stripped) | LLDB loads detached Mach-O | no (build only) |
+| darwin/amd64 | 23,876,356 B | 28,120,648 B | no (stripped) | LLDB loads detached Mach-O (line-table; no Go TypeSystem) | no (build only) |
+| darwin/arm64 | 22,226,048 B | 28,260,072 B | no (stripped) | LLDB loads detached Mach-O (line-table; no Go TypeSystem) | no (build only) |
 
 Regenerate this table with `python3 scripts/emit-symbol-evidence.py dist`.
