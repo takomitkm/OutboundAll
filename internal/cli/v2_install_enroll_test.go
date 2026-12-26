@@ -11,10 +11,10 @@ import (
 func TestDetachedNodeReceivesKeyOnlyViaEnv(t *testing.T) {
 	var gotEnv []string
 	var gotArgs []string
-	stub := func(cfgPath, registryPath, authKeyEnv, preAuthKey string) error {
+	stub := func(cfgPath, registryPath, authKeyEnv, preAuthKey string) (*nodeHandle, error) {
 		gotEnv = append(gotEnv, authKeyEnv+"="+preAuthKey)
 		gotArgs = append(gotArgs, cfgPath, registryPath)
-		return nil
+		return nil, nil
 	}
 	if err := launchDetachedNode(stub, "C:/d/config.json", "C:/d/authorize-v3.json", "OUTBOUNDALL_TAILNET_AUTHKEY", "hskey-SECRET"); err != nil {
 		t.Fatal(err)

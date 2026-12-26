@@ -12,6 +12,7 @@ import (
 
 	"github.com/takomitkm/outboundall/internal/errs"
 	installer "github.com/takomitkm/outboundall/internal/installer/v2"
+	"github.com/takomitkm/outboundall/internal/nodeproc"
 	"github.com/takomitkm/outboundall/internal/platform"
 )
 
@@ -96,7 +97,7 @@ func runV2NodeInstall(args []string) error {
 	}
 	res, err := installer.ApplyWithOptions(plan, installer.ApplyOptions{
 		Verify: func() error {
-			start := func(cfgPath, registryPath, authKeyEnv, preAuthKey string) error {
+			start := func(cfgPath, registryPath, authKeyEnv, preAuthKey string) (*nodeHandle, error) {
 				return startV2NodeDetachedWithSSHD(cfgPath, registryPath, authKeyEnv, preAuthKey, plan.SSHDExe)
 			}
 			if err := launchDetachedNode(start, filepath.Join(plan.DataDir, "config-v2.json"), filepath.Join(plan.DataDir, "enroll-v2.json"), plan.AuthKeyEnv, preAuthKey(plan)); err != nil {
@@ -119,14 +120,14 @@ func runV2NodeInstall(args []string) error {
 
 // startV2NodeDetached starts the Node in the background with no console
 // window. It uses the current user's data dir and does not require admin.
-func startV2NodeDetached(cfgPath, registryPath string, authKeyEnv, preAuthKey string) error {
+func startV2NodeDetached(cfgPath, registryPath string, authKeyEnv, preAuthKey string) (*nodeHandle, error) {
 	return startV2NodeDetachedWithSSHD(cfgPath, registryPath, authKeyEnv, preAuthKey, "")
 }
 
-func startV2NodeDetachedWithSSHD(cfgPath, registryPath, authKeyEnv, preAuthKey, sshdPath string) error {
+func startV2NodeDetachedWithSSHD(cfgPath, registryPath, authKeyEnv, preAuthKey, sshdPath string) (*nodeHandle, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	args := []string{"v2", "node", "run", "--config", cfgPath, "--registry", registryPath}
 	if sshdPath != "" {
@@ -144,16 +145,24 @@ func startV2NodeDetachedWithSSHD(cfgPath, registryPath, authKeyEnv, preAuthKey, 
 	_ = os.MkdirAll(filepath.Dir(logPath), 0o700)
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		f.Close()
-		return err
+		return nil, err
 	}
-	// Detached: do not Wait here. The process owns its own lifecycle and is
-	// reattached by autostart after logon.
-	return f.Close()
+	// Track the OS process identity immediately, before IPC could be ready.
+	// Detached: do not wait synchronously here; the handle's reaper goroutine
+	// reclaims the child for the life of this CLI process.
+	proc, err := nodeproc.Wrap(cmd)
+	if ferr := f.Close(); err == nil && ferr != nil {
+		err = ferr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &nodeHandle{proc: proc, dataDir: filepath.Dir(cfgPath)}, nil
 }
 
 var _ = context.Background

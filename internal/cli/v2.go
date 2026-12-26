@@ -197,6 +197,15 @@ func runV2Node(args []string) error {
 	if err != nil {
 		return fmt.Errorf("v2 node: %w", err)
 	}
+	// Single-instance OS lock for this data dir. Held for the entire lifetime
+	// of the Node process; the OS releases it on exit, kill or crash, so a
+	// live-but-IPC-not-ready Node is visible to configure (and a second Node
+	// cannot double-bind sshd/IPC ports). No PID reuse hazard, no stale lock.
+	instanceLock, err := acquireNodeInstance(cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("v2 node: another Node instance owns %s: %w", cfg.DataDir, err)
+	}
+	defer func() { _ = releaseNodeInstance(cfg.DataDir, instanceLock) }()
 	reg, err := enrollv2.Load(*registryPath)
 	if err != nil {
 		return fmt.Errorf("v2 node: %w", err)

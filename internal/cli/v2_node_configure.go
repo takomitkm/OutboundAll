@@ -17,18 +17,104 @@ import (
 )
 
 // configureHooks holds injectable seams for transaction tests. Production
-// uses the zero value (real IPC + detached process start).
+// uses the zero value (real OS process tracking + real IPC + detached spawn).
+// Process liveness and IPC readiness are deliberately separate seams so a
+// test can express "process alive, IPC not ready" — the exact state IPC-only
+// code got wrong.
 type configureHooks struct {
-	nodeRunning  func(dir string) bool
+	processAlive func(dir string, h *nodeHandle) bool // OS process liveness (never IPC)
+	readyProbe   func(dir string) bool                // instantaneous IPC readiness (never liveness)
 	ackStop      func(dir string, timeout time.Duration) error
-	waitNotReady func(dir string, timeout time.Duration) error // nil = wait until IPC gone
-	start        func(cfgPath, registryPath string) error
-	waitReady    func(dir string, timeout time.Duration) error
+	killSpawned  func(h *nodeHandle, timeout time.Duration) error // kill only a spawned handle + confirm exit
+	start        func(cfgPath, registryPath string) (*nodeHandle, error)
+	waitReady    func(dir string, timeout time.Duration) error // block until IPC ready
 	writeAtomic  func(path string, data []byte) error
 	harden       func(path string) error
 }
 
 var configureTestHooks configureHooks
+
+// nodeAlive reports real OS process liveness for a data dir, independent of
+// IPC readiness. h is the handle of a Node spawned by this CLI (nil when no
+// spawn happened in this transaction); the OS instance lock covers Nodes
+// started by other processes.
+func nodeAlive(dir string, h *nodeHandle) bool {
+	if configureTestHooks.processAlive != nil {
+		return configureTestHooks.processAlive(dir, h)
+	}
+	return nodeInstanceAlive(dir, h)
+}
+
+// nodeReady reports whether the Node IPC endpoint answers right now. It says
+// NOTHING about process liveness: a booting Node is alive and not ready, and a
+// wedged Node may be neither.
+func nodeReady(dir string) bool {
+	if configureTestHooks.readyProbe != nil {
+		return configureTestHooks.readyProbe(dir)
+	}
+	c, err := newV2IPCClient(dir)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err = c.Status(ctx)
+	return err == nil
+}
+
+// stopSpawnedNode terminates only the handle created by this transaction and
+// waits for a confirmed OS exit. In production it never touches another
+// instance or another user's process.
+func stopSpawnedNode(h *nodeHandle, dir string, timeout time.Duration) error {
+	if configureTestHooks.killSpawned != nil {
+		return configureTestHooks.killSpawned(h, timeout)
+	}
+	if h == nil {
+		return errors.New("no spawned Node handle to stop")
+	}
+	return h.stopSpawned(dir, timeout)
+}
+
+// stopRunningOldNode stops the old Node through IPC, then waits for its real
+// process exit. A Node that is alive but not IPC-ready cannot be acknowledged
+// and cannot be replaced; an alive Node whose exit is not confirmed is an
+// error, never a silent success.
+func stopRunningOldNode(dir string, stopTimeout, readyTimeout time.Duration) error {
+	if !nodeReady(dir) {
+		if !nodeAlive(dir, nil) {
+			return nil // no live process to stop
+		}
+		// Alive but IPC silent: it may still be binding ports. Give readiness a
+		// bounded chance, then refuse to spawn over it.
+		if err := waitNodeReady(dir, readyTimeout); err != nil {
+			return fmt.Errorf("old Node process is alive but IPC is not ready: %w", err)
+		}
+	}
+	if err := ackStop(dir, stopTimeout); err != nil {
+		return fmt.Errorf("stop not acknowledged: %w", err)
+	}
+	// After the IPC stop ack, the Node process stops answering IPC while it
+	// tears itself down: readiness can flip to false BEFORE the OS process
+	// exits. Exit must be judged from liveness alone, never from IPC.
+	return waitOldProcessExit(dir, stopTimeout)
+}
+
+// waitOldProcessExit polls OS process liveness until the old Node has actually
+// exited, or the timeout expires. It never uses IPC as an exit signal: a
+// stopped-answering-but-alive process keeps liveness true.
+func waitOldProcessExit(dir string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if !nodeAlive(dir, nil) {
+			return nil
+		}
+		remain := time.Until(deadline)
+		if remain <= 0 {
+			return fmt.Errorf("old Node did not exit within %s", timeout)
+		}
+		time.Sleep(min(50*time.Millisecond, remain))
+	}
+}
 
 // runV2NodeConfigure updates an already-installed Node's config without
 // re-enrolling or destroying its identity. Only named fields change.
@@ -36,9 +122,10 @@ var configureTestHooks configureHooks
 // Transactions:
 //   - no --restart: validate + atomic write, report restart requirement;
 //   - --restart with config change: stop (ack required), wait for old process
-//     exit, start new, wait for IPC readiness; on ANY failure, stop the failed
-//     instance, restore the previous config atomically with ACL preservation,
-//     restart the old config and verify readiness; report both errors.
+//     exit, start new, wait for IPC readiness; on ANY failure, terminate only
+//     the process spawned by this transaction and confirm its exit, restore
+//     the previous config atomically with ACL preservation, restart the old
+//     config and verify readiness; report both errors.
 //   - --restart-only: restart the running Node without changing config.
 func runV2NodeConfigure(args []string) error {
 	fs := flag.NewFlagSet("v2 node configure", flag.ContinueOnError)
@@ -113,7 +200,7 @@ func runV2NodeConfigure(args []string) error {
 		return fmt.Errorf("%w: write config: %v", errs.ErrGeneric, err)
 	}
 
-	wasRunning := isNodeRunning(dir)
+	wasRunning := nodeAlive(dir, nil)
 	if !*restart {
 		fmt.Printf("V2 NODE CONFIGURED peer-relay-port=%d endpoints=%v\n", newCfg.Node.Tailnet.PeerRelayPort, newCfg.Node.Tailnet.PeerRelayStaticEndpoints)
 		if wasRunning {
@@ -122,13 +209,14 @@ func runV2NodeConfigure(args []string) error {
 		return nil
 	}
 
+	var spawned *nodeHandle
 	if wasRunning {
-		err = restartNode(dir, cfgPath, registryPath, *stopTimeout, *readyTimeout)
+		err = restartNode(dir, cfgPath, registryPath, *stopTimeout, *readyTimeout, &spawned)
 	} else {
-		err = startNodeAndWait(dir, cfgPath, registryPath, *readyTimeout)
+		err = startNodeAndWait(dir, cfgPath, registryPath, *readyTimeout, &spawned)
 	}
 	if err != nil {
-		rollbackErr := rollbackConfigure(dir, cfgPath, registryPath, orig, *stopTimeout, *readyTimeout)
+		rollbackErr := rollbackConfigure(dir, cfgPath, registryPath, orig, spawned, *stopTimeout, *readyTimeout)
 		if rollbackErr != nil {
 			return fmt.Errorf("%w: apply failed (%v); ROLLBACK FAILED (%v)", errs.ErrGeneric, err, rollbackErr)
 		}
@@ -140,80 +228,100 @@ func runV2NodeConfigure(args []string) error {
 }
 
 func restartOnlyNode(dir, cfgPath, registryPath string, stopTimeout, readyTimeout time.Duration) error {
-	if !isNodeRunning(dir) {
+	var spawned *nodeHandle
+	if !nodeAlive(dir, nil) {
 		return fmt.Errorf("%w: no running Node to restart", errs.ErrGeneric)
 	}
-	if err := restartNode(dir, cfgPath, registryPath, stopTimeout, readyTimeout); err != nil {
+	if err := restartNode(dir, cfgPath, registryPath, stopTimeout, readyTimeout, &spawned); err != nil {
+		// --restart-only does not change config; still clean up a failed spawn
+		// so no orphan process is left behind.
+		if spawned != nil {
+			if rbErr := stopSpawnedNode(spawned, dir, stopTimeout); rbErr != nil {
+				return fmt.Errorf("%w; orphan cleanup failed: %v", err, rbErr)
+			}
+		}
 		return fmt.Errorf("%w: restart-only failed: %v", errs.ErrGeneric, err)
 	}
 	fmt.Println("V2 NODE RESTARTED (config unchanged)")
 	return nil
 }
 
-func restartNode(dir, cfgPath, registryPath string, stopTimeout, readyTimeout time.Duration) error {
-	if err := ackStop(dir, stopTimeout); err != nil {
-		return fmt.Errorf("stop not acknowledged: %w", err)
-	}
-	if err := waitNodeExit(dir, stopTimeout); err != nil {
+func restartNode(dir, cfgPath, registryPath string, stopTimeout, readyTimeout time.Duration, spawned **nodeHandle) error {
+	if err := stopRunningOldNode(dir, stopTimeout, readyTimeout); err != nil {
 		return err
 	}
-	return startNodeAndWait(dir, cfgPath, registryPath, readyTimeout)
+	return startNodeAndWait(dir, cfgPath, registryPath, readyTimeout, spawned)
 }
 
-func startNodeAndWait(dir, cfgPath, registryPath string, readyTimeout time.Duration) error {
-	if err := startNodeProcess(cfgPath, registryPath); err != nil {
+func startNodeAndWait(dir, cfgPath, registryPath string, readyTimeout time.Duration, spawned **nodeHandle) error {
+	// No second instance may exist before spawning: check OS liveness, not IPC.
+	if nodeAlive(dir, nil) {
+		return errors.New("a live Node process already owns this data directory; refusing to spawn a duplicate")
+	}
+	h, err := startNodeProcess(cfgPath, registryPath)
+	if err != nil {
 		return fmt.Errorf("start failed: %w", err)
 	}
+	if h == nil {
+		return errors.New("start failed: no process handle returned")
+	}
+	*spawned = h
+	// The process may have already exited before IPC became ready: distinguish
+	// "alive but not ready" from "exited" in the error message.
 	if err := waitNodeReady(dir, readyTimeout); err != nil {
-		return err
+		return fmt.Errorf("IPC readiness failed (node alive=%t, pid=%d): %w", nodeAlive(dir, h), h.Pid(), err)
 	}
 	return nil
 }
 
-// rollbackConfigure restores config with permissions/ACLs. When no Node is
-// running afterwards it restarts the old configuration and verifies readiness.
-// If a Node is still running, it is NOT touched: starting a second process
-// over a live Node would double-bind the IPC/sshd ports, so the rollback is
-// reported with its partial outcome instead of a silent success.
-func rollbackConfigure(dir, cfgPath, registryPath string, orig []byte, stopTimeout, readyTimeout time.Duration) error {
-	// Stop a failed new instance if it is still alive (best effort).
-	if isNodeRunning(dir) {
-		if err := ackStop(dir, stopTimeout); err == nil {
-			_ = waitNodeExit(dir, stopTimeout)
+// rollbackConfigure restores config with permissions/ACLs. It only kills the
+// process handle created by this transaction, and MUST confirm its exit before
+// starting the old configuration. Any unconfirmed exit is a rollback failure:
+// no second Node is launched over an unknown-liveness process, and no success
+// is reported. Config restoration is always attempted (the config on disk is
+// independent of a live process's loaded state).
+func rollbackConfigure(dir, cfgPath, registryPath string, orig []byte, spawned *nodeHandle, stopTimeout, readyTimeout time.Duration) error {
+	var problems []error
+	if spawned != nil {
+		if err := stopSpawnedNode(spawned, dir, stopTimeout); err != nil {
+			problems = append(problems, fmt.Errorf("failed to terminate/confirm exit of the spawned Node (pid=%d): %w", spawned.Pid(), err))
 		}
 	}
 	if err := restoreConfigAtomic(cfgPath, orig); err != nil {
-		return fmt.Errorf("restore config: %w", err)
+		problems = append(problems, fmt.Errorf("restore config: %w", err))
+		return fmt.Errorf("ROLLBACK FAILED: %w", errors.Join(problems...))
 	}
-	if isNodeRunning(dir) {
-		// A live Node (old config already loaded) keeps serving; do not spawn
-		// a duplicate. Restored config takes effect on its next restart.
-		return nil
+	// No other live Node may own this data dir before we start the old config.
+	// This includes Nodes started by other processes, whose liveness is
+	// observed via the OS instance lock. If nothing was spawned by this
+	// transaction and a ready old Node is still running, restoring the config
+	// on disk is a complete rollback (it takes effect on its next restart).
+	if nodeAlive(dir, nil) {
+		if spawned == nil && len(problems) == 0 && nodeReady(dir) {
+			return nil
+		}
+		problems = append(problems, errors.New("a live Node process still owns this data directory; refusing to spawn a duplicate"))
+		return fmt.Errorf("ROLLBACK FAILED: %w", errors.Join(problems...))
 	}
-	if err := startNodeAndWait(dir, cfgPath, registryPath, readyTimeout); err != nil {
-		return fmt.Errorf("restart old config: %w", err)
+	if err := startNodeAndWait(dir, cfgPath, registryPath, readyTimeout, &spawned); err != nil {
+		problems = append(problems, fmt.Errorf("restart old config: %w", err))
+		return fmt.Errorf("ROLLBACK FAILED: %w", errors.Join(problems...))
 	}
-	if !isNodeRunning(dir) {
-		return errors.New("old Node not running after rollback")
+	// Both process liveness and IPC readiness must hold for a successful
+	// rollback; never report success from an IPC-only observation.
+	if !nodeAlive(dir, spawned) {
+		problems = append(problems, errors.New("old Node process not alive after rollback"))
+	}
+	if !nodeReady(dir) {
+		problems = append(problems, errors.New("old Node IPC not ready after rollback"))
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("ROLLBACK FAILED: %w", errors.Join(problems...))
 	}
 	return nil
 }
 
 // --- injectable seams -------------------------------------------------------
-
-func isNodeRunning(dir string) bool {
-	if configureTestHooks.nodeRunning != nil {
-		return configureTestHooks.nodeRunning(dir)
-	}
-	c, err := newV2IPCClient(dir)
-	if err != nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, err = c.Status(ctx)
-	return err == nil
-}
 
 // ackStop requires an explicit successful IPC stop response. It does NOT
 // swallow errors like stopV2Node (which is used by uninstall).
@@ -237,27 +345,6 @@ func ackStop(dir string, timeout time.Duration) error {
 	return nil
 }
 
-func waitNodeExit(dir string, timeout time.Duration) error {
-	if configureTestHooks.waitNotReady != nil {
-		return configureTestHooks.waitNotReady(dir, timeout)
-	}
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if !isNodeRunning(dir) {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	return fmt.Errorf("old Node did not exit within %s", timeout)
-}
-
-func startNodeProcess(cfgPath, registryPath string) error {
-	if configureTestHooks.start != nil {
-		return configureTestHooks.start(cfgPath, registryPath)
-	}
-	return startV2NodeDetached(cfgPath, registryPath, "", "")
-}
-
 func waitNodeReady(dir string, timeout time.Duration) error {
 	if configureTestHooks.waitReady != nil {
 		return configureTestHooks.waitReady(dir, timeout)
@@ -266,10 +353,6 @@ func waitNodeReady(dir string, timeout time.Duration) error {
 }
 
 func saveConfigAtomic(path string, cfg *configv2.Config) error {
-	if configureTestHooks.writeAtomic != nil {
-		// Test path still writes valid JSON so Load can verify results.
-		return configv2.Save(path, cfg)
-	}
 	return configv2.Save(path, cfg)
 }
 
