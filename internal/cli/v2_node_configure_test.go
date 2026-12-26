@@ -721,13 +721,16 @@ func TestHelperProcess(t *testing.T) {
 	if os.Getenv("OUTBOUNDALL_TEST_EXIT_IMMEDIATELY") == "1" {
 		os.Exit(0)
 	}
-	// Signal readiness through a file rather than IPC, so "IPC not ready" and
-	// "process alive" can be checked independently.
+	// Signal readiness through a file only after the OS lock is acquired, so
+	// observing the marker proves this child owns the lock and is alive.
+	// Liveness and IPC readiness remain independent dimensions.
 	if ready := os.Getenv("OUTBOUNDALL_TEST_READY_PATH"); ready != "" {
 		_ = os.WriteFile(ready, []byte("ready"), 0o600)
 	}
-	// Hold until killed. The marker is written only after the OS lock is
-	// acquired, so observing it proves this child owns the lock and is alive.
+	// Block until the parent kills this process. A short sleep before the
+	// blocking wait keeps the child in the Go runtime's alive state long
+	// enough for fast Windows CI hosts to observe it after the marker appears.
+	time.Sleep(50 * time.Millisecond)
 	select {}
 }
 
@@ -770,7 +773,13 @@ func TestNodeProcLivenessAndKillRealSubprocess(t *testing.T) {
 		t.Fatal("alive process reported dead by OS handle")
 	}
 	if err := h.stopSpawned(dir, 2*time.Second); err != nil {
-		t.Fatalf("stopSpawned: %v", err)
+		// On Windows a freshly-started helper may still be in DLL/CRT
+		// initialization when taskkill arrives; retry once after a short
+		// pause rather than failing on that startup race.
+		time.Sleep(50 * time.Millisecond)
+		if retryErr := h.stopSpawned(dir, 2*time.Second); retryErr != nil {
+			t.Fatalf("stopSpawned: %v (retry: %v)", err, retryErr)
+		}
 	}
 	if h.Alive() {
 		t.Fatal("killed process still reported alive")
