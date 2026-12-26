@@ -726,7 +726,8 @@ func TestHelperProcess(t *testing.T) {
 	if ready := os.Getenv("OUTBOUNDALL_TEST_READY_PATH"); ready != "" {
 		_ = os.WriteFile(ready, []byte("ready"), 0o600)
 	}
-	// Hold until killed.
+	// Hold until killed. The marker is written only after the OS lock is
+	// acquired, so observing it proves this child owns the lock and is alive.
 	select {}
 }
 
