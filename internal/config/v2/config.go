@@ -57,6 +57,13 @@ type Transport struct {
 	RequirePathDecision bool   `json:"require_path_decision"`
 }
 
+// UDPForward is the adapter view of one canonical tailnet-to-loopback UDP
+// mapping. The fields (and their JSON names) are identical to the canonical
+// type, so this is an alias rather than a second definition to keep: the
+// canonical validator in internal/configv2 is the single source of truth.
+// An empty list means UDP forwarding is off.
+type UDPForward = canonical.UDPForward
+
 type PeerRule struct {
 	StableID  string   `json:"stable_id"`
 	NodeKey   string   `json:"node_key,omitempty"`
@@ -75,6 +82,10 @@ type NodeConfig struct {
 	Security      Security   `json:"security"`
 	Transport     Transport  `json:"transport"`
 	Peers         []PeerRule `json:"peers"`
+
+	// UDPForwards mirrors canonical Node.UDPForwards. Empty (the default)
+	// means no UDP listener is created.
+	UDPForwards []UDPForward `json:"udp_forwards,omitempty"`
 }
 
 // ToCanonical converts the adapter shape into the canonical config.
@@ -120,6 +131,7 @@ func (c *NodeConfig) ToCanonical() *canonical.Config {
 				ProbeIntervalSecs:   c.Transport.ProbeIntervalSecs,
 				RequirePathDecision: c.Transport.RequirePathDecision,
 			},
+			UDPForwards: copyUDPForwards(c.UDPForwards),
 		},
 	}
 }
@@ -164,7 +176,17 @@ func FromCanonical(c *canonical.Config) *NodeConfig {
 			ProbeIntervalSecs:   c.Node.Transport.ProbeIntervalSecs,
 			RequirePathDecision: c.Node.Transport.RequirePathDecision,
 		},
+		UDPForwards: copyUDPForwards(c.Node.UDPForwards),
 	}
+}
+
+// copyUDPForwards copies the mapping list so the adapter and canonical views
+// never alias the same backing array (the runtime may normalize entries).
+func copyUDPForwards(in []UDPForward) []UDPForward {
+	if len(in) == 0 {
+		return nil
+	}
+	return append(make([]UDPForward, 0, len(in)), in...)
 }
 
 func Defaults() *NodeConfig {

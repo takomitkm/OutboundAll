@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,14 +103,19 @@ type CAFiles struct {
 }
 
 type Runtime struct {
-	cfg            Config
-	mu             sync.Mutex
-	state          State
-	provider       *v2tailnet.Provider
-	bridge         *bridgev2.Bridge
-	sshd           *exec.Cmd
-	sshdDone       chan error // reaper result; only the reaper goroutine calls cmd.Wait
-	listener       net.Listener
+	cfg      Config
+	mu       sync.Mutex
+	state    State
+	provider *v2tailnet.Provider
+	bridge   *bridgev2.Bridge
+	sshd     *exec.Cmd
+	sshdDone chan error // reaper result; only the reaper goroutine calls cmd.Wait
+	listener net.Listener
+	// udp carries the optional tailnet UDP forwarding state: the forwarder and
+	// the tailnet packet listeners it serves. Both are nil when no UDP forward
+	// is configured, which keeps the TCP-only path untouched.
+	udp            *bridgev2.UDPForwarder
+	udpListeners   []net.PacketConn
 	pathCancel     context.CancelFunc
 	pathDone       chan struct{}
 	lastError      error
@@ -468,15 +475,20 @@ func (r *Runtime) startTailnet(ctx context.Context) error {
 	return nil
 }
 
-// rollbackBridge closes the bridge and its listener during a failed start.
+// rollbackBridge closes the bridge, its UDP forwarding state and its listener
+// during a failed start.
 func (r *Runtime) rollbackBridge() {
 	r.mu.Lock()
 	br := r.bridge
 	ln := r.listener
-	r.bridge, r.listener = nil, nil
+	udpLns := r.udpListeners
+	r.bridge, r.listener, r.udp, r.udpListeners = nil, nil, nil, nil
 	r.mu.Unlock()
 	if br != nil {
-		br.Close()
+		br.Close() // closes the attached forwarder and its flows too
+	}
+	for _, pc := range udpLns {
+		_ = pc.Close()
 	}
 	if ln != nil {
 		_ = ln.Close()
@@ -543,7 +555,103 @@ func (r *Runtime) startBridge() error {
 			_ = err
 		}
 	}()
+
+	// Optional, opt-in UDP forwarding on the same provider. The TCP SSH path
+	// above is untouched: this only adds tailnet UDP listeners.
+	if err := r.startUDPForwards(context.Background(), prov, br); err != nil {
+		// Unwind everything this call created; the caller only rolls back the
+		// tailnet and sshd after a bridge failure.
+		r.rollbackBridge()
+		return err
+	}
 	return nil
+}
+
+// startUDPForwards creates one tailnet UDP listener per configured mapping and
+// serves them all from a single forwarder attached to the bridge.
+//
+// It is disabled by default: with no node.udp_forwards it creates nothing. Each
+// listener binds an explicit tailnet address through the provider, never a host
+// interface or a wildcard, and reuses the same Node identity. If any listener
+// fails, the mappings already started are left attached to the forwarder, and
+// the caller's rollback closes them.
+func (r *Runtime) startUDPForwards(ctx context.Context, prov *v2tailnet.Provider, br *bridgev2.Bridge) error {
+	bridgeCfg := r.bridgeCfg()
+	if len(bridgeCfg.UDPForwards) == 0 {
+		return nil
+	}
+	st, err := prov.Status(ctx)
+	if err != nil {
+		return fmt.Errorf("udp: tailnet status: %w", err)
+	}
+	v4, v6 := splitTailnetIPs(st.IPs)
+
+	fw, err := bridgev2.NewUDPForwarder(bridgeCfg, r.registryAuthorizer(), providerWhoIs{p: prov})
+	if err != nil {
+		return fmt.Errorf("udp: forwarder: %w", err)
+	}
+	if r.cfg.PathRunner != nil {
+		fw.WithPathGate(r.cfg.PathRunner)
+	}
+	if r.cfg.Logf != nil {
+		fw.WithLogf(r.cfg.Logf)
+	}
+	br.WithUDPFlows(fw)
+	r.mu.Lock()
+	r.udp = fw
+	r.mu.Unlock()
+
+	for _, fwd := range bridgeCfg.UDPForwards {
+		family := fwd.Family
+		if family == "" {
+			family = "ipv4"
+		}
+		var network, ip string
+		switch family {
+		case "ipv4":
+			network, ip = "udp4", v4
+		case "ipv6":
+			network, ip = "udp6", v6
+		default:
+			return fmt.Errorf("udp: mapping %d: unsupported family %q", fwd.ListenPort, fwd.Family)
+		}
+		if ip == "" {
+			return fmt.Errorf("udp: mapping %d: node has no tailnet %s address to bind", fwd.ListenPort, family)
+		}
+		addr := net.JoinHostPort(ip, strconv.Itoa(fwd.ListenPort))
+		pc, err := prov.ListenPacket(network, addr)
+		if err != nil {
+			return fmt.Errorf("udp: listen %s: %w", addr, err)
+		}
+		r.mu.Lock()
+		r.udpListeners = append(r.udpListeners, pc)
+		r.mu.Unlock()
+		if err := fw.Start(ctx, fwd, pc); err != nil {
+			return fmt.Errorf("udp: serve %s: %w", addr, err)
+		}
+		if r.cfg.Logf != nil {
+			r.cfg.Logf("udp: forwarding tailnet %s -> %s", addr, fwd.Target)
+		}
+	}
+	return nil
+}
+
+// splitTailnetIPs classifies the Node's own tailnet addresses by family so a
+// UDP mapping can bind an explicit address instead of a wildcard.
+func splitTailnetIPs(ips []string) (v4, v6 string) {
+	for _, raw := range ips {
+		ip, err := netip.ParseAddr(raw)
+		if err != nil {
+			continue
+		}
+		switch {
+		case ip.Is4() && v4 == "":
+			v4 = ip.String()
+		case ip.Is6() && v6 == "":
+			v6 = ip.String()
+		}
+	}
+	return v4, v6
 }
 
 func (r *Runtime) registryAuthorizer() bridgev2.Authorizer {
@@ -597,8 +705,11 @@ func (r *Runtime) Stop() error {
 	done := r.sshdDone
 	pathCancel := r.pathCancel
 	pathDone := r.pathDone
+	fw := r.udp
+	udpLns := r.udpListeners
 	r.bridge, r.listener, r.provider, r.sshd, r.sshdDone = nil, nil, nil, nil, nil
 	r.pathCancel, r.pathDone = nil, nil
+	r.udp, r.udpListeners = nil, nil
 	r.mu.Unlock()
 
 	var problems []error
@@ -615,10 +726,18 @@ func (r *Runtime) Stop() error {
 		}
 	}
 	if br != nil {
-		br.Close() // closes listener and all sessions
+		br.Close() // closes listener, all sessions, and attached UDP flows
 	}
 	if ln != nil {
 		_ = ln.Close()
+	}
+	// UDP listeners and flows are fully stopped before the tailnet provider is
+	// closed, so no forwarding worker can outlive the node it forwards for.
+	for _, pc := range udpLns {
+		_ = pc.Close()
+	}
+	if fw != nil {
+		fw.Close()
 	}
 	if prov != nil {
 		if err := prov.Close(); err != nil {
@@ -704,7 +823,19 @@ func canonicalTo(c *canonical.Config) *cfgv2.NodeConfig {
 			ProbeIntervalSecs:   c.Node.Transport.ProbeIntervalSecs,
 			RequirePathDecision: c.Node.Transport.RequirePathDecision,
 		},
+		// UDP forwards must cross this conversion or they are dead config: the
+		// bridge only ever sees the adapter view.
+		UDPForwards: copyUDPForwards(c.Node.UDPForwards),
 	}
+}
+
+// copyUDPForwards copies the canonical mapping list into the adapter view so
+// the bridge never aliases the runtime's own config slice.
+func copyUDPForwards(in []canonical.UDPForward) []cfgv2.UDPForward {
+	if len(in) == 0 {
+		return nil
+	}
+	return append(make([]cfgv2.UDPForward, 0, len(in)), in...)
 }
 
 // RevokePeer closes active bridge sessions for a stable peer ID.

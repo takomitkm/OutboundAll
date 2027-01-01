@@ -1,0 +1,21 @@
+=== RUN   TestUDPForwardingLive
+2027/01/01 23:52:25 tshttpproxy: using proxy "http://127.0.0.1:7897" for URL: "https://controlplane.tailscale.com/"
+2027/01/01 23:52:25 tsnet running state path /tmp/TestUDPForwardingLive754920628/001/tsnet-state-a/tailscaled.state
+2027/01/01 23:52:25 tsnet starting with hostname "oa-udp-live-a", varRoot "/tmp/TestUDPForwardingLive754920628/001/tsnet-state-a"
+2027/01/01 23:52:25 LocalBackend state is NeedsLogin; running StartLoginInteractive...
+2027/01/01 23:52:25 tlsdial: warning: server cert for "" passed x509 validation but is self-signed by "CN=127.0.0.1"
+2027/01/01 23:52:25 tlsdial: warning: server cert for "" passed x509 validation but is self-signed by "CN=127.0.0.1"
+2027/01/01 23:52:27 AuthLoop: state is Starting; done
+2027/01/01 23:52:27 tlsdial: warning: server cert for "" passed x509 validation but is self-signed by "CN=127.0.0.1"
+2027/01/01 23:52:27 tsnet running state path /tmp/TestUDPForwardingLive754920628/002/tsnet-state-b/tailscaled.state
+2027/01/01 23:52:27 tsnet starting with hostname "oa-udp-live-b", varRoot "/tmp/TestUDPForwardingLive754920628/002/tsnet-state-b"
+2027/01/01 23:52:27 LocalBackend state is NeedsLogin; running StartLoginInteractive...
+2027/01/01 23:52:27 tlsdial: warning: server cert for "" passed x509 validation but is self-signed by "CN=127.0.0.1"
+2027/01/01 23:52:27 tlsdial: warning: server cert for "" passed x509 validation but is self-signed by "CN=127.0.0.1"
+2027/01/01 23:52:33 AuthLoop: state is Starting; done
+2027/01/01 23:52:33 tlsdial: warning: server cert for "" passed x509 validation but is self-signed by "CN=127.0.0.1"
+    udp_live_test.go:135: LIVE_UDP nodes A=[100.64.0.3 fd7a:115c:a1e0::3] B=[100.64.0.4 fd7a:115c:a1e0::4] target=127.0.0.1:45853
+    udp_live_test.go:155: LIVE_UDP resolved authorized peer stable_id=4
+    udp_live_test.go:222: LIVE_UDP PASS: unauthorized rejection, bidirectional echo, revocation
+--- PASS: TestUDPForwardingLive (14.71s)
+PASS

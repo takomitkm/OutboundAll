@@ -185,9 +185,16 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
     "probe_interval_seconds": 5,
     "require_path_decision": true
   },
-  "peers": [{ "stable_id": "42", "node_key": "nodekey:...", "hostname": "admin", "enabled": true }]
+  "peers": [{ "stable_id": "42", "node_key": "nodekey:...", "hostname": "admin", "enabled": true }],
+  "udp_forwards": []
 }
 ```
+
+> `config-v2.json` written by `configv2.Defaults` / `Save` uses the canonical
+> nesting (`{"config_version":2,"data_dir":...,"node":{...}}`), where
+> `udp_forwards` lives under `node`. The flat shape above is the compatibility
+> adapter view (`internal/config/v2`); both map `udp_forwards` identically. See
+> §7.4 for the canonical example and rules.
 
 > 策略变更（allowlist/撤销/上限）在**重启 Node** 后生效；本版本没有热加载
 > watcher，因此 `close_on_policy_change` 字段已删除（它此前从未实现，保留会
@@ -243,6 +250,7 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
   服务端，绑定宿主 UDP 端口（唯一允许的宿主监听，SSH 仍仅 127.0.0.1）。
   `tailnet.peer_relay_static_endpoints` 必须是合法 `ip:port`，仅作额外广播候选，不改变绑定。两者都经 CLI
   `--peer-relay-port` / `--peer-relay-static-endpoint` 与 `v2 node configure` 写入。
+- `node.udp_forwards` 默认为空（关闭）；见 §7.4。TCP SSH 桥与 UDP 转发是**两个独立功能**，互不替代。
 - `security.require_pq_wireguard_handshake` 与 `require_pq_ssh_kex` 在
   `mode=persistent` 下默认强制为 true；关闭需显式 `allow_insecure:true`。
 - `allowed_ssh_kex` 只允许 PQ 混合算法（mlkem768x25519-sha256、
@@ -256,3 +264,58 @@ v1 的 `config_version=1`（reverse SSH）保持不变；v2 分支与 v1 代码�
 
 `config_version=1` → `v2` 是**新建**配置（原子写 + 备份），不重解释 v1 字段，
 不复制 v1 relay 密钥。v1 的 machines.json/credential 文件保持原样。
+
+### 7.4 可选 UDP 转发（`node.udp_forwards`，v2）
+
+TCP SSH 桥与 UDP 转发是**两个独立功能**：前者承载 Shell/PTY/exec，后者把
+授权的 tailnet peer 的 UDP 数据报转发到本地回环 UDP 服务。默认
+`udp_forwards` 为空，**不创建任何 UDP 监听器**；既有配置无需修改即可继续工作。
+
+规范配置示例（`config-v2.json` 的真实嵌套形状）：
+
+```json
+{
+  "config_version": 2,
+  "data_dir": "C:\\Users\\<user>\\AppData\\Local\\OutboundAll",
+  "node": {
+    "mode": "persistent",
+    "udp_forwards": [
+      { "listen_port": 9000, "target": "127.0.0.1:9001" },
+      { "listen_port": 9002, "target": "127.0.0.1:9003", "family": "ipv6" }
+    ]
+  }
+}
+```
+
+CLI 等价写法：
+
+```bash
+OutboundAll v2 node install --udp-forward 9000:127.0.0.1:9001 ...
+OutboundAll v2 node configure --udp-forward 9000:127.0.0.1:9001 --restart
+OutboundAll v2 node configure --udp-forward 9002:127.0.0.1:9003:ipv6 --restart
+OutboundAll v2 node configure --clear-udp-forwards --restart
+```
+
+| 字段 | 含义 | 校验 |
+|---|---|---|
+| `listen_port` | Node 自己的 tailnet IP 上的监听端口 | 1..65535；同一 `family` 内不可重复 |
+| `target` | 本地 UDP 目标 | 必须字面量 `127.0.0.1:<port>`，端口 1..65535；拒绝 LAN/public/wildcard/命名主机/IPv6 |
+| `family` | 绑定哪个 tailnet 地址族 | `ipv4`（默认）或 `ipv6`；不支持其他值 |
+
+强约束与安全边界：
+
+- 通过 CLI 或 `v2 node configure` 写入时由 `configv2.Validate()` 校验；映射
+  数量上限 32，畸形/重复/非法目标一律拒绝写入。
+- 监听地址由 `Provider.Status()` 取出的 Node 自身 tailnet IP 显式绑定，
+  通过 `tsnet.Server.ListenPacket` 在现有 `tsnet.Server` 上创建；**不创建宿主
+  监听、不新建 Tailscale 身份、不引入 TUN/Wintun/服务/管理员权限/系统路由或防火墙改动**。
+- 每个新 UDP flow 均执行 WhoIs（`PacketConn.ReadFrom()` 的远端地址，绝不信任
+  UDP 载荷里的身份）、应用授权、路径门控（若配置）、全局与 per-peer 并发上限、
+  以及原子撤销检查，之后才创建本地回环 socket；无身份/授权缓存。
+- 撤销（`MarkRevoked` / `RevokePeer` / `RevokeAll`）、`Bridge.Close()` 与
+  `Runtime.Stop()` 均会主动关闭对应 UDP flow；撤销返回时无残留活动 flow。
+- **本地 UDP 服务看到的源地址是 OutboundAll（127.0.0.1），不是原始远端 peer。**
+  这是应用层 UDP 转发，不是保留源地址的包路由。
+- 仅提供 TCP 与 UDP 应用转发；**不提供**任意 IP 协议转发、ICMP、透明进程
+  拦截、SOCKS5/HTTP 代理或系统级 VPN 功能。证据见
+  [docs/v2-evidence/udp-forwarding/README.md](v2-evidence/udp-forwarding/README.md)。

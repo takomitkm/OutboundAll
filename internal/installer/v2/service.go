@@ -175,6 +175,7 @@ func ApplyWithOptions(p Plan, opts ApplyOptions) (Result, error) {
 	cfg.Node.Tailnet.Hostname = p.NodeName
 	cfg.Node.Tailnet.PeerRelayPort = p.PeerRelayPort
 	cfg.Node.Tailnet.PeerRelayStaticEndpoints = append([]string(nil), p.PeerRelayStaticEndpoints...)
+	cfg.Node.UDPForwards = append([]configv2.UDPForward(nil), p.UDPForwards...)
 	cfg.Node.SSHD.Listen = fmt.Sprintf("127.0.0.1:%d", p.Port)
 	cfg.Node.Transport.NodeIdentity = p.NodeName
 	cfg.Node.Transport.RequirePathDecision = false

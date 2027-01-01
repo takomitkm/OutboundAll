@@ -134,6 +134,9 @@ func runV2NodeConfigure(args []string) error {
 	var peerRelayEndpoints multiFlag
 	fs.Var(&peerRelayEndpoints, "peer-relay-static-endpoint", "extra relay endpoint to advertise (ip:port); repeatable; replaces the list")
 	clearEndpoints := fs.Bool("clear-peer-relay-static-endpoints", false, "remove all advertised static relay endpoints")
+	var udpForwards udpForwardFlag
+	fs.Var(&udpForwards, "udp-forward", "explicit tailnet-to-loopback UDP mapping <listen_port>:127.0.0.1:<target_port>[:ipv4|ipv6]; repeatable; replaces the list")
+	clearUDPForwards := fs.Bool("clear-udp-forwards", false, "remove all configured UDP forwarding mappings")
 	restart := fs.Bool("restart", false, "restart the Node after applying the change")
 	restartOnly := fs.Bool("restart-only", false, "only restart the running Node (no config change)")
 	stopTimeout := fs.Duration("stop-timeout", 10*time.Second, "how long to wait for stop acknowledgment and old process exit")
@@ -150,12 +153,19 @@ func runV2NodeConfigure(args []string) error {
 	if *clearEndpoints && len(peerRelayEndpoints) > 0 {
 		return fmt.Errorf("%w: --clear-peer-relay-static-endpoints conflicts with --peer-relay-static-endpoint", errs.ErrUsage)
 	}
+	if *clearUDPForwards && len(udpForwards) > 0 {
+		return fmt.Errorf("%w: --clear-udp-forwards conflicts with --udp-forward", errs.ErrUsage)
+	}
 	for _, ep := range peerRelayEndpoints {
 		if _, err := netip.ParseAddrPort(ep); err != nil {
 			return fmt.Errorf("%w: --peer-relay-static-endpoint %q: %v", errs.ErrUsage, ep, err)
 		}
 	}
-	changed := *peerRelayPort != -1 || len(peerRelayEndpoints) > 0 || *clearEndpoints
+	if err := validateUDPForwards(udpForwards); err != nil {
+		return fmt.Errorf("%w: --udp-forward: %v", errs.ErrUsage, err)
+	}
+	changed := *peerRelayPort != -1 || len(peerRelayEndpoints) > 0 || *clearEndpoints ||
+		len(udpForwards) > 0 || *clearUDPForwards
 	if *restartOnly && changed {
 		return fmt.Errorf("%w: --restart-only does not accept configuration changes", errs.ErrUsage)
 	}
@@ -193,6 +203,14 @@ func runV2NodeConfigure(args []string) error {
 	case len(peerRelayEndpoints) > 0:
 		newCfg.Node.Tailnet.PeerRelayStaticEndpoints = append([]string(nil), peerRelayEndpoints...)
 	}
+	switch {
+	case *clearUDPForwards:
+		newCfg.Node.UDPForwards = nil
+	case len(udpForwards) > 0:
+		// Fresh slice: newCfg is a shallow copy of cfg, so never mutate the
+		// original backing array before the atomic write succeeds.
+		newCfg.Node.UDPForwards = append([]configv2.UDPForward(nil), udpForwards...)
+	}
 	if err := newCfg.Validate(); err != nil {
 		return fmt.Errorf("%w: refusing to write invalid config: %v", errs.ErrGeneric, err)
 	}
@@ -202,7 +220,8 @@ func runV2NodeConfigure(args []string) error {
 
 	wasRunning := nodeAlive(dir, nil)
 	if !*restart {
-		fmt.Printf("V2 NODE CONFIGURED peer-relay-port=%d endpoints=%v\n", newCfg.Node.Tailnet.PeerRelayPort, newCfg.Node.Tailnet.PeerRelayStaticEndpoints)
+		fmt.Printf("V2 NODE CONFIGURED peer-relay-port=%d endpoints=%v udp-forwards=%v\n",
+			newCfg.Node.Tailnet.PeerRelayPort, newCfg.Node.Tailnet.PeerRelayStaticEndpoints, newCfg.Node.UDPForwards)
 		if wasRunning {
 			fmt.Println("RESTART REQUIRED: the Node is running with the previous config; re-run with --restart (or --restart-only) to apply now")
 		}
@@ -222,8 +241,8 @@ func runV2NodeConfigure(args []string) error {
 		}
 		return fmt.Errorf("%w: apply failed (%v); previous config restored and old Node verified ready", errs.ErrGeneric, err)
 	}
-	fmt.Printf("V2 NODE CONFIGURED peer-relay-port=%d endpoints=%v restarted=%t\n",
-		newCfg.Node.Tailnet.PeerRelayPort, newCfg.Node.Tailnet.PeerRelayStaticEndpoints, wasRunning)
+	fmt.Printf("V2 NODE CONFIGURED peer-relay-port=%d endpoints=%v udp-forwards=%v restarted=%t\n",
+		newCfg.Node.Tailnet.PeerRelayPort, newCfg.Node.Tailnet.PeerRelayStaticEndpoints, newCfg.Node.UDPForwards, wasRunning)
 	return nil
 }
 

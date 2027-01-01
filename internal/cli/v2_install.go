@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	configv2 "github.com/takomitkm/outboundall/internal/configv2"
 	"github.com/takomitkm/outboundall/internal/errs"
 	installer "github.com/takomitkm/outboundall/internal/installer/v2"
 	"github.com/takomitkm/outboundall/internal/nodeproc"
@@ -38,8 +39,13 @@ func runV2NodeInstall(args []string) error {
 	peerRelayPort := fs.Int("peer-relay-port", 0, "enable the native Tailscale Peer Relay server on this UDP port (0 = disabled)")
 	var peerRelayEndpoints multiFlag
 	fs.Var(&peerRelayEndpoints, "peer-relay-static-endpoint", "extra relay endpoint to advertise (ip:port); repeatable")
+	var udpForwards udpForwardFlag
+	fs.Var(&udpForwards, "udp-forward", "explicit tailnet-to-loopback UDP mapping <listen_port>:127.0.0.1:<target_port>[:ipv4|ipv6]; repeatable; off by default")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if err := validateUDPForwards(udpForwards); err != nil {
+		return fmt.Errorf("%w: --udp-forward: %v", errs.ErrUsage, err)
 	}
 	if *peerRelayPort < 0 || *peerRelayPort > 65535 {
 		return fmt.Errorf("%w: --peer-relay-port must be 0..65535", errs.ErrUsage)
@@ -71,6 +77,7 @@ func runV2NodeInstall(args []string) error {
 	plan.SSHDExe = *sshdPath
 	plan.PeerRelayPort = uint16(*peerRelayPort)
 	plan.PeerRelayStaticEndpoints = append([]string(nil), peerRelayEndpoints...)
+	plan.UDPForwards = append([]configv2.UDPForward(nil), udpForwards...)
 	if *enroll || *controlURL != "" {
 		if *controlURL == "" {
 			return fmt.Errorf("%w: --control-url is required with --enroll", errs.ErrUsage)

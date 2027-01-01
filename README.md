@@ -59,6 +59,21 @@ Go 单二进制，三个角色同仓：`node` / `controller` / `relay`。
 >   OutboundAll v2 controller shell <machine>
 >   ```
 >
+>   **可选 UDP 转发（默认关闭，2027-01-01 加入）：** 除 TCP SSH 桥之外，Node
+>   支持显式配置的 tailnet→回环 UDP 数据报转发（复用同一个 `tsnet.Server`、
+>   同一套 WhoIs + 应用授权 + 撤销门控，不新增宿主监听/TUN/服务/管理员权限）：
+>
+>   ```bash
+>   OutboundAll v2 node install --udp-forward 9000:127.0.0.1:9001 ...
+>   OutboundAll v2 node configure --udp-forward 9000:127.0.0.1:9001 --restart
+>   # config-v2.json: {"node": {"udp_forwards": [{"listen_port": 9000, "target": "127.0.0.1:9001"}]}}
+>   ```
+>
+>   本地目标**必须**是字面量 `127.0.0.1:<port>`；本地 UDP 服务看到的源地址是
+>   OutboundAll 而非原始远端 peer（应用层 UDP 转发，不是保留源地址的包路由）。
+>   仅提供 TCP/UDP 应用转发，不提供任意 IP 协议、ICMP、透明拦截或系统 VPN。
+>   详见 `docs/CONFIG_SCHEMA.md` §7.4 与 `docs/01-V2-ARCHITECTURE.md` §4.7。
+>
 >   手工登记闭环（PreAuthKey → tsnet state → host-key pin → allowlist）见
 >   `docs/V2_ENROLLMENT_CLOSURE.md`。v2 命令是**追加命名空间**，v1 的
 >   `OutboundAll node|controller|relay` 行为不变。
@@ -203,11 +218,11 @@ OutboundAll relay migrate-legacy ~/.magpie-connector     # 或 OutboundAll migra
 | 管理/连接节点 | [docs/CONTROLLER_MANUAL.md](docs/CONTROLLER_MANUAL.md) |
 | 运维 relay | [docs/RELAY_MANUAL.md](docs/RELAY_MANUAL.md) |
 | 从旧版迁移 | [docs/MIGRATION_GUIDE.md](docs/MIGRATION_GUIDE.md) |
-| 理解设计/安全边界 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) |
+| 理解设计/安全边界 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/01-V2-ARCHITECTURE.md](docs/01-V2-ARCHITECTURE.md) · [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) |
 | 看协议/配置/端口 | [docs/PROTOCOL.md](docs/PROTOCOL.md) · [docs/CONFIG_SCHEMA.md](docs/CONFIG_SCHEMA.md) · [docs/PORTS.md](docs/PORTS.md) |
 | 排障 | [docs/PITFALLS.md](docs/PITFALLS.md) · [docs/SSH_BACKEND_MATRIX.md](docs/SSH_BACKEND_MATRIX.md) |
 | 命令手册 | [docs/man-OutboundAll.md](docs/man-OutboundAll.md) |
-| 看验收证据 | [docs/REFACTOR_FINAL_REPORT.md](docs/REFACTOR_FINAL_REPORT.md) · [docs/PHASE4_ACCEPTANCE.md](docs/PHASE4_ACCEPTANCE.md) |
+| 看验收证据 | [docs/REFACTOR_FINAL_REPORT.md](docs/REFACTOR_FINAL_REPORT.md) · [docs/PHASE4_ACCEPTANCE.md](docs/PHASE4_ACCEPTANCE.md) · [docs/v2-evidence/udp-forwarding/README.md](docs/v2-evidence/udp-forwarding/README.md) |
 
 全部文档索引：[docs/README.md](docs/README.md)。
 

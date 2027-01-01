@@ -1,6 +1,10 @@
 package installer
 
-import "errors"
+import (
+	"errors"
+
+	configv2 "github.com/takomitkm/outboundall/internal/configv2"
+)
 
 var (
 	ErrNotImplemented = errors.New("installer: not implemented")
@@ -30,6 +34,10 @@ type Plan struct {
 	// optional extra relay endpoints advertised to peers.
 	PeerRelayPort            uint16
 	PeerRelayStaticEndpoints []string
+
+	// UDPForwards are optional explicit tailnet-to-loopback UDP mappings
+	// persisted into config-v2.json at install time. Empty means off.
+	UDPForwards []configv2.UDPForward
 }
 
 type Result struct {

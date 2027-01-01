@@ -50,6 +50,7 @@ var (
 	ErrEmptyKEX         = errors.New("at least one approved ssh kex algorithm is required")
 	ErrBadVersionFloor  = errors.New("tailnet client version floor must be >= 1.106.0")
 	ErrBridgePolicy     = errors.New("bridge policy values are invalid")
+	ErrUDPForwardPolicy = errors.New("udp forward policy values are invalid")
 )
 
 // Tailnet configures the embedded tsnet provider.
@@ -69,6 +70,49 @@ type Tailnet struct {
 	PeerRelayPort uint16 `json:"peer_relay_port,omitempty"`
 	// PeerRelayStaticEndpoints are advertised as extra relay candidates.
 	PeerRelayStaticEndpoints []string `json:"peer_relay_static_endpoints,omitempty"`
+}
+
+// Address families a UDP forward may bind on the tailnet side. Loopback
+// targets are always literal IPv4 (see UDPForward.Target), so the family only
+// selects which of the Node's own tailnet IPs the listener binds.
+const (
+	UDPFamilyIPv4 = "ipv4"
+	UDPFamilyIPv6 = "ipv6"
+)
+
+// maxUDPForwards bounds how many UDP mappings one Node may configure. The
+// bound exists so a config typo cannot produce an unbounded number of tailnet
+// listeners and per-listener worker goroutines.
+const maxUDPForwards = 32
+
+// UDPForward is one explicitly configured tailnet-to-loopback UDP mapping.
+//
+// Semantics: an authorized tailnet peer sends a datagram to this Node's
+// tailnet IP and ListenPort; OutboundAll forwards that datagram to Target and
+// returns replies to the originating peer. There is no arbitrary destination
+// forwarding and no open UDP relay — Target must be a literal loopback
+// address, and the local service always sees OutboundAll (not the remote peer)
+// as its peer address. This is application-layer datagram forwarding, not
+// source-preserving packet routing.
+//
+// The feature is off by default: an absent or empty node.udp_forwards list
+// configures no UDP listener at all.
+type UDPForward struct {
+	// ListenPort is the port the Node listens on inside the tailnet.
+	ListenPort int `json:"listen_port"`
+	// Target is the local destination, literal "127.0.0.1:<port>".
+	Target string `json:"target"`
+	// Family selects which tailnet address ListenPort binds: "ipv4" (default
+	// when empty) or "ipv6". It never selects a host interface.
+	Family string `json:"family,omitempty"`
+}
+
+// UDPFamily returns the effective family for a forward, applying the default.
+func (f UDPForward) UDPFamily() string {
+	if f.Family == "" {
+		return UDPFamilyIPv4
+	}
+	return f.Family
 }
 
 // SSHD is the loopback-only OpenSSH endpoint the bridge forwards to.
@@ -124,6 +168,12 @@ type Node struct {
 	Security  Security     `json:"security"`
 	Transport Transport    `json:"transport"`
 	Mode      string       `json:"mode"` // persistent|temporary
+
+	// UDPForwards configures optional tailnet-to-loopback UDP datagram
+	// forwarding alongside the TCP SSH bridge. It is empty by default, which
+	// means no UDP listener is created. Each entry is an explicit mapping;
+	// there is no wildcard or remote-target form.
+	UDPForwards []UDPForward `json:"udp_forwards,omitempty"`
 }
 
 // PeerRule is an application allowlist entry bound to stable peer identity.
@@ -300,6 +350,12 @@ func (c *Config) Validate() error {
 		// Explicit opt-out documented as non-production; still allowed for tests.
 	}
 
+	// Optional tailnet-to-loopback UDP forwarding. An empty list (the
+	// default) is valid and leaves the feature off.
+	if err := checkUDPForwards(c.Node.UDPForwards); err != nil {
+		return err
+	}
+
 	// Transport: fail-closed path selection is mandatory in production mode.
 	t := c.Node.Transport
 	if c.Node.Mode == "persistent" {
@@ -414,6 +470,58 @@ func checkTailnetListen(addr string) error {
 	// (including 127.0.0.1) would make it a host OS listener, contradicting
 	// the architecture invariant.
 	return fmt.Errorf("%w: tailnet.listen_addr must be :<port>, got %q", ErrBadPort, addr)
+}
+
+// ValidateUDPForwards checks a UDP forwarding mapping list on its own (same
+// rules Config.Validate enforces through checkUDPForwards). The CLI uses it to
+// reject bad --udp-forward values without requiring a full valid config.
+func ValidateUDPForwards(forwards []UDPForward) error {
+	return checkUDPForwards(forwards)
+}
+
+// checkUDPForwards validates the optional tailnet-to-loopback UDP mappings.
+//
+// Rules, all fail-closed:
+//   - the listen port is a real port (1..65535);
+//   - the target is a literal "127.0.0.1:<port>" — the same rule the SSH bridge
+//     uses, so no mapping can address a remote or LAN host;
+//   - the family is ipv4 or ipv6 (empty means ipv4);
+//   - no two mappings bind the same port and family;
+//   - the list length is bounded.
+//
+// Two mappings may share a target with different listen ports (fan-in to one
+// local service is legitimate and not a conflict), and a UDP listen port may
+// equal the tailnet TCP port because the two listeners are different protocols.
+func checkUDPForwards(forwards []UDPForward) error {
+	if len(forwards) == 0 {
+		return nil
+	}
+	if len(forwards) > maxUDPForwards {
+		return fmt.Errorf("%w: at most %d mappings, got %d", ErrUDPForwardPolicy, maxUDPForwards, len(forwards))
+	}
+	seen := map[string]bool{}
+	for i, f := range forwards {
+		field := fmt.Sprintf("node.udp_forwards[%d]", i)
+		if f.ListenPort < 1 || f.ListenPort > 65535 {
+			return fmt.Errorf("%w: %s listen_port must be 1..65535, got %d", ErrUDPForwardPolicy, field, f.ListenPort)
+		}
+		if err := checkLoopback(f.Target, field+".target"); err != nil {
+			return err
+		}
+		switch f.Family {
+		case "", UDPFamilyIPv4, UDPFamilyIPv6:
+		default:
+			return fmt.Errorf("%w: %s family must be %q or %q, got %q",
+				ErrUDPForwardPolicy, field, UDPFamilyIPv4, UDPFamilyIPv6, f.Family)
+		}
+		key := fmt.Sprintf("%d/%s", f.ListenPort, f.UDPFamily())
+		if seen[key] {
+			return fmt.Errorf("%w: duplicate listen_port %d for family %s",
+				ErrUDPForwardPolicy, f.ListenPort, f.UDPFamily())
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 // checkStateDir ensures the state dir is anchored under the data dir after

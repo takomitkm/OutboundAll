@@ -339,7 +339,18 @@ sudo OutboundAll service uninstall --scope system
    最后 DERP。Headscale 最小授权策略与复现步骤见
    `docs/V2_PEER_RELAY_SELF.md`；该 UDP 端口是 Node 唯一宿主监听，SSH 仍仅
    127.0.0.1。
+5b. 可选 UDP 转发（2027-01-01 加入，默认关闭）：与 TCP SSH 桥是**两个独立功能**，
+   把已授权 tailnet peer 发往 Node tailnet IP:port 的 UDP 数据报转发到本地回环
+   UDP 服务。安装 `v2 node install --udp-forward <listen_port>:127.0.0.1:<target_port>[:ipv4|ipv6]`；
+   已装节点 `v2 node configure --udp-forward ... [--restart]`，`--clear-udp-forwards`
+   清空。配置在 `node.udp_forwards`（见 `docs/CONFIG_SCHEMA.md` §7.4、
+   `docs/01-V2-ARCHITECTURE.md` §4.7）。监听器由**同一个 `tsnet.Server`** 的
+   `ListenPacket` 创建（tailnet-only，非宿主监听、非 TUN），复用 WhoIs → 应用
+   授权 → 路径门控 → 全局/per-peer 上限 → 原子撤销检查；撤销/停止会关闭对应
+   UDP flow。本地目标**必须**是字面量 `127.0.0.1:<port>`；本地服务看到的源地址
+   是 OutboundAll，不是原始远端 peer（应用层 UDP 转发，非保留源地址的包路由）。
+   仅 TCP/UDP 应用转发，不含任意 IP 协议、ICMP、透明拦截、SOCKS5/HTTP 或系统 VPN。
 6. 撤销：`node revoke <peer-stable-id>` 先标记应用注册表 revoked，再关闭
-   该 peer 的所有活跃 bridge session；控制面设备过期是独立操作。
+   该 peer 的所有活跃 bridge session（含 UDP flow）；控制面设备过期是独立操作。
 7. 故障：若 Controller 缺少 PQ KEX（`ssh -Q kex` 无 mlkem/sntrup）或
    Headscale < 0.29.8，启动/连接应明确失败（PQCUnsupported），不得静默降级。

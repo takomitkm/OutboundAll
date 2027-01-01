@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	cfgv2 "github.com/takomitkm/outboundall/internal/config/v2"
 	identityv2 "github.com/takomitkm/outboundall/internal/identity/v2"
@@ -38,6 +39,8 @@ var (
 	ErrNotStarted       = errors.New("tailnet: provider not started")
 	ErrStateDirPath     = errors.New("tailnet: unsafe state dir")
 	ErrIdentityMismatch = errors.New("tailnet: node identity mismatch")
+	ErrPacketNetwork    = errors.New("tailnet: unsupported packet network")
+	ErrPacketAddr       = errors.New("tailnet: packet listener must bind an explicit tailnet IP")
 )
 
 // Provider owns one tsnet.Server instance.
@@ -49,6 +52,9 @@ type Provider struct {
 	started  bool
 	closed   bool
 	logf     func(string, ...any)
+	// packetConns tracks tailnet UDP listeners so Close() can shut them down
+	// together with the node instead of leaking them.
+	packetConns map[net.PacketConn]struct{}
 }
 
 // New creates a provider. It does not start the tailnet node.
@@ -67,7 +73,10 @@ func New(cfg *cfgv2.NodeConfig) (*Provider, error) {
 		return nil, fmt.Errorf("tailnet: mkdir state: %w", err)
 	}
 	// Restrictive ACL on the state directory itself (not just its files).
-	if err := platform.HardenFile(dir); err != nil {
+	// Directories need the directory hardener: the file hardener would strip
+	// the execute bit on Unix (0600) and the OI-CI inheritance flags on
+	// Windows, both of which stop tsnet from creating state files inside.
+	if err := platform.HardenDir(dir); err != nil {
 		return nil, fmt.Errorf("tailnet: harden state dir: %w", err)
 	}
 	return &Provider{cfg: cfg, stateDir: dir}, nil
@@ -180,6 +189,117 @@ func (p *Provider) Listen(network, addr string) (net.Listener, error) {
 		return nil, fmt.Errorf("tailnet: unsupported network %q", network)
 	}
 	return p.server.Listen(network, addr)
+}
+
+// packetStatusTimeout bounds the tailnet-address lookup ListenPacket performs.
+const packetStatusTimeout = 10 * time.Second
+
+// ListenPacket creates a tailnet-only UDP listener on an address that belongs
+// to this Node. It is the UDP counterpart of Listen and uses the same
+// tsnet.Server: no second Tailscale identity and no host OS socket is created.
+//
+// network must be "udp", "udp4" or "udp6" (the set tsnet's ListenPacket
+// supports). addr must be an explicit "<tailnet-ip>:<port>" — a wildcard
+// (":9000"), an unspecified address ("0.0.0.0:9000"), or an address that is not
+// one of this Node's tailnet addresses is rejected, because binding anything
+// else would either be a host interface bind or a misconfiguration.
+//
+// The returned conn is tracked so Close shuts it down with the node. Callers
+// may also release one early with ClosePacket.
+func (p *Provider) ListenPacket(network, addr string) (net.PacketConn, error) {
+	switch network {
+	case "udp", "udp4", "udp6":
+	default:
+		return nil, fmt.Errorf("%w: %q (want udp, udp4 or udp6)", ErrPacketNetwork, network)
+	}
+	// Address rules are checked before the lifecycle check: they are pure and
+	// must fail the same way whether or not the node is up.
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %q: %v", ErrPacketAddr, addr, err)
+	}
+	ip := ap.Addr()
+	if !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast() || ip.Is4In6() {
+		return nil, fmt.Errorf("%w: %q", ErrPacketAddr, addr)
+	}
+	switch network {
+	case "udp4":
+		if !ip.Is4() {
+			return nil, fmt.Errorf("%w: %q is not IPv4 but network is udp4", ErrPacketAddr, addr)
+		}
+	case "udp6":
+		if !ip.Is6() {
+			return nil, fmt.Errorf("%w: %q is not IPv6 but network is udp6", ErrPacketAddr, addr)
+		}
+	}
+
+	p.mu.Lock()
+	s := p.server
+	started := p.started && s != nil
+	p.mu.Unlock()
+	if !started {
+		return nil, ErrNotStarted
+	}
+
+	// The bind address must be one of this Node's own tailnet addresses: a UDP
+	// forward is reachable from the tailnet only, never from a host interface.
+	ctx, cancel := context.WithTimeout(context.Background(), packetStatusTimeout)
+	defer cancel()
+	st, err := s.Up(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("tailnet: listen packet %q: %w", addr, err)
+	}
+	own := false
+	for _, a := range st.TailscaleIPs {
+		if a == ip || a.As16() == ip.As16() {
+			own = true
+			break
+		}
+	}
+	if !own {
+		return nil, fmt.Errorf("%w: %q is not one of this node's tailnet addresses", ErrPacketAddr, addr)
+	}
+
+	pc, err := s.ListenPacket(network, addr)
+	if err != nil {
+		return nil, fmt.Errorf("tailnet: listen packet: %w", err)
+	}
+	p.mu.Lock()
+	if p.closed || p.server != s {
+		// Closed while binding: do not hand out a conn nobody will shut down.
+		p.mu.Unlock()
+		_ = pc.Close()
+		return nil, ErrNotStarted
+	}
+	if p.packetConns == nil {
+		p.packetConns = make(map[net.PacketConn]struct{})
+	}
+	p.packetConns[pc] = struct{}{}
+	p.mu.Unlock()
+	return pc, nil
+}
+
+// ClosePacket releases one listener created by ListenPacket and stops tracking
+// it. It is safe to call twice, safe to call after Close, and safe to call with
+// a conn the provider never created (the conn is still closed).
+func (p *Provider) ClosePacket(pc net.PacketConn) error {
+	if pc == nil {
+		return nil
+	}
+	p.mu.Lock()
+	if p.packetConns != nil {
+		delete(p.packetConns, pc)
+	}
+	p.mu.Unlock()
+	return pc.Close()
+}
+
+// packetListenerCount reports how many UDP listeners the provider is
+// responsible for. Used by tests to prove shutdown leaves none behind.
+func (p *Provider) packetListenerCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.packetConns)
 }
 
 // Status returns the minimal tailnet identity/address facts needed by the app.
@@ -321,21 +441,38 @@ func (p *Provider) RelayServerSessions(ctx context.Context) (*relaystatus.Server
 	return st, nil
 }
 
-// Close stops the provider and releases all tailnet resources.
+// Close stops the provider and releases all tailnet resources, including every
+// UDP listener created by ListenPacket. The packet conns are closed before the
+// node so a worker blocked in ReadFrom returns instead of hanging shutdown.
 func (p *Provider) Close() error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		p.mu.Unlock()
 		return nil
 	}
 	p.closed = true
-	if p.server == nil {
-		return nil
-	}
-	err := p.server.Close()
+	s := p.server
 	p.server = nil
 	p.started = false
-	return err
+	conns := make([]net.PacketConn, 0, len(p.packetConns))
+	for pc := range p.packetConns {
+		conns = append(conns, pc)
+	}
+	p.packetConns = nil
+	p.mu.Unlock()
+
+	var errs []error
+	for _, pc := range conns {
+		if err := pc.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if s != nil {
+		if err := s.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Status is the minimal public status view.

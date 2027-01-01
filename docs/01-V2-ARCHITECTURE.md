@@ -6,6 +6,11 @@
 > (`/enroll`, `v2 admin invite create`, `v2 control serve`) and the hardened 102
 > unit. Real Windows E2E evidence: [V2_E2E_PHASE10_WINDOWS.md](V2_E2E_PHASE10_WINDOWS.md).
 > Remaining production gaps: [V2_FINAL_ACCEPTANCE.md](V2_FINAL_ACCEPTANCE.md).
+>
+> **Addendum (2027-01-01):** the Node now also supports optional, explicitly
+> configured tailnet-to-loopback UDP forwarding alongside the TCP/SSH bridge.
+> It is off by default and reuses the same `tsnet.Server` and application
+> authorization/revocation gates. See §4.7 and §9.
 
 
 **Status:** implementation design / ADR baseline  
@@ -79,7 +84,10 @@ None of these gates substitutes for the others. Tier 1 uses an OutboundAll TCP b
 - Must run as a standard Windows user; no UAC elevation.
 - No Windows service, driver, Wintun/TUN device, system network interface, system route, system DNS change, or firewall rule is required by the Node runtime.
 - No public-IP or LAN-facing SSH listener. The only SSH daemon socket is literal loopback.
-- The Tailscale Tier 1 listener must be provided by `tsnet` userspace networking and must not appear as a host OS TCP listener.
+- The Tailscale Tier 1 listeners (TCP SSH bridge and optional configured UDP
+  forwards) must be provided by `tsnet` userspace networking and must not appear
+  as host OS TCP/UDP listeners. The optional native Peer Relay server remains
+  the sole opt-in host UDP listener, as documented below.
 - Tier 3 relay listeners exist only on the configured delay machine; Node-side SSH remains loopback-only and standard-user-only. No SSH reverse listener is created.
 - Node may make outbound control/data-plane connections to Headscale / DERP / peers / the configured delay machine.
 - Path selection is distributed: the Node agent probes all tiers and reports signed/authenticated health facts; the delay machine holds the path registry and selects the active tier. The Node must never infer tier selection from a local timer alone, and the delay machine must never claim a tier that the Node did not report as ready.
@@ -87,6 +95,7 @@ None of these gates substitutes for the others. Tier 1 uses an OutboundAll TCP b
 - A normal Controller can use the official Tailscale client and stock OpenSSH; do not require a custom Controller network stack in phase 1.
 - Do not run project operations on the Controller machine when the task is intended for a remote Node. The Controller only opens SSH and executes the requested remote commands.
 - Only remote Shell/PTY/exec is in the v2 MVP. Do not silently reintroduce SFTP, arbitrary TCP forwarding, SOCKS, agent forwarding, or X11.
+- Optional UDP forwarding (§4.7) is explicitly configured and loopback-target-only; it is not a general-purpose IP forwarder or transparent proxy.
 
 ### 2.2 Explicit non-goals
 
@@ -104,7 +113,12 @@ None of these gates substitutes for the others. Tier 1 uses an OutboundAll TCP b
 
 The existing `main` branch already contains a working rootless OpenSSH lifecycle and an external OpenSSH Controller path. The `SSH_BACKEND_MATRIX.md` reports real tests of Linux Debian 13 rootless `sshd` and Windows Win32-OpenSSH, including Shell, PTY, exec, and key-only authentication.
 
-The `tsnet` Windows PoC established that the Node can create a tailnet-only TCP listener without TUN or UAC. `tsnet.Server.Listen` returns a standard `net.Listener`, so the smallest migration is a byte-transparent L4 bridge into the existing loopback SSH daemon.
+`tsnet` Windows PoC established that the Node can create tailnet-only TCP and
+UDP listeners without TUN or UAC. `tsnet.Server.Listen` returns a standard
+`net.Listener` and `tsnet.Server.ListenPacket` returns a standard
+`net.PacketConn`, so the smallest migration is a byte-transparent L4 bridge into
+the existing loopback SSH daemon, plus an optional application-layer UDP
+datagram forwarder into explicitly configured loopback UDP services.
 
 Do not turn this into a custom RPC Shell merely because `ListenSSH` is not available on Windows. `ListenSSH` is a separate Tailscale-provided SSH implementation; it is not a requirement for using ordinary TCP listeners or for running OpenSSH over the tailnet.
 
@@ -163,6 +177,56 @@ For each accepted Tier 1 connection:
 9. Close both ends and remove the active session entry on every exit path.
 
 Do not dial the local `sshd` before peer authorization. A failed identity check must never degrade into an unauthenticated localhost connection.
+
+### 4.7 Optional UDP forwarding (separate feature from the TCP/SSH bridge)
+
+The TCP/SSH bridge described in §4.6 remains the sole Shell path and is
+unchanged. In addition, the Node supports **opt-in, explicitly configured UDP
+datagram forwarding** from authorized tailnet peers to literal-loopback local
+UDP services. It is disabled by default: with no `node.udp_forwards` mappings,
+no UDP listener is created.
+
+`Provider.ListenPacket(network, addr)` uses the pinned `tsnet.Server.ListenPacket`
+API (`udp`, `udp4`, `udp6` on `tailscale.com v1.106.3`) on the **same**
+`tsnet.Server` — no second Tailscale identity. The address must be one of the
+Node's own tailnet IPs obtained from `Provider.Status()`; wildcards and host
+interface addresses are rejected. Each configured mapping gets its own tailnet
+listener bound to an explicit tailnet IP and configured port.
+
+```text
+Authorized tailnet peer (UDP datagram to Node tailnet IP : listen_port)
+  -> Tailscale userspace mesh (direct / DERP)
+  -> tsnet PacketConn (tailnet-only; no host socket, no TUN)
+  -> OutboundAll UDP forwarder
+     - WhoIs on PacketConn.ReadFrom() remote address (never payload data)
+     - application authorization (v3 user/device policy)
+     - path admission gate (when configured)
+     - global + per-peer concurrency limits
+     - atomic revocation re-check
+  -> loopback UDP socket -> 127.0.0.1:<target_port>
+  -> reply returns to the originating tailnet peer
+```
+
+Every new UDP flow `(forward_id, remote_peer_address)` passes the same gates as
+a TCP bridge connection in the same order: fail-closed WhoIs resolution,
+application authorization, path admission, global and per-peer limits, and an
+atomic revocation re-check before the flow is registered. There is no identity
+or authorization cache, so revocation takes effect immediately. `MarkRevoked`,
+`RevokePeer`, `RevokeAll`, `Bridge.Close`, and `Runtime.Stop` all tear down UDP
+flows with the same completion semantics as TCP sessions.
+
+Bounds and datagram semantics: bounded active and pending flows (using the
+existing bridge `max_connections` and `per_peer_limit`), idle expiry (using
+`max_idle_seconds`), bounded buffers, no stream concatenation/splitting,
+zero-length datagrams preserved as valid datagrams, and explicit truncation
+handling. There is no arbitrary remote-target proxy or open UDP relay.
+
+**Source-identity boundary:** the local UDP service sees OutboundAll as its
+source address, not the original remote peer. This is application-layer UDP
+forwarding, **not** source-address-preserving packet routing. Only TCP and UDP
+application forwarding are provided; this feature does not provide arbitrary IP
+protocol forwarding, ICMP, transparent process interception, or system-wide VPN
+functionality.
 
 ### 4.3 Critical source-identity boundary
 
@@ -418,6 +482,10 @@ node:
     max_connections: 16
     whois_timeout: "3s"
     require_authorized_peer: true
+  udp_forwards:
+    - listen_port: 9000
+      target: "127.0.0.1:9001"
+      family: "ipv4"   # optional; ipv4 (default) or ipv6
   security:
     require_tailnet_client_version: "1.106.0"
     require_pq_wireguard_handshake: true
@@ -433,6 +501,10 @@ Rules:
 - Enforce literal loopback for the SSHD local endpoint.
 - Reject wildcard, LAN, public, or non-loopback SSHD addresses.
 - The tailnet listener is configured separately and is created only through `tsnet`.
+- `node.udp_forwards` is optional and empty by default; each entry requires a
+  real `listen_port` (1..65535) and a literal `127.0.0.1:<port>` target, an
+  optional `family` of `ipv4` (default) or `ipv6`, and unique
+  `(listen_port, family)` pairs. Duplicate or malformed mappings are rejected.
 - Validate version floors, port ranges, state directory permissions, and incompatible topology settings.
 - Migrate by writing a new v2 config atomically and preserving a backup. Never destroy v1 state during v2 setup.
 - Do not copy v1 reverse tunnel secrets into v2.
@@ -487,7 +559,8 @@ Protect against:
 - Identity confusion between tailnet node identity, SSH host identity, Controller key, and enrollment secret.
 - HNDL capture of SSH or tailnet data traffic.
 - Downgrade to classical-only KEX due to old binaries or permissive configuration.
-- Malformed or adversarial TCP streams causing goroutine/connection exhaustion.
+- Malformed or adversarial TCP/UDP streams causing goroutine, socket, or flow exhaustion.
+- Unauthorized tailnet peers reaching a configured loopback UDP service.
 - Shutdown/restart races that leave orphaned SSH sessions.
 - Leakage of `tsnet` state, Headscale PreAuthKeys, SSH private keys, or environment secrets through logs/config/backups.
 
@@ -525,7 +598,7 @@ Audit log records should include timestamp, Node ID, tailnet peer stable identit
 - No new TUN/Wintun, driver, host network interface, system route, DNS, service, firewall rule, or system-level autorun is created.
 - SSHD listens only on `127.0.0.1:<port>`.
 - Tailnet listener is reachable only from an authorized tailnet peer; it does not appear as a host OS listener.
-- Bridge checks `WhoIs` and application policy before dialing SSHD.
+- Bridge checks `WhoIs` and application policy before dialing SSHD or creating a UDP flow.
 - SSH Shell / PTY / exec work through the bridge using existing OpenSSH.
 - Both Tailscale endpoints meet the v1.106 floor, Headscale is v0.29.8+, and hybrid WireGuard handshake evidence is captured for both sides.
 - SSH client and server negotiate an allowed PQ KEX; classical-only fallback is rejected.

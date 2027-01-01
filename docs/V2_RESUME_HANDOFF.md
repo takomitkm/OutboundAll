@@ -6,6 +6,24 @@ this file records exactly what is done, what is deliberately deferred, and what
 the next agent must do. It is based on `docs/V2_FINAL_ACCEPTANCE.md`, which
 remains **Production NO-GO**. No acceptance criterion was lowered.
 
+## Optional authenticated userspace UDP forwarding (2027-01-01)
+
+- Added opt-in, explicitly configured tailnet-to-loopback UDP forwarding
+  alongside the unchanged TCP/SSH bridge (`node.udp_forwards`, disabled by
+  default). It reuses the single `tsnet.Server` (`ListenPacket`), WhoIs,
+  application authorization, path gate, revocation, and bridge lifecycle.
+  No TUN/Wintun, host UDP listener for forwarding, Windows service, admin
+  privilege, or host routing/firewall change.
+- Real two-node embedded-tsnet live integration test passed against local
+  Headscale v0.29.8 (bidirectional echo, unauthorized rejection, revocation):
+  `docs/v2-evidence/udp-forwarding/README.md`.
+- Windows 11 standard-user live UDP smoke test: **BLOCKED** (no live two-node
+  Windows standard-user desktop harness running here); `GOOS=windows` build is
+  cross-compilation only.
+- This does **not** change the Production NO-GO status in
+  `docs/V2_FINAL_ACCEPTANCE.md`; all previously deferred production acceptance
+  tasks remain unchanged.
+
 ## Native Peer Relay integration (2026-12-12, after the audit baseline)
 
 - Branch `v2` now includes opt-in native Tailscale Peer Relay support with the

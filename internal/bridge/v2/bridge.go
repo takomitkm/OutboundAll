@@ -95,6 +95,13 @@ type Bridge struct {
 	localAddr string
 	dial      DialContextFunc
 
+	// udp optionally carries the Node's UDP forwarding flows. When attached,
+	// the bridge's lifecycle and accounting surfaces include them, so one
+	// revoke/close path covers both forwarding features. Nil when no UDP
+	// forwarding is configured, which leaves TCP behaviour byte-for-byte the
+	// same as before the feature existed.
+	udp *UDPForwarder
+
 	mu         sync.Mutex
 	closed     bool
 	listener   net.Listener
@@ -132,6 +139,17 @@ func (b *Bridge) WithPathGate(g PathAdmitter) *Bridge {
 	b.pathGate = g
 	return b
 }
+
+// WithUDPFlows attaches the Node's UDP forwarder so revocation, shutdown and
+// session accounting also cover UDP flows. It must be called before Serve.
+// Passing nil keeps the bridge TCP-only.
+func (b *Bridge) WithUDPFlows(f *UDPForwarder) *Bridge {
+	b.udp = f
+	return b
+}
+
+// UDPFlows returns the attached forwarder, or nil when UDP forwarding is off.
+func (b *Bridge) UDPFlows() *UDPForwarder { return b.udp }
 
 // NewWithDialer is New with an injectable local dial for fail-before-dial tests.
 func NewWithDialer(cfg *cfgv2.NodeConfig, auth Authorizer, whois WhoIsResolver, localAddr string, dial DialContextFunc) (*Bridge, error) {
@@ -416,10 +434,13 @@ func (c *activityConn) Write(p []byte) (int, error) {
 }
 
 // MarkRevoked records revocation under the admission lock, closes pending and
-// active sessions for that peer, and waits for handlers to finish cleanup.
+// active sessions for that peer, and waits for handlers to finish cleanup. When
+// a UDP forwarder is attached its flows for the same peer are closed too, so a
+// caller has one revocation primitive for both forwarding features.
 func (b *Bridge) MarkRevoked(peerID string) int {
 	b.mu.Lock()
 	b.revoked[peerID] = true
+	udp := b.udp
 	var sessions []*Session
 	for _, s := range b.active {
 		if s.Peer.StableID == peerID {
@@ -437,13 +458,17 @@ func (b *Bridge) MarkRevoked(peerID string) int {
 			// Sockets are already closed; do not hang on a stuck syscall.
 		}
 	}
-	return len(sessions)
+	closed := len(sessions)
+	if udp != nil {
+		closed += udp.MarkRevoked(peerID)
+	}
+	return closed
 }
 
 // RevokePeer: completion semantics — after return no active session remains.
 func (b *Bridge) RevokePeer(peerID string) int { return b.MarkRevoked(peerID) }
 
-// RevokeAll closes every active peer and waits for cleanup.
+// RevokeAll closes every active peer and waits for cleanup, UDP flows included.
 func (b *Bridge) RevokeAll() int {
 	b.mu.Lock()
 	peers := map[string]bool{}
@@ -453,60 +478,89 @@ func (b *Bridge) RevokeAll() int {
 	for _, s := range b.active {
 		peers[s.Peer.StableID] = true
 	}
+	udp := b.udp
 	b.mu.Unlock()
 	n := 0
 	for p := range peers {
 		n += b.MarkRevoked(p)
 	}
+	if udp != nil {
+		n += udp.RevokeAll()
+	}
 	return n
 }
 
-// ActiveCount returns registered active sessions.
+// ActiveCount returns registered active sessions, including UDP forwarding
+// flows when a forwarder is attached.
 func (b *Bridge) ActiveCount() int {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.active)
+	n := len(b.active)
+	udp := b.udp
+	b.mu.Unlock()
+	if udp != nil {
+		n += udp.ActiveFlowCount()
+	}
+	return n
 }
 
-// ActivePeerIDs returns the stable IDs of peers with active sessions. It is
-// used by the Node status IPC to report active users without exposing session
-// internals.
+// ActivePeerIDs returns the stable IDs of peers with active sessions or flows.
+// It is used by the Node status IPC to report active users without exposing
+// session internals.
 func (b *Bridge) ActivePeerIDs() []string {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	out := make([]string, 0, len(b.active))
 	for _, s := range b.active {
 		out = append(out, s.Peer.StableID)
 	}
+	udp := b.udp
+	b.mu.Unlock()
+	if udp != nil {
+		out = append(out, udp.ActivePeerIDs()...)
+	}
 	return out
 }
 
-// AdmissionCount returns pending + active leases.
+// AdmissionCount returns pending + active leases, UDP flows included.
 func (b *Bridge) AdmissionCount() int {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.admissions)
+	n := len(b.admissions)
+	udp := b.udp
+	b.mu.Unlock()
+	if udp != nil {
+		n += udp.ActiveFlowCount() + udp.PendingCount()
+	}
+	return n
 }
 
-// PendingCount returns admitted-but-not-yet-registered connections.
+// PendingCount returns admitted-but-not-yet-registered connections, plus UDP
+// flows whose admission has not completed.
 func (b *Bridge) PendingCount() int {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	n := 0
 	for adm := range b.admissions {
 		if adm.session == nil {
 			n++
 		}
 	}
+	udp := b.udp
+	b.mu.Unlock()
+	if udp != nil {
+		n += udp.PendingCount()
+	}
 	return n
 }
 
 // Close stops admission, closes listener and all sessions, waits for workers.
-// Idempotent; concurrent Serve/Close both converge.
+// Idempotent; concurrent Serve/Close both converge. Attached UDP forwarding is
+// torn down here too, so no forwarding worker outlives the bridge.
 func (b *Bridge) Close() {
 	b.mu.Lock()
+	udp := b.udp
 	if b.closed {
 		b.mu.Unlock()
+		if udp != nil {
+			udp.Close()
+		}
 		b.wg.Wait()
 		return
 	}
@@ -522,6 +576,9 @@ func (b *Bridge) Close() {
 	}
 	for _, s := range sessions {
 		s.close()
+	}
+	if udp != nil {
+		udp.Close()
 	}
 	b.wg.Wait()
 }
